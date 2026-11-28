@@ -2059,7 +2059,7 @@ class EbayDriver:
     @staticmethod
     def _create_driver(
         *, proxy_url: str | None = None, native_ua: bool = False, us_profile: bool = False,
-        profile_dir: str | None = None, google_chrome: bool = False,
+        profile_dir: str | None = None, google_chrome: bool = False, lite_proxy: bool = False,
     ):
         """Headless Chrome for eBay.
 
@@ -2097,9 +2097,11 @@ class EbayDriver:
             options.add_argument(f"--user-agent={ua}")
 
         if proxy_url:
-            from .ebay_au_proxies import proxy_chrome_arg
+            from .ebay_chrome_profiles import chrome_proxy_args
 
-            options.add_argument(f"--proxy-server={proxy_chrome_arg(proxy_url)}")
+            # ``lite_proxy``: only eBay's own sites go through the proxy (paid by the GB).
+            for arg in chrome_proxy_args(proxy_url, lite=lite_proxy):
+                options.add_argument(arg)
 
         options.add_experimental_option("excludeSwitches", ["enable-automation"])
         options.add_experimental_option("useAutomationExtension", False)
@@ -2279,6 +2281,7 @@ class EbayDriver:
                 us_profile=us_browser and not native,
                 profile_dir=profile.path if profile else None,
                 google_chrome=bool(setup and setup.google),
+                lite_proxy=bool(setup and setup.lite),
             )
         except Exception:
             if profile:
@@ -2289,7 +2292,9 @@ class EbayDriver:
             if session_dict is not None:
                 # The setup this Chrome really runs (a busy profile means none): each
                 # try's log line and the mix's counts name it.
-                session_dict[_ebay_sk(market, "chrome_setup")] = setup_name(setup.google, profile is not None)
+                session_dict[_ebay_sk(market, "chrome_setup")] = setup_name(
+                    setup.google, profile is not None, setup.lite,
+                )
         if session_dict is not None:
             session_dict[key] = driver
             if proxy_url:

@@ -230,8 +230,8 @@ def acquire_proxy_profile(proxy_url: Optional[str], *, wanted: Optional[bool] = 
 # so the browsers eBay sees are not all identical and each setup's loaded/blocked
 # count shows which one works best. Every try's log line names its setup.
 #
-#   EBAY_US_CHROME_MIX=all            every setup below
-#   EBAY_US_CHROME_MIX=google,google+profile
+#   EBAY_US_CHROME_MIX=all            every setup below (the +lite ones too)
+#   EBAY_US_CHROME_MIX=google,google+profile,google+lite
 #   (empty)                           no mix: EBAY_US_GOOGLE_CHROME / EBAY_US_PROFILE_PER_PROXY decide
 #
 # ``EBAY_US_CHROME_MIX_ADAPTIVE=1`` picks more often the setups that got through
@@ -239,12 +239,17 @@ def acquire_proxy_profile(proxy_url: Optional[str], *, wanted: Optional[bool] = 
 # all workers. ``EBAY_US_CHROME_MIX_EXPLORE`` (default 0.1) of the picks stay
 # random so a setup that fell behind keeps getting tried. Off = an even pick.
 
-SETUPS: dict[str, tuple[bool, bool]] = {
-    # name: (Google Chrome, saved profile per proxy)
-    "google+profile": (True, True),
-    "google": (True, False),
-    "chromium+profile": (False, True),
-    "chromium": (False, False),
+SETUPS: dict[str, tuple[bool, bool, bool]] = {
+    # name: (Google Chrome, saved profile per proxy, lite proxy use)
+    "google+profile": (True, True, False),
+    "google": (True, False, False),
+    "chromium+profile": (False, True, False),
+    "chromium": (False, False, False),
+    # Lite: only eBay's own sites go through the proxy (see chrome_proxy_args).
+    "google+profile+lite": (True, True, True),
+    "google+lite": (True, False, True),
+    "chromium+profile+lite": (False, True, True),
+    "chromium+lite": (False, False, True),
 }
 
 
@@ -252,10 +257,52 @@ class ChromeSetup(NamedTuple):
     name: str
     google: bool
     profile: bool
+    lite: bool = False
 
 
-def setup_name(google: bool, profile: bool) -> str:
-    return ("google" if google else "chromium") + ("+profile" if profile else "")
+def setup_name(google: bool, profile: bool, lite: bool = False) -> str:
+    return ("google" if google else "chromium") + ("+profile" if profile else "") + ("+lite" if lite else "")
+
+
+def lite_enabled() -> bool:
+    """``EBAY_US_CHROME_LITE=1``: lite proxy use when no mix is set."""
+    return _env_on("EBAY_US_CHROME_LITE")
+
+
+# --- Lite proxy use ----------------------------------------------------------
+#
+# An eBay item page in Chrome is about 150 KB of page but several MB in all:
+# eBay's scripts and styles (ebaystatic.com), the photos (ebayimg.com) and other
+# companies' ads and trackers. The proxies are paid by the GB. A lite Chrome
+# sends only eBay's own sites (ebay.com, www.ebay.com, ebay.ca, ...) through the
+# proxy, where the page, its data calls and eBay's bot check run; everything
+# else loads straight from the server. The page eBay sees is the same.
+
+_PAC = r"""function FindProxyForURL(url, host) {
+  host = host.toLowerCase();
+  if (/(^|\.)ebay\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host)) { return "%s"; }
+  return "DIRECT";
+}"""
+
+
+def lite_pac_script(proxy_host: str, proxy_port: int, scheme: str = "http") -> str:
+    kind = "HTTPS" if scheme == "https" else ("SOCKS5" if scheme.startswith("socks") else "PROXY")
+    return _PAC % f"{kind} {proxy_host}:{proxy_port}"
+
+
+def chrome_proxy_args(proxy_url: Optional[str], *, lite: bool = False) -> list[str]:
+    """Chrome switches for ``proxy_url`` (credentials are not passed: the proxies allow this server's IP)."""
+    if not proxy_url:
+        return []
+    p = urlparse(proxy_url)
+    scheme = (p.scheme or "http").lower()
+    port = p.port or (443 if scheme == "https" else 80)
+    if not lite:
+        return [f"--proxy-server={scheme}://{p.hostname}:{port}"]
+    import base64
+
+    pac = base64.b64encode(lite_pac_script(p.hostname, port, scheme).encode()).decode()
+    return [f"--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,{pac}"]
 
 
 def mix_setup_names() -> list[str]:
@@ -345,7 +392,8 @@ def choose_chrome_setup() -> ChromeSetup:
     if not names:
         google = google_chrome_enabled() and google_chrome_installed()
         profile = profiles_enabled()
-        return ChromeSetup(setup_name(google, profile), google, profile)
+        lite = lite_enabled()
+        return ChromeSetup(setup_name(google, profile, lite), google, profile, lite)
     if len(names) > 1 and _env_on("EBAY_US_CHROME_MIX_ADAPTIVE") and random.random() >= _explore_share():
         stats = setup_stats(names)
         # Draw a likely pass rate for each setup from its own counts and take the
@@ -353,5 +401,5 @@ def choose_chrome_setup() -> ChromeSetup:
         name = max(names, key=lambda n: random.betavariate(stats[n][0] + 1, stats[n][1] + 1))
     else:
         name = random.choice(names)
-    google, profile = SETUPS[name]
-    return ChromeSetup(name, google, profile)
+    google, profile, lite = SETUPS[name]
+    return ChromeSetup(name, google, profile, lite)

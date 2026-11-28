@@ -173,7 +173,8 @@ class ChromeSetupMixTests(SimpleTestCase):
     @patch('scrapers.ebay_chrome_profiles.google_chrome_installed', return_value=False)
     def test_google_setups_left_out_without_google_chrome(self, _installed):
         with patch.dict(os.environ, {'EBAY_US_CHROME_MIX': 'all'}):
-            self.assertEqual(profiles.mix_setup_names(), ['chromium+profile', 'chromium'])
+            self.assertEqual(profiles.mix_setup_names(),
+                             ['chromium+profile', 'chromium', 'chromium+profile+lite', 'chromium+lite'])
 
     @patch('scrapers.ebay_chrome_profiles.google_chrome_installed', return_value=True)
     def test_unknown_names_are_ignored(self, _installed):
@@ -221,3 +222,65 @@ class ChromeSetupMixTests(SimpleTestCase):
             self.assertEqual(second_session[key], 'google')
             self.assertIsNone(create.call_args.kwargs['profile_dir'])
             first.quit()
+
+
+class LiteProxyTests(SimpleTestCase):
+    """Lite: only eBay's own sites go through the proxy (the proxies are paid by the GB)."""
+
+    def _routed(self, host):
+        import re
+
+        pac = profiles.lite_pac_script('1.2.3.4', 6480)
+        pattern = re.search(r'if \(/(.+)/\.test\(host\)\)', pac).group(1)
+        return bool(re.search(pattern, host.lower()))
+
+    def test_ebay_sites_go_through_the_proxy(self):
+        for host in ('www.ebay.com', 'ebay.com', 'devicebind.ebay.com', 'svcs.ebay.com', 'www.ebay.ca',
+                     'www.ebay.co.uk', 'WWW.EBAY.COM'):
+            self.assertTrue(self._routed(host), host)
+
+    def test_cdn_ads_and_lookalikes_load_directly(self):
+        for host in ('ir.ebaystatic.com', 'i.ebayimg.com', 'itm.ebaydesc.com', 'securepubads.g.doubleclick.net',
+                     'www.googletagmanager.com', 'cdn11.bigcommerce.com', 'notebay.com', 'ebay.com.evil.net'):
+            self.assertFalse(self._routed(host), host)
+
+    def test_pac_names_the_proxy(self):
+        self.assertIn('return "PROXY 1.2.3.4:6480"', profiles.lite_pac_script('1.2.3.4', 6480))
+        self.assertIn('return "DIRECT"', profiles.lite_pac_script('1.2.3.4', 6480))
+
+    def test_switches(self):
+        self.assertEqual(profiles.chrome_proxy_args('http://user:pw@1.2.3.4:6480'), ['--proxy-server=http://1.2.3.4:6480'])
+        lite = profiles.chrome_proxy_args('http://user:pw@1.2.3.4:6480', lite=True)
+        self.assertEqual(len(lite), 1)
+        self.assertTrue(lite[0].startswith('--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,'))
+        self.assertNotIn('pw', lite[0])
+        self.assertEqual(profiles.chrome_proxy_args(None, lite=True), [])
+
+    def test_chrome_gets_the_pac_instead_of_the_proxy_server(self):
+        with patch('selenium.webdriver.Chrome') as chrome, patch.dict(os.environ, {'CHROMEDRIVER_PATH': ''}):
+            EbayDriver._create_driver(proxy_url='http://1.2.3.4:6480', lite_proxy=True)
+            args = chrome.call_args.kwargs['options'].arguments
+            EbayDriver._create_driver(proxy_url='http://1.2.3.4:6480')
+            full_args = chrome.call_args.kwargs['options'].arguments
+        self.assertTrue(any(a.startswith('--proxy-pac-url=') for a in args))
+        self.assertFalse(any(a.startswith('--proxy-server=') for a in args))
+        self.assertIn('--proxy-server=http://1.2.3.4:6480', full_args)
+
+    def test_no_mix_switch(self):
+        with patch.dict(os.environ, {'EBAY_US_CHROME_MIX': '', 'EBAY_US_GOOGLE_CHROME': '0',
+                                     'EBAY_US_PROFILE_PER_PROXY': '0', 'EBAY_US_CHROME_LITE': '1'}):
+            self.assertEqual(profiles.choose_chrome_setup(), profiles.ChromeSetup('chromium+lite', False, False, True))
+
+    @patch('scrapers.ebay_chrome_profiles.google_chrome_installed', return_value=True)
+    @patch('scrapers.ebay_common.ebay_us_browser_first', return_value=True)
+    @patch('scrapers.ebay_common.EbayDriver._us_proxy_url', return_value='http://1.2.3.4:8000')
+    def test_lite_setup_from_the_mix_reaches_chrome_and_the_counts(self, _proxy, _browser_first, _installed):
+        from django.core.cache import cache
+
+        cache.clear()
+        with patch.dict(os.environ, {'EBAY_US_CHROME_MIX': 'google+lite'}),                 patch.object(EbayDriver, '_create_driver', return_value=MagicMock()) as create:
+            session = {}
+            EbayDriver.get_or_create(session, EBAY_MARKET_US)
+        self.assertTrue(create.call_args.kwargs['lite_proxy'])
+        self.assertTrue(create.call_args.kwargs['google_chrome'])
+        self.assertEqual(session[_ebay_sk(EBAY_MARKET_US, 'chrome_setup')], 'google+lite')

@@ -122,9 +122,14 @@ services:
       - EBAY_US_PROFILE_PER_PROXY=${EBAY_US_PROFILE_PER_PROXY:-0}
       - EBAY_US_PROFILE_DIR=/app/chrome-profiles/ebay-us
       - EBAY_US_PROFILE_SLOTS=${EBAY_US_PROFILE_SLOTS:-4}
+      # 1 = lite proxy use: only eBay's own sites go through the proxy; eBay's
+      # scripts and photos (ebaystatic/ebayimg) and ads load from this server.
+      # About 85% less proxy data per page. Used when no mix is set.
+      - EBAY_US_CHROME_LITE=${EBAY_US_CHROME_LITE:-0}
       # Mix Chrome setups across new eBay US Chromes: "all", or a list of
-      # google+profile, google, chromium+profile, chromium. Each try's log line ends
-      # with setup=<name>. Empty = no mix (the two switches above decide).
+      # google+profile, google, chromium+profile, chromium, and each of those with
+      # +lite (e.g. google+profile+lite). Each try's log line ends with setup=<name>.
+      # Empty = no mix (the switches above decide).
       - EBAY_US_CHROME_MIX=${EBAY_US_CHROME_MIX:-}
       # 1 = pick more often the setups that got through more in the last
       # EBAY_US_CHROME_MIX_HOURS hours (all workers), still trying the others.

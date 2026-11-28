@@ -68,6 +68,8 @@ x-us-env: &us-env
   # eBay US Chrome, same switches as the US Scraper (see docker-compose.us-scraper.prod.yml).
   - EBAY_US_GOOGLE_CHROME=${EBAY_US_GOOGLE_CHROME:-0}
   - EBAY_US_PROFILE_PER_PROXY=${EBAY_US_PROFILE_PER_PROXY:-0}
+  # 1 = only eBay's own sites go through the proxy (see the US Scraper compose file).
+  - EBAY_US_CHROME_LITE=${EBAY_US_CHROME_LITE:-0}
   - EBAY_US_CHROME_MIX=${EBAY_US_CHROME_MIX:-}
   - EBAY_US_CHROME_MIX_ADAPTIVE=${EBAY_US_CHROME_MIX_ADAPTIVE:-0}
   - EBAY_US_CHROME_MIX_HOURS=${EBAY_US_CHROME_MIX_HOURS:-3}
