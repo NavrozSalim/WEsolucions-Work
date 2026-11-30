@@ -8,8 +8,9 @@ Both kinds run the same way at their local run times:
      and scrape again. Stops early at 0 Failed, on Stop scraping, or when the scrape is
      still running at the wait limit.
   3. Scheduled Updates only: one marketplace push of the listings in scope (the Manual
-     sync push, so Failed rows send their stock 0). MyDeal inventory-only stores have no
-     server push: the run queues a "Upload the file on the Marketplace" run for the
+     sync push, so Failed rows send their stock 0). The push also runs when the scrape
+     is still going at the wait limit, with the listings finished so far. MyDeal
+     inventory-only stores have no server push: the run queues a "Upload the file on the Marketplace" run for the
      inventory bot laptop instead (Stock/Status + Price files of the vendors in scope).
      Auto Scraping never pushes.
 
@@ -709,11 +710,22 @@ def _catalog_scrape_pass(store, source, heartbeat) -> dict:
 
     heartbeat(force=True)
     try:
-        _scheduled_ingest_refresh(store)
+        feeds = _scheduled_ingest_refresh(store) or {}
     except Exception as exc:  # noqa: BLE001 — one vendor feed must not stop the scrape
         logger.exception('Scheduled run ingest refresh failed store=%s', store.id)
         _log(store, f'Vendor feed refresh failed ({str(exc)[:200]}); continuing with the scrape.',
              'scheduled_run_warning')
+        feeds = {}
+    for key, label in (('vevor', 'Vevor AU'), ('costway', 'Costway AU')):
+        res = feeds.get(key)
+        if isinstance(res, dict) and res.get('status') == 'failed':
+            _log(
+                store,
+                f'{label} feed refresh did not finish ({str(res.get("error") or "unknown error")[:200]}). '
+                f'Its listings stay Pending, so this run does not send them.',
+                'scheduled_run_warning',
+                {'vendor_feed': key},
+            )
     heartbeat(force=True)
     res = _run_browser_scrape_for_scheduled_update(store, source, on_poll=heartbeat) or {}
     heartbeat(force=True)
@@ -986,15 +998,17 @@ def execute_run(run_id) -> dict:
 
         push_failed = False
         if kind == KIND_UPDATE:
+            # Push even when the scrape is still running at the wait limit. Skipping it
+            # never caught up: the next run time sets every row back to Pending and hits
+            # the same limit, so a slow store never pushed. Catalog pushes leave Pending
+            # rows out; MyDeal and managed pushes send their last known price and stock.
+            summary['phase'] = 'push'
             if stop.get('stop') == 'scrape_still_running':
-                # Rows are still changing; the next run time pushes them.
-                summary['push'] = 'skipped_scrape_still_running'
-            else:
-                summary['phase'] = 'push'
-                _save_progress()
-                summary.update(push())
-                summary['phase'] = 'done'
-                push_failed = summary.get('push') == 'failed' or bool(summary.get('push_failed'))
+                summary['scrape_still_running'] = True
+            _save_progress()
+            summary.update(push())
+            summary['phase'] = 'done'
+            push_failed = summary.get('push') == 'failed' or bool(summary.get('push_failed'))
             if not vendor_id:
                 SyncSchedule.objects.filter(store=store).update(last_run=timezone.now())
 
@@ -1022,6 +1036,16 @@ def execute_run(run_id) -> dict:
 
 
 def _push_note(summary) -> str:
+    note = _push_result_note(summary)
+    if summary.get('scrape_still_running') and note:
+        note += (
+            ' The scrape was still running, so listings it had not reached kept their last '
+            'price and stock; they update at the next run.'
+        )
+    return note
+
+
+def _push_result_note(summary) -> str:
     push = summary.get('push') or ''
     if push == 'done':
         return (

@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from catalog.models import ProductMapping
+from catalog.models import CatalogActivityLog, ProductMapping
 from marketplace.models import Marketplace
 from products.models import Product
 from stores.models import Store
@@ -314,15 +314,34 @@ class ExecuteRunTests(Base):
         self.assertEqual(push_mock.call_args.kwargs['vendor_id'], self.amazon.id)
         self.assertEqual(run.status, 'success')
 
-    def test_user_stop_still_pushes_for_update_but_not_when_scrape_still_running(self):
+    def test_user_stop_still_pushes_for_update(self):
         self._mapping('c1', 'scraped')
         run, result, _, push_mock = self._run(rs.KIND_UPDATE, stop={'stop': 'user_cancelled'})
         self.assertEqual(run.status, 'stopped')
         push_mock.assert_called_once()
-        ScheduledRun.objects.all().delete()
-        run, result, _, push_mock = self._run(rs.KIND_UPDATE, stop={'stop': 'scrape_still_running'})
+
+    def test_scrape_still_running_at_wait_limit_still_pushes_what_is_done(self):
+        # Skipping the push here meant a store whose scrape always outlasts the wait
+        # (Pretty & Practical, BW-P&P eBay AU) never pushed: every run resets to Pending.
+        self._mapping('c1', 'scraped')
+        run, result, _, push_mock = self._run(
+            rs.KIND_UPDATE, plan=[{'c1'}, set()], stop={'stop': 'scrape_still_running'},
+        )
+        push_mock.assert_called_once()
+        self.assertEqual(result['push'], 'done')
+        self.assertTrue(result['scrape_still_running'])
+        self.assertEqual(result['cycles_run'], 0)  # no retry cycle while the scrape still runs
+        self.assertEqual(run.status, 'stopped')
+        self.assertEqual(run.summary['phase'], 'done')
+        end = CatalogActivityLog.objects.filter(store=self.store, action_type='scheduled_update_end').latest('created_at')
+        self.assertIn('Marketplace push: 3 updated.', end.message)
+        self.assertIn('still running', end.message)
+
+    def test_auto_scraping_still_running_never_pushes(self):
+        self._mapping('c1', 'scraped')
+        _, result, _, push_mock = self._run(rs.KIND_SCRAPE, stop={'stop': 'scrape_still_running'})
         push_mock.assert_not_called()
-        self.assertEqual(result['push'], 'skipped_scrape_still_running')
+        self.assertEqual(result['push'], '')
 
     def test_not_connected_store_skips_push(self):
         Store.objects.filter(pk=self.store.pk).update(connection_status='pending')
@@ -344,6 +363,22 @@ class ExecuteRunTests(Base):
         run, result, scrape_mock, _ = self._run(rs.KIND_SCRAPE)
         self.assertEqual((run.status, result['stop_reason']), ('success', 'nothing_in_scope'))
         scrape_mock.assert_not_called()
+
+
+class FeedRefreshWarningTests(Base):
+    def _pass(self, feeds):
+        with patch('sync.tasks._scheduled_ingest_refresh', return_value=feeds),                 patch('sync.tasks._run_browser_scrape_for_scheduled_update', return_value={}):
+            return rs._catalog_scrape_pass(self.store, 'scheduled_update', lambda force=False: None)
+
+    def test_failed_costway_feed_is_logged_not_silent(self):
+        out = self._pass({'costway': {'status': 'failed', 'error': 'TimeoutError', 'updated': 0}})
+        self.assertEqual(out, {})
+        warn = CatalogActivityLog.objects.get(store=self.store, action_type='scheduled_run_warning')
+        self.assertIn('Costway AU feed refresh did not finish (TimeoutError)', warn.message)
+
+    def test_finished_feeds_log_nothing(self):
+        self._pass({'vevor': {'status': 'ok', 'updated': 3}, 'costway': {'status': 'ok', 'updated': 2}})
+        self.assertFalse(CatalogActivityLog.objects.filter(store=self.store, action_type='scheduled_run_warning').exists())
 
 
 class PushHoldTests(Base):
@@ -480,12 +515,12 @@ class MydealBotUploadTests(Base):
                 store=self.store, kind=kind, row_number=self.row_no, deal_id='D', variant_id='V', sku=sku,
             )
 
-    def _run(self, vendor=None):
+    def _run(self, vendor=None, stop=None):
         run = self._running(rs.KIND_UPDATE, vendor)
 
         def scrape(_store, _source, _hb):
             ProductMapping.objects.filter(store=self.store, sync_status='pending').update(sync_status='scraped')
-            return {}
+            return stop or {}
 
         with patch.object(rs, '_catalog_scrape_pass', side_effect=scrape), \
                 patch('sync.tasks._execute_store_push_listings_only') as server_push:
@@ -532,6 +567,18 @@ class MydealBotUploadTests(Base):
         run, second = self._run()
         self.assertEqual(second['push'], 'skipped_upload_already_queued')
         self.assertEqual(run.status, 'success')
+
+    def test_vendor_scrape_still_running_at_wait_limit_still_queues_upload(self):
+        from catalog.models import MydealUploadRun
+
+        self._mapping('a1', 'scraped', self.amazon)
+        self._template('a1')
+        self._vendor_row(self.amazon, rs.KIND_UPDATE)
+        run, result = self._run(vendor=self.amazon, stop={'stop': 'scrape_still_running'})
+        self.assertEqual(result['push'], 'queued')
+        self.assertEqual(run.status, 'stopped')
+        upload = MydealUploadRun.objects.get(pk=result['upload_run_id'])
+        self.assertEqual([v['id'] for v in upload.vendors], [str(self.amazon.id)])
 
     def test_no_template_rows(self):
         self._mapping('c1', 'scraped', self.costco)
