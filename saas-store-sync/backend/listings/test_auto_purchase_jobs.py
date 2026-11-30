@@ -239,6 +239,35 @@ class AutoPurchaseJobTests(TestCase):
         listed = {o['invoice_number']: o for o in self.c.get(self.url()).data['orders']}
         self.assertEqual(listed['TJPQ6RDG']['purchase_check']['vendor_order_number'], '249-1')
 
+    def test_amazon_split_order_keeps_each_items_number(self):
+        """One checkout, Amazon made two orders: each line keeps its own number, the order lists both once."""
+        order = self.buyable_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        self.complete(self.claim(), 0, done=[
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': 'purchased',
+             'vendor_order_number': '503-5172413-7311817'},
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-2-New', 'status': 'purchased',
+             'vendor_order_number': '503-0595304-9777401'},
+        ], remaining=[])
+        c = self.check(order)
+        self.assertEqual(c.vendor_order_number, '503-5172413-7311817, 503-0595304-9777401')
+        self.assertEqual([ln.get('vendor_order_number') for ln in c.lines_json],
+                         ['503-5172413-7311817', '503-0595304-9777401'])
+
+    def test_split_order_not_matched_lists_each_number_once(self):
+        order = self.buyable_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        both = '503-5172413-7311817, 503-0595304-9777401'
+        self.complete(self.claim(), 0, done=[
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': 'purchased',
+             'vendor_order_number': '503-5172413-7311817'},
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-2-New', 'status': 'purchased', 'vendor_order_number': both,
+             'error': 'Amazon split this purchase into 2 orders; which one holds this item was not found'},
+        ], remaining=[])
+        c = self.check(order)
+        self.assertEqual((c.purchase_status, c.vendor_order_number), ('purchased', both))
+        self.assertIn('split this purchase', c.purchase_error)
+
     def test_price_went_up_is_a_failed_purchase_that_can_be_retried(self):
         order = self.buyable_order()
         self.c.post(self.url(f'{order.id}/process/'))

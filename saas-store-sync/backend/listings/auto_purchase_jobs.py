@@ -555,9 +555,8 @@ def apply_lookup_result(run) -> None:
             if str(r.get('order_id') or '').strip() == invoice]
     numbers = []
     for r in rows:
-        n = str(r.get('vendor_order_number') or '').strip()
-        if r.get('status') == 'order_found' and n and n not in numbers:
-            numbers.append(n)
+        if r.get('status') == 'order_found':
+            numbers += [n for n in split_order_numbers(r.get('vendor_order_number')) if n not in numbers]
     now = timezone.localtime().strftime('%d/%m/%Y %H:%M')
     if numbers:
         was_failed = check.purchase_status == PurchaseStatus.FAILED
@@ -568,6 +567,8 @@ def apply_lookup_result(run) -> None:
                 if p and UNREAD_NOTE not in p and not p.startswith(LOOKUP_NOTE)
                 and not p.startswith(STOPPED_PREFIX)]
         check.purchase_error = '; '.join(keep)
+        _note_line_numbers(check, {str(r.get('sku') or '').strip().upper(): r for r in rows}, 'order_found',
+                           keep_others=True)
         _set_lookup_note(check, f"found {check.vendor_order_number} in the vendor's orders ({now})"
                          + ('; the order had been placed before it was stopped' if was_failed else ''))
     else:
@@ -578,7 +579,28 @@ def apply_lookup_result(run) -> None:
         why = why or "no matching order in the vendor's order list"
         _set_lookup_note(check, f'not found ({now}): {why}')
     check.save(update_fields=['vendor_order_number', 'purchase_status', 'purchased_at', 'purchase_error',
-                              'updated_at'])
+                              'lines_json', 'updated_at'])
+
+
+def split_order_numbers(value) -> list[str]:
+    """'503-1, 503-2' -> ['503-1', '503-2'] (one item can carry several numbers when Amazon split the order)."""
+    return [n.strip() for n in str(value or '').split(',') if n.strip()]
+
+
+def _note_line_numbers(check, by_sku, status, *, keep_others=False) -> None:
+    """Each line's own vendor order number on the check's lines: the bot buys an order's items in one cart, and
+    Amazon may still split it into several orders, so the items of one order can have different numbers."""
+    lines = []
+    for ln in check.lines_json or []:
+        ln = dict(ln)
+        r = by_sku.get(str(ln.get('sku') or '').strip().upper()) or {}
+        number = ', '.join(split_order_numbers(r.get('vendor_order_number'))) if r.get('status') == status else ''
+        if number:
+            ln['vendor_order_number'] = number[:255]
+        elif not keep_others:
+            ln.pop('vendor_order_number', None)
+        lines.append(ln)
+    check.lines_json = lines
 
 
 STOPPED_PREFIX = 'Stopped by you'
@@ -692,9 +714,7 @@ def apply_purchase_result(run) -> None:
     bought = [s for s in wanted if (by_sku.get(s) or {}).get('status') == 'purchased']
     numbers = []
     for s in bought:
-        n = str(by_sku[s].get('vendor_order_number') or '').strip()
-        if n and n not in numbers:
-            numbers.append(n)
+        numbers += [n for n in split_order_numbers(by_sku[s].get('vendor_order_number')) if n not in numbers]
     problems = []
     tail = ' / '.join((run.stdout or '').strip().splitlines()[-3:])
     for s in wanted:
@@ -716,6 +736,7 @@ def apply_purchase_result(run) -> None:
 
     check.vendor_order_number = ', '.join(numbers)[:255]
     loss_notes = _apply_delivery(check, by_sku)
+    _note_line_numbers(check, by_sku, 'purchased')
     fields = ['purchase_status', 'purchased_at', 'purchase_error', 'vendor_order_number', 'lines_json', 'updated_at']
     if loss_notes:
         # Not bought because of the delivery fee: the order now shows as a loss for review (Force process).
