@@ -7,8 +7,8 @@ import Select from '../ui/Select';
  * Both cards work the same way: run times in a timezone, then "retry failed cycles"
  * (Failed listings back to Pending and scraped again). Scheduled Updates then sends
  * price/stock to the marketplace once; Auto Scraping never sends anything.
- * Inventory-only stores can give a vendor its own times ("Vendor times"); that vendor
- * is then left out of the store-wide times of the same card.
+ * Inventory-only and managed stores can give a vendor its own times ("Vendor times"); that
+ * vendor is then left out of the store-wide times of the same card.
  *
  * Saved as the store's ``auto_scrape`` and ``sync_schedule`` objects (each with ``vendors``).
  */

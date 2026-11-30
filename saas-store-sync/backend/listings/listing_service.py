@@ -2587,6 +2587,19 @@ def _filter_qs_by_source_vendor(qs, vendor_code):
     return qs.filter(source_vendor_code__iexact=code)
 
 
+def _exclude_source_vendors(qs, vendor_codes):
+    """Leave out managed listings of these store vendors (vendors with their own scheduled times)."""
+    from django.db.models import Q
+
+    codes = [c.strip() for c in (vendor_codes or []) if (c or "").strip()]
+    if not codes:
+        return qs
+    q = Q()
+    for code in codes:
+        q |= Q(source_vendor_code__iexact=code)
+    return qs.exclude(q)
+
+
 def _scrapeable_listings_qs(user, store, listing_ids=None):
     """Base queryset for managed inventory scrapes."""
     qs = StoreListing.objects.filter(user=user, store=store)
@@ -2626,7 +2639,7 @@ def _estimate_scrape_total(user, store, listing_ids=None) -> int:
     return total
 
 
-def start_scrape_async(user, store, listing_ids=None, vendor_code=None) -> dict:
+def start_scrape_async(user, store, listing_ids=None, vendor_code=None, exclude_vendor_codes=None) -> dict:
     """Start a managed-listing scrape on the regional Celery worker.
 
     Store-wide Start (no ``listing_ids``) scrapes only rows that are already
@@ -2661,6 +2674,7 @@ def start_scrape_async(user, store, listing_ids=None, vendor_code=None) -> dict:
         qs = qs.filter(inventory_sync_status=InventorySyncStatus.PENDING)
     if vendor_code:
         qs = _filter_qs_by_source_vendor(qs, vendor_code)
+    qs = _exclude_source_vendors(qs, exclude_vendor_codes)
     nora_map = None
     if _batch_needs_nora_inventory(qs):
         try:
@@ -4452,8 +4466,12 @@ def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_asy
     }
 
 
-def reset_inventory_status(user, store, scope: str = "failed") -> dict:
-    """Reset inventory_sync_status to pending so Start Scraping can run again."""
+def reset_inventory_status(user, store, scope: str = "failed", *, vendor_code=None,
+                           exclude_vendor_codes=None) -> dict:
+    """Reset inventory_sync_status to pending so Start Scraping can run again.
+
+    ``vendor_code`` limits it to one store vendor; ``exclude_vendor_codes`` leaves vendors out
+    (Auto Scheduling vendor times)."""
     scope = (scope or "failed").strip().lower()
     qs = StoreListing.objects.filter(
         user=user,
@@ -4473,6 +4491,7 @@ def reset_inventory_status(user, store, scope: str = "failed") -> dict:
         pass
     else:
         raise MarketplaceError('Scope must be "failed", "scraped", or "all".')
+    qs = _exclude_source_vendors(_filter_qs_by_source_vendor(qs, vendor_code), exclude_vendor_codes)
 
     updated = qs.update(
         inventory_sync_status=InventorySyncStatus.PENDING,

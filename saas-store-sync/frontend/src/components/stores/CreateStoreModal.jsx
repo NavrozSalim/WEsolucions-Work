@@ -603,7 +603,8 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
         return errs;
     };
     // Vendor times are for inventory-only stores; a duplicate copies the source store's vendors.
-    const scheduleAllowVendors = !isFullStore;
+    // Vendor times: inventory-only and managed stores (managed listings match the vendor by its code).
+    const scheduleAllowVendors = true;
     const scheduleVendorOptions = (() => {
         const seen = new Set();
         const out = [];

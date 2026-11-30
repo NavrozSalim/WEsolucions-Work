@@ -363,7 +363,8 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
     // Store / Price / Inventory / Auto Scheduling / Auto Purchasing (managed stores too).
     const maxStep = 5;
     // Vendor times are for inventory-only stores.
-    const scheduleAllowVendors = !isManaged;
+    // Vendor times: inventory-only and managed stores (managed listings match the vendor by its code).
+    const scheduleAllowVendors = true;
     // Lasoo managed: vendors optional (same as create). Reverb managed: required.
     const vendorsOptional = isManaged && (isLasoo || isBunnings || isTemu);
     const credentialsLabel = isSears

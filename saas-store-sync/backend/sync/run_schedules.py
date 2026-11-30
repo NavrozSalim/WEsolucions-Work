@@ -19,8 +19,11 @@ While any run is active on a store, the per-row pushes in ``catalog.scrape_failu
 and a Scheduled Update sends everything once at the end.
 
 Scope. A store-wide run covers every vendor except the ones that have their own times
-of the same kind (``VendorSchedule``). A vendor run covers only that vendor. Vendor
-times are for inventory-only stores (catalog ``ProductMapping`` rows).
+of the same kind (``VendorSchedule``). A vendor run covers only that vendor. Inventory-only
+stores match a vendor by the catalog product's vendor (``ProductMapping``); managed stores by
+the listing's vendor code (``StoreListing.source_vendor_code`` = the vendor's code, as the
+per-vendor Scrape / Push buttons on the managed listings page). A managed store-wide push
+still sends every listing's last price and stock (vendors with their own times included).
 
 Queue. One run per store at a time. A due run is saved as ``waiting`` and the minute
 checker starts it when the store is free (no other run, no scrape, no store update,
@@ -287,7 +290,6 @@ def _due_rows(kind: str):
 
     rows = (
         VendorSchedule.objects.filter(kind=kind, is_active=True, store__is_active=True, store_id__in=card_on)
-        .exclude(store__management_mode='full_store')
         .select_related('store')
     )
     for row in rows:
@@ -628,9 +630,7 @@ def _card_and_row(store, kind, vendor_id):
         return False, 0
     if not vendor_id:
         return True, int(card.retry_failed_cycles or 0)
-    if _is_managed(store):
-        return False, 0
-    row = VendorSchedule.objects.filter(store=store, vendor_id=vendor_id, kind=kind, is_active=True).first()
+    row =VendorSchedule.objects.filter(store=store, vendor_id=vendor_id, kind=kind, is_active=True).first()
     if row is None:
         return False, 0
     return True, int(row.retry_failed_cycles or 0)
@@ -640,8 +640,6 @@ def _excluded_vendor_ids(store, kind) -> list:
     """Vendors with their own times of ``kind`` (left out of the store-wide run)."""
     from sync.models import VendorSchedule
 
-    if _is_managed(store):
-        return []
     return list(
         VendorSchedule.objects.filter(store=store, kind=kind, is_active=True).values_list('vendor_id', flat=True)
     )
@@ -805,13 +803,29 @@ def _mydeal_bot_upload(store, include, exclude) -> dict:
     return {'push': 'queued', 'upload_run_id': str(run.id), 'upload_vendors': len(vendor_ids)}
 
 
-# --- managed (full_store StoreListing) stores: store-wide only ---------------
+# --- managed (full_store StoreListing) stores ------------------------------
 
-def _managed_failed_count(store) -> int:
+def _vendor_codes(vendor_ids) -> list[str]:
+    """Vendor codes of these vendor ids: managed listings name their vendor by code."""
+    from vendor.models import Vendor
+
+    if not vendor_ids:
+        return []
+    return [c for c in Vendor.objects.filter(pk__in=list(vendor_ids)).values_list('code', flat=True) if c]
+
+
+def _managed_scope(qs, include_codes, exclude_codes):
+    from listings.listing_service import _exclude_source_vendors, _filter_qs_by_source_vendor
+
+    code = include_codes[0] if include_codes else None
+    return _exclude_source_vendors(_filter_qs_by_source_vendor(qs, code), exclude_codes)
+
+
+def _managed_failed_count(store, include_codes=(), exclude_codes=()) -> int:
     from listings.models import InventorySyncStatus, ListingStatus, StoreListing
 
     # Same rows ``reset_inventory_status(scope='failed')`` resets.
-    return StoreListing.objects.filter(
+    qs = StoreListing.objects.filter(
         user=store.user,
         store=store,
         status__in=[
@@ -821,22 +835,31 @@ def _managed_failed_count(store) -> int:
             ListingStatus.FAILED,
         ],
         inventory_sync_status=InventorySyncStatus.FAILED,
-    ).count()
+    )
+    return _managed_scope(qs, include_codes, exclude_codes).count()
 
 
-def _managed_reset(store, scope) -> int:
+def _managed_reset(store, scope, include_codes=(), exclude_codes=()) -> int:
     from listings import listing_service
 
-    return int((listing_service.reset_inventory_status(store.user, store, scope=scope) or {}).get('updated') or 0)
+    res = listing_service.reset_inventory_status(
+        store.user, store, scope=scope,
+        vendor_code=(include_codes[0] if include_codes else None), exclude_vendor_codes=list(exclude_codes) or None,
+    )
+    return int((res or {}).get('updated') or 0)
 
 
-def _managed_scrape_pass(store, heartbeat) -> dict:
+def _managed_scrape_pass(store, heartbeat, include_codes=(), exclude_codes=()) -> dict:
     from listings import listing_service
     from sync.tasks import _wait_managed_listing_scrape
 
     heartbeat(force=True)
     try:
-        listing_service.start_scrape_async(store.user, store)
+        listing_service.start_scrape_async(
+            store.user, store,
+            vendor_code=(include_codes[0] if include_codes else None),
+            exclude_vendor_codes=list(exclude_codes) or None,
+        )
     except Exception as exc:  # noqa: BLE001
         return {'stop': 'error', 'error': str(exc)[:500]}
     res = _wait_managed_listing_scrape(store, on_poll=heartbeat) or {}
@@ -848,14 +871,16 @@ def _managed_scrape_pass(store, heartbeat) -> dict:
     return {}
 
 
-def _managed_push(store) -> dict:
+def _managed_push(store, include_codes=()) -> dict:
     from listings import listing_service
     from sync.tasks import _store_can_push_to_marketplace
 
     if not _store_can_push_to_marketplace(store.id):
         return {'push': 'skipped_not_connected'}
     try:
-        res = listing_service.push_inventory(store.user, store) or {}
+        res = listing_service.push_inventory(
+            store.user, store, vendor_code=(include_codes[0] if include_codes else None),
+        ) or {}
     except Exception as exc:  # noqa: BLE001 — MarketplaceError and others
         logger.exception('Scheduled update managed push failed store=%s', store.id)
         return {'push': 'failed', 'push_error': str(exc)[:300]}
@@ -910,11 +935,15 @@ def execute_run(run_id) -> dict:
     source = 'auto_scrape' if kind == KIND_SCRAPE else 'scheduled_update'
 
     if managed:
-        reset_all = lambda: _managed_reset(store, 'all')  # noqa: E731
-        reset_failed = lambda: _managed_reset(store, 'failed')  # noqa: E731
-        scrape_pass = lambda: _managed_scrape_pass(store, heartbeat)  # noqa: E731
-        failed_count = lambda: _managed_failed_count(store)  # noqa: E731
-        push = lambda: _managed_push(store)  # noqa: E731
+        inc_codes, exc_codes = _vendor_codes(include), _vendor_codes(exclude)
+        if include and not inc_codes:
+            _finish(run, 'skipped', {'stop_reason': 'vendor_not_found'})
+            return {'run_id': str(run.id), 'skipped': True, 'reason': 'vendor_not_found'}
+        reset_all = lambda: _managed_reset(store, 'all', inc_codes, exc_codes)  # noqa: E731
+        reset_failed = lambda: _managed_reset(store, 'failed', inc_codes, exc_codes)  # noqa: E731
+        scrape_pass = lambda: _managed_scrape_pass(store, heartbeat, inc_codes, exc_codes)  # noqa: E731
+        failed_count = lambda: _managed_failed_count(store, inc_codes, exc_codes)  # noqa: E731
+        push = lambda: _managed_push(store, inc_codes)  # noqa: E731
     else:
         reset_all = lambda: _catalog_reset_all(store, include, exclude)  # noqa: E731
         reset_failed = lambda: _catalog_reset_failed(store, include, exclude)  # noqa: E731

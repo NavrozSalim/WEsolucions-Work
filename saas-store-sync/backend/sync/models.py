@@ -70,7 +70,7 @@ class AutoScrapeSchedule(models.Model):
 
 
 class VendorSchedule(models.Model):
-    """Own run times for one vendor on one store (inventory-only stores).
+    """Own run times for one vendor on one store (inventory-only and managed stores).
 
     ``kind='scrape'`` overrides the store's Auto Scraping times for this vendor;
     ``kind='update'`` overrides its Scheduled Updates times. A vendor with its own

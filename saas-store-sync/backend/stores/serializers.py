@@ -1386,8 +1386,6 @@ class StoreSerializer(serializers.ModelSerializer):
         except ValueError as exc:
             raise ValidationError({field: str(exc)}) from None
         vendors = clean.get('vendors') or []
-        if vendors and management_mode == 'full_store':
-            raise ValidationError({field: 'Vendor times are only for inventory-only stores.'})
         if vendors:
             ids = [row['vendor_id'] for row in vendors]
             try:

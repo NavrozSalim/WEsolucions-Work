@@ -166,10 +166,12 @@ class DueTests(Base):
         run = ScheduledRun.objects.get(pk=run_ids[0])
         self.assertEqual((run.kind, run.vendor_id, run.status), (rs.KIND_UPDATE, self.costco.id, 'waiting'))
 
-    def test_vendor_rows_ignored_on_managed_store(self):
+    def test_vendor_rows_run_on_managed_store(self):
         Store.objects.filter(pk=self.store.pk).update(management_mode='full_store')
         self._vendor_row(self.costco, rs.KIND_SCRAPE, times=('07:00',))
-        self.assertEqual(rs.check_due(rs.KIND_SCRAPE, datetime(2026, 11, 15, 7, 0, tzinfo=SYD)), [])
+        run_ids = rs.check_due(rs.KIND_SCRAPE, datetime(2026, 11, 15, 7, 0, tzinfo=SYD))
+        self.assertEqual(len(run_ids), 1)
+        self.assertEqual(ScheduledRun.objects.get(pk=run_ids[0]).vendor_id, self.costco.id)
 
     def test_old_sync_schedule_without_run_times_uses_its_frequency(self):
         SyncSchedule.objects.filter(pk=self.update.pk).update(run_times=[], crontab_hour='*/12', crontab_minute='0')
@@ -484,16 +486,84 @@ class SerializerTests(Base):
                 'enabled': True, 'run_times': ['05:00'],
                 'vendors': [{'vendor_id': '00000000-0000-0000-0000-000000000000', 'run_times': ['04:00']}],
             }}, 'inventory_only')
-        with self.assertRaises(ValidationError):
-            ser._validate_schedule_payloads({'sync_schedule': {
-                'enabled': True, 'run_times': ['05:00'],
-                'vendors': [{'vendor_id': str(self.costco.id), 'run_times': ['04:00']}],
-            }}, 'full_store')
+        # Managed stores can have vendor times too.
+        ser._validate_schedule_payloads({'sync_schedule': {
+            'enabled': True, 'run_times': ['05:00'],
+            'vendors': [{'vendor_id': str(self.costco.id), 'run_times': ['04:00']}],
+        }}, 'full_store')
         with self.assertRaises(ValidationError):
             ser._validate_schedule_payloads({'sync_schedule': {'enabled': True, 'run_times': ['99:00']}},
                                             'inventory_only')
         # Off or absent is fine.
         ser._validate_schedule_payloads({'auto_scrape': {'enabled': False}}, 'inventory_only')
+
+
+class ManagedVendorRunTests(Base):
+    """Managed (full_store) stores: vendor runs match listings by the vendor's code."""
+
+    def setUp(self):
+        super().setUp()
+        Store.objects.filter(pk=self.store.pk).update(management_mode='full_store')
+        self.store.refresh_from_db()
+
+    def _listing(self, key, code, status='synced'):
+        from listings.models import StoreListing
+
+        return StoreListing.objects.create(
+            user=self.user, store=self.store, external_product_key=key, external_variant_key=key, sku=key,
+            title=key, action='create', status='uploaded_production', source_vendor_code=code,
+            vendor_url=f'https://example.com/{key}', inventory_sync_status=status,
+        )
+
+    def _run(self, kind, vendor=None):
+        from listings.models import InventorySyncStatus, StoreListing
+
+        run = self._running(kind, vendor)
+        calls = {}
+
+        def scrape(user, store, listing_ids=None, vendor_code=None, exclude_vendor_codes=None):
+            calls['scrape'] = (vendor_code, exclude_vendor_codes)
+            StoreListing.objects.filter(store=store, inventory_sync_status=InventorySyncStatus.PENDING).update(
+                inventory_sync_status=InventorySyncStatus.SCRAPED)
+            return {'started': True}
+
+        def push(user, store, listing_ids=None, vendor_code=None, **k):
+            calls['push'] = vendor_code
+            return {'ok': True, 'pushed': 1, 'failed': 0}
+
+        with patch('listings.listing_service.start_scrape_async', side_effect=scrape),                 patch('sync.tasks._wait_managed_listing_scrape', return_value={'completed': True}),                 patch('listings.listing_service.push_inventory', side_effect=push),                 patch('sync.tasks._store_can_push_to_marketplace', return_value=True):
+            result = rs.execute_run(str(run.id))
+        return result, calls
+
+    def test_vendor_run_covers_only_that_vendors_listings(self):
+        c1 = self._listing('c1', 'sched_costco')
+        a1 = self._listing('a1', 'sched_amazon')
+        self._vendor_row(self.costco, rs.KIND_UPDATE)
+        result, calls = self._run(rs.KIND_UPDATE, self.costco)
+        self.assertEqual(result.get('reset_all'), 1, result)
+        self.assertEqual(calls['scrape'], ('sched_costco', None))
+        self.assertEqual(calls['push'], 'sched_costco')
+        c1.refresh_from_db()
+        a1.refresh_from_db()
+        self.assertEqual((c1.inventory_sync_status, a1.inventory_sync_status), ('scraped', 'synced'))
+
+    def test_store_wide_run_leaves_out_vendors_with_own_times(self):
+        self._listing('c1', 'sched_costco')
+        a1 = self._listing('a1', 'SCHED_AMAZON')   # codes match without case
+        self._vendor_row(self.amazon, rs.KIND_UPDATE)
+        result, calls = self._run(rs.KIND_UPDATE)
+        self.assertEqual(result['reset_all'], 1)
+        self.assertEqual(calls['scrape'], (None, ['sched_amazon']))
+        self.assertIsNone(calls['push'])           # the store-wide push sends every listing's last price/stock
+        a1.refresh_from_db()
+        self.assertEqual(a1.inventory_sync_status, 'synced')
+
+    def test_failed_retry_counts_only_the_vendors_listings(self):
+        self._listing('c1', 'sched_costco', status='failed')
+        self._listing('a1', 'sched_amazon', status='failed')
+        self.assertEqual(rs._managed_failed_count(self.store, ['sched_costco'], []), 1)
+        self.assertEqual(rs._managed_failed_count(self.store, [], ['sched_costco']), 1)
+        self.assertEqual(rs._managed_failed_count(self.store), 2)
 
 
 class MydealBotUploadTests(Base):
