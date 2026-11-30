@@ -3595,7 +3595,11 @@ def invoke_costway_au_ingest(store_id: str, *, job_id: str | None = None) -> dic
         kwargs={'store_id': str(store_id), 'job_id': job_id},
         queue=QUEUE_FEED_AU,
     )
-    return async_result.get(timeout=timeout)
+    # Callers are Celery tasks (Scheduled Update runs on the sync worker). Inside a
+    # worker a plain ``get()`` raises "Never call result.get() within a task!" at once,
+    # so the run pushed while every Costway row was still Pending (0 sent) and the
+    # feed landed later with no push. Waiting is safe: feed-au is a separate worker.
+    return async_result.get(timeout=timeout, disable_sync_subtasks=False)
 
 
 @shared_task(bind=True, max_retries=3)

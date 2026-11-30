@@ -192,6 +192,29 @@ class CostwayIngestInvokeTests(SimpleTestCase):
         self.assertEqual(mock_async.call_args.kwargs.get('queue'), QUEUE_FEED_AU)
         mock_async.return_value.get.assert_called_once()
 
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
+    @patch('catalog.tasks.costway_au_ingest_task.apply_async')
+    def test_invoke_waits_when_called_inside_a_worker_task(self, mock_async):
+        # A Scheduled Update calls this from a task on the sync worker, where Celery
+        # refuses a plain result.get(). The wait must still happen.
+        from celery._state import _set_task_join_will_block, task_join_will_block
+        from celery.result import AsyncResult
+        from unittest.mock import Mock
+
+        from catalog.tasks import invoke_costway_au_ingest
+
+        backend = Mock()
+        backend.wait_for_pending.return_value = {'status': 'ok', 'updated': 5}
+        mock_async.return_value = AsyncResult('costway-job', backend=backend)
+        was = task_join_will_block()
+        _set_task_join_will_block(True)
+        try:
+            out = invoke_costway_au_ingest('store-1')
+        finally:
+            _set_task_join_will_block(was)
+        self.assertEqual(out['updated'], 5)
+        backend.wait_for_pending.assert_called_once()
+
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
     @patch('catalog.tasks.costway_au_ingest_task.apply_async')
     @patch('catalog.tasks.run_costway_au_ingest', return_value={'status': 'ok', 'updated': 1})
