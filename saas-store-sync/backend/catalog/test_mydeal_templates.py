@@ -15,6 +15,7 @@ from catalog.models import CatalogUpload, CatalogUploadRow, MydealTemplateRow, P
 from catalog.marketplace_rrp import compute_marketplace_rrp
 from catalog.mydeal_templates import (
     MYDEAL_INVENTORY_HEADERS,
+    MYDEAL_PRICE_EXPORT_HEADERS,
     MYDEAL_PRICE_HEADERS,
     _export_inventory_csv,
     _export_price_csv,
@@ -167,7 +168,7 @@ class MydealTemplateTests(TestCase):
         self.assertEqual(set(out['kinds']), {'price', 'inventory'})
         self.assertTrue(out['status']['ready'])
 
-    def test_export_price_fills_price_and_rrp(self):
+    def test_export_price_fills_price_without_rrp(self):
         MydealTemplateRow.objects.create(
             store=self.store,
             kind=MydealTemplateRow.Kind.PRICE,
@@ -180,11 +181,17 @@ class MydealTemplateTests(TestCase):
         )
         content = _export_price_csv(self.store).decode('utf-8')
         lines = content.strip().splitlines()
-        self.assertEqual(lines[0], ','.join(MYDEAL_PRICE_HEADERS))
+        self.assertEqual(lines[0], ','.join(MYDEAL_PRICE_EXPORT_HEADERS))
+        self.assertNotIn('RRP(IncGST)', lines[0])
         data = lines[1].split(',')
+        self.assertEqual(len(data), 7)
         self.assertEqual(data[3], 'MD-SKU-1')
         self.assertEqual(data[6], '50.00')
-        self.assertEqual(data[7], '100.00')
+
+    def test_price_template_without_rrp_column_is_accepted(self):
+        body = ','.join(MYDEAL_PRICE_EXPORT_HEADERS) + '\nD1,V1,E1,MD-SKU-1,,Title,50.00\n'
+        out = ingest_mydeal_template(self.store, 'price', io.BytesIO(body.encode('utf-8')))
+        self.assertEqual(out['row_count'], 1)
 
     def _inventory_row(self, sku='MD-SKU-1', discontinued='FALSE'):
         return MydealTemplateRow.objects.create(

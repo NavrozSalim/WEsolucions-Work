@@ -1,8 +1,8 @@
 """
 Mydeal marketplace: upload Price / Inventory CSV templates and export filled files.
 
-RRP(IncGST) = Price(IncGST) / ((100 - mydeal_rrp_margin_percentage) / 100)
-when discount % is set and > 0 (e.g. 26 means price is 74% of RRP).
+The Price template from MyDeal has an RRP(IncGST) column. The exported Price
+file leaves it out and sends Price(IncGST) only.
 """
 from __future__ import annotations
 
@@ -16,9 +16,8 @@ from typing import Any
 from django.db import transaction
 from django.http import HttpResponse
 
-from catalog.marketplace_rrp import compute_marketplace_rrp
 from catalog.models import MydealTemplateRow, ProductMapping
-from stores.models import Store, StoreVendorPriceSettings
+from stores.models import Store
 from vendor.models import Vendor
 
 MYDEAL_PRICE_HEADERS = [
@@ -31,6 +30,12 @@ MYDEAL_PRICE_HEADERS = [
     'Price(IncGST)',
     'RRP(IncGST)',
 ]
+
+# The exported Price file: the MyDeal Price template without RRP(IncGST).
+MYDEAL_PRICE_EXPORT_HEADERS = [h for h in MYDEAL_PRICE_HEADERS if h != 'RRP(IncGST)']
+
+# A Price template upload may come with or without the RRP(IncGST) column.
+_PRICE_HEADER_SETS = (MYDEAL_PRICE_HEADERS, MYDEAL_PRICE_EXPORT_HEADERS)
 
 MYDEAL_INVENTORY_HEADERS = [
     'DealID',
@@ -120,7 +125,7 @@ def _read_csv_rows(file_obj) -> tuple[list[str], list[dict[str, str]]]:
 
 
 def _classify_mydeal_csv_headers(headers: list[str]) -> str | None:
-    if headers == MYDEAL_PRICE_HEADERS:
+    if headers in _PRICE_HEADER_SETS:
         return MydealTemplateRow.Kind.PRICE
     if headers == MYDEAL_INVENTORY_HEADERS:
         return MydealTemplateRow.Kind.INVENTORY
@@ -128,9 +133,12 @@ def _classify_mydeal_csv_headers(headers: list[str]) -> str | None:
 
 
 def _validate_headers(headers: list[str], expected: list[str]) -> None:
+    if expected == MYDEAL_PRICE_HEADERS and headers in _PRICE_HEADER_SETS:
+        return
     if headers != expected:
         raise ValueError(
             f'Invalid template headers. Expected exactly: {", ".join(expected)}'
+            + (' (RRP(IncGST) may be left out)' if expected == MYDEAL_PRICE_HEADERS else '')
         )
 
 
@@ -532,13 +540,7 @@ def _catalog_removed_sku_keys(store: Store) -> set[str]:
 
 
 def _listing_data_by_sku(store: Store) -> dict[str, dict[str, Any]]:
-    """Map normalized SKU -> {price, stock, margin_pct, vendor_id, vendor_name}."""
-    margin_by_vendor: dict[str, Decimal | None] = {}
-    for ps in StoreVendorPriceSettings.objects.filter(store=store).select_related('vendor'):
-        vid = str(ps.vendor_id)
-        m = ps.mydeal_rrp_margin_percentage
-        margin_by_vendor[vid] = Decimal(str(m)) if m is not None else None
-
+    """Map normalized SKU -> {price, stock, vendor_id, vendor_name}."""
     out: dict[str, dict[str, Any]] = {}
     qs = (
         ProductMapping.objects.filter(store=store, is_active=True)
@@ -556,13 +558,10 @@ def _listing_data_by_sku(store: Store) -> dict[str, dict[str, Any]]:
                 sku_keys.append(s)
         if not sku_keys:
             continue
-        vid = str(pm.product.vendor_id) if pm.product_id else ''
-        margin_pct = margin_by_vendor.get(vid)
         vendor = _mapping_vendor(pm)
         entry = {
             'price': pm.store_price,
             'stock': pm.store_stock,
-            'margin_pct': margin_pct,
             'vendor_id': vendor['id'],
             'vendor_name': vendor['name'],
         }
@@ -603,7 +602,7 @@ def _kind_title(kind: str) -> str:
 
 def _headers_for(kind: str) -> list[str]:
     if kind == MydealTemplateRow.Kind.PRICE:
-        return MYDEAL_PRICE_HEADERS
+        return MYDEAL_PRICE_EXPORT_HEADERS
     return MYDEAL_INVENTORY_HEADERS
 
 
@@ -620,16 +619,11 @@ def _price_line(tr: MydealTemplateRow, lookup: _SkuLookup) -> list[str]:
     sku = _normalize_sku(tr.sku)
     data = lookup.by_sku.get(sku, {})
     price = data.get('price')
-    margin_pct = data.get('margin_pct')
     price_str = ''
-    rrp_str = ''
     if price is not None:
         try:
             p = Decimal(str(price)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
             price_str = f'{p:.2f}'
-            rrp = compute_marketplace_rrp(p, margin_pct)
-            if rrp is not None:
-                rrp_str = f'{rrp:.2f}'
         except Exception:
             pass
     return [
@@ -640,7 +634,6 @@ def _price_line(tr: MydealTemplateRow, lookup: _SkuLookup) -> list[str]:
         tr.options,
         tr.deal_title,
         price_str,
-        rrp_str,
     ]
 
 

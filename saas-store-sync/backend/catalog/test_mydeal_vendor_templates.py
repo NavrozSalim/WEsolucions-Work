@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 from catalog.models import MydealTemplateRow, ProductMapping
 from catalog.mydeal_templates import (
     MYDEAL_INVENTORY_HEADERS,
-    MYDEAL_PRICE_HEADERS,
+    MYDEAL_PRICE_EXPORT_HEADERS,
     _export_inventory_csv,
     _export_price_csv,
     build_export_response,
@@ -128,7 +128,7 @@ class MydealVendorTemplateTests(TestCase):
     def test_vendor_files_add_up_to_all_vendor_file(self):
         files = self._zip(build_export_response(self.store, 'by_vendor'))
         for kind, export, headers in (
-            ('Price', _export_price_csv, MYDEAL_PRICE_HEADERS),
+            ('Price', _export_price_csv, MYDEAL_PRICE_EXPORT_HEADERS),
             ('Inventory', _export_inventory_csv, MYDEAL_INVENTORY_HEADERS),
         ):
             combined = _rows(export(self.store))
@@ -141,14 +141,14 @@ class MydealVendorTemplateTests(TestCase):
             self.assertEqual(sorted(split), sorted(combined[1:]))
             self.assertEqual(len(split), 4)
 
-    def test_single_vendor_price_csv_uses_that_vendors_margin(self):
+    def test_single_vendor_price_csv_has_no_rrp(self):
         resp = build_export_response(self.store, 'price', str(self.vevor.id))
         self.assertIn('Vevor Test - Price Template.csv', resp['Content-Disposition'])
         rows = _rows(resp.content)
-        self.assertEqual(rows[0], MYDEAL_PRICE_HEADERS)
+        self.assertEqual(rows[0], MYDEAL_PRICE_EXPORT_HEADERS)
         by_sku = {r[3]: r for r in rows[1:]}
         self.assertEqual(set(by_sku), {'MD-VEV', 'MD-VEV-GONE'})
-        self.assertEqual(by_sku['MD-VEV'][6:8], ['80.00', '100.00'])
+        self.assertEqual(by_sku['MD-VEV'][6:], ['80.00'])
 
     def test_single_vendor_both_is_zip_of_two_files(self):
         resp = build_export_response(self.store, 'both', str(self.amazon.id))
