@@ -107,6 +107,10 @@ function isWallkoalaCode(code) {
     return /wall\s*koala|wallkoala/i.test(String(code || ''));
 }
 
+function isV8Code(code) {
+    return String(code || '').trim().toLowerCase().replace(/[\s_-]/g, '') === 'v8';
+}
+
 function isFeedVendorCode(code) {
     return isVevorCode(code) || isCostwayCode(code);
 }
@@ -124,7 +128,7 @@ function vendorUrlPlaceholder(code) {
     if (c.includes('costco')) return 'https://www.costco.com.au/…';
     if (c.includes('costway')) return 'https://au.costway.com/…';
     if (c.includes('vevor')) return 'https://www.vevor.com.au/…';
-    if (c.includes('wallkoala') || c.includes('wall koala')) {
+    if (c.includes('wallkoala') || c.includes('wall koala') || isV8Code(c)) {
         return '(optional — not used for scrape)';
     }
     if (c.includes('heb')) return 'https://www.heb.com/…';
@@ -142,6 +146,7 @@ function VendorSourceFields({
 }) {
     const feedSelected = vevorSelected || costwaySelected;
     const wallkoalaSelected = isWallkoalaCode(selectedVendor);
+    const v8Selected = isV8Code(selectedVendor);
     return (
         <>
             <div className="sm:col-span-2">
@@ -151,7 +156,7 @@ function VendorSourceFields({
                     value={form.vendor_url}
                     onChange={set('vendor_url')}
                     type="url"
-                    required={!!urlRequired && !noraSelected && !feedSelected && !wallkoalaSelected}
+                    required={!!urlRequired && !noraSelected && !feedSelected && !wallkoalaSelected && !v8Selected}
                 />
                 {noraSelected ? (
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -161,6 +166,11 @@ function VendorSourceFields({
                 {wallkoalaSelected ? (
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                         Optional. Price and stock come from the Wallkoala file by Vendor ID (Vendor Price and Vendor Inventory). Vendor Shipping Price is not added.
+                    </p>
+                ) : null}
+                {v8Selected ? (
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        Optional. Stock comes from the V8 file: the Vendor ID is matched to column A (SKU) and stock is column B (Inventory). Price is not taken from the file.
                     </p>
                 ) : null}
                 {vevorSelected ? (
@@ -174,13 +184,15 @@ function VendorSourceFields({
                     </p>
                 ) : null}
             </div>
-            {(noraSelected || wallkoalaSelected || feedSelected) ? (
+            {(noraSelected || wallkoalaSelected || v8Selected || feedSelected) ? (
                 <div className="sm:col-span-2">
                     <Input
-                        label="Vendor ID (Optional)"
+                        label={v8Selected ? 'Vendor ID' : 'Vendor ID (Optional)'}
                         placeholder={
                             noraSelected
                                 ? 'Nora BarCode after cleaning, e.g. 8FNZ100-DL-G1'
+                                : v8Selected
+                                    ? 'SKU from column A of the V8 file, e.g. C002-box'
                                 : wallkoalaSelected
                                     ? 'Vendor ID from the Wallkoala file, e.g. WK-NEW-1001'
                                     : costwaySelected
@@ -189,7 +201,7 @@ function VendorSourceFields({
                         }
                         value={form.vendor_id}
                         onChange={set('vendor_id')}
-                        required={noraSelected || wallkoalaSelected}
+                        required={noraSelected || wallkoalaSelected || v8Selected}
                     />
                 </div>
             ) : null}
@@ -683,6 +695,7 @@ export default function ListingFormModal({
     const vevorSelected = isVevorCode(selectedVendor);
     const costwaySelected = isCostwayCode(selectedVendor);
     const wallkoalaSelected = isWallkoalaCode(selectedVendor);
+    const v8Selected = isV8Code(selectedVendor);
     const selectedVendorName =
         storeVendors.find((v) => v.code === selectedVendor)?.name || form.vendor_name || '';
 
@@ -696,7 +709,7 @@ export default function ListingFormModal({
     const setVendor = (e) => {
         const code = e.target.value;
         const name = storeVendors.find((v) => v.code === code)?.name || '';
-        const keepVendorId = isNoraCode(code) || isFeedVendorCode(code) || isWallkoalaCode(code);
+        const keepVendorId = isNoraCode(code) || isFeedVendorCode(code) || isWallkoalaCode(code) || isV8Code(code);
         setForm((f) => ({
             ...f,
             source_vendor_code: code,
@@ -704,7 +717,7 @@ export default function ListingFormModal({
             ...(keepVendorId
                 ? { vendor_url: f.vendor_url }
                 : {
-                    vendor_id: (isNoraCode(f.source_vendor_code) || isFeedVendorCode(f.source_vendor_code) || isWallkoalaCode(f.source_vendor_code))
+                    vendor_id: (isNoraCode(f.source_vendor_code) || isFeedVendorCode(f.source_vendor_code) || isWallkoalaCode(f.source_vendor_code) || isV8Code(f.source_vendor_code))
                         ? ''
                         : f.vendor_id,
                 }),
@@ -739,7 +752,12 @@ export default function ListingFormModal({
             setSaving(false);
             return;
         }
-        if (selectedVendor && !noraSelected && !wallkoalaSelected && !String(form.vendor_url || '').trim()) {
+        if (v8Selected && !String(form.vendor_id || '').trim()) {
+            setError('Vendor ID is required for V8 (SKU from column A of the V8 file).');
+            setSaving(false);
+            return;
+        }
+        if (selectedVendor && !noraSelected && !wallkoalaSelected && !v8Selected && !String(form.vendor_url || '').trim()) {
             setError('Vendor URL is required for the selected vendor.');
             setSaving(false);
             return;

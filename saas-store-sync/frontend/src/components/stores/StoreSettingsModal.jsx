@@ -10,7 +10,7 @@ import MydealUploadModal from '../catalog/MydealUploadModal';
 import LasooConnectionFields from './LasooConnectionFields';
 import BunningsConnectionFields from './BunningsConnectionFields';
 import TemuConnectionFields, { buildTemuPayload, emptyTemuFields } from './TemuConnectionFields';
-import NoraInventoryUploadField, { isNoraVendor, isWallkoalaVendor } from './NoraInventoryUploadField';
+import NoraInventoryUploadField, { inventoryFileKind, uploadInventoryFile } from './NoraInventoryUploadField';
 import AutoPurchasingStep, { autoBuyRowsFromStore, buildAutoBuyPayload } from './AutoPurchasingStep';
 import {
     AutoSchedulingStep,
@@ -1047,12 +1047,11 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
                                     </div>
                                     {(() => {
                                         const selected = vendors.find((v) => String(v.id) === String(vi.vendor_id));
-                                        const showNora = isNoraVendor(selected);
-                                        const showWallkoala = isWallkoalaVendor(selected);
-                                        if (!showNora && !showWallkoala) return null;
+                                        const fileKind = inventoryFileKind(selected);
+                                        if (!fileKind) return null;
                                         return (
                                         <NoraInventoryUploadField
-                                            kind={showWallkoala ? 'wallkoala' : 'nora'}
+                                            kind={fileKind}
                                             vendorId={vi.vendor_id}
                                             storeId={store?.id}
                                             fileName={vi.nora_inventory_file_name || ''}

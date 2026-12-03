@@ -200,8 +200,9 @@ class StoreListingListCreateView(APIView):
                 )
                 & ~Q(sku='')
             )
+            # V8 always runs: a listing without a Vendor ID fails with the reason.
             scrapeable_count = inv_qs.exclude(
-                empty_url & empty_vid & ~feed_with_sku
+                empty_url & empty_vid & ~feed_with_sku & ~Q(source_vendor_code__iexact='v8')
             ).count()
             response.data['scrapeable_count'] = scrapeable_count
         return response

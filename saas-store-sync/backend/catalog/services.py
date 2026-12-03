@@ -27,7 +27,7 @@ EXPECTED_COLUMNS = INTERNAL_FIELDS
 
 CANONICAL_VENDOR_NAMES = (
     'AmazonUS', 'AmazonAU', 'EbayUS', 'EbayAU',
-    'VevorAU', 'CostwayAU', 'CostcoAU', 'HebUS', 'Nora Inventory', 'Wallkoala',
+    'VevorAU', 'CostwayAU', 'CostcoAU', 'HebUS', 'Nora Inventory', 'Wallkoala', 'V8',
     'AliExpress UK', 'AliExpress US', 'AliExpress AU',
 )
 
@@ -53,6 +53,7 @@ _VENDOR_ALIAS_TO_CODE: dict[str, str] = {
     'wallkoala': 'wallkoala', 'wall koala': 'wallkoala',
     'wallkoalaau': 'wallkoala', 'wallkoala au': 'wallkoala',
     'wall-koala': 'wallkoala', 'wall_koala': 'wallkoala',
+    'v8': 'v8', 'v 8': 'v8', 'v-8': 'v8', 'v_8': 'v8',
     'aliexpress uk': 'aliexpressuk', 'aliexpressuk': 'aliexpressuk',
     'aliexpress_us': 'aliexpressus', 'aliexpress us': 'aliexpressus',
     'aliexpressus': 'aliexpressus',
@@ -254,6 +255,16 @@ def build_catalog_row_instance(
             f"Use one of: {', '.join(CANONICAL_VENDOR_NAMES)}."
         )
     is_ebay_v = vendor_is_ebay(vendor, vendor_name_raw)
+    if (
+        action_norm == 'add'
+        and vendor is not None
+        and (vendor.code or '').strip().lower() == 'v8'
+        and _normalize(vendor_id_raw) is None
+    ):
+        return None, (
+            f"Row {row_num}: V8 rows require Vendor ID for Add "
+            f"(the SKU in column A of the V8 file)"
+        )
 
     if store_is_sears(store) and action_norm in ('add', 'update'):
         marketplace_parent_sku_raw, marketplace_child_sku_raw = _sears_listing_skus(

@@ -32,7 +32,7 @@ const SYNC_STYLES = {
     failed: 'bg-rose-50 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300',
 };
 
-const NAMED_SCRAPE_VENDORS = ['Costway', 'Vevor', 'Wallkoala', 'Nora', 'HEB', 'Costco', 'Amazon', 'eBay'];
+const NAMED_SCRAPE_VENDORS = ['Costway', 'Vevor', 'Wallkoala', 'V8', 'Nora', 'HEB', 'Costco', 'Amazon', 'eBay'];
 
 function scrapeVendorLabel(progress) {
     const explicit = String(progress?.vendor_label || '').trim();

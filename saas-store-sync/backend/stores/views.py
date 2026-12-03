@@ -299,6 +299,101 @@ class StoreViewSet(viewsets.ModelViewSet):
             'uploaded_at': inv.nora_inventory_uploaded_at,
         })
 
+    @staticmethod
+    def _read_v8_upload(request):
+        """(file, bytes, stock map) for a V8 upload, or a 400 Response when it is rejected."""
+        from scrapers.v8_ingest import V8FileError, load_v8_stock_map
+
+        upload = request.FILES.get('file')
+        if not upload:
+            return None, Response({'detail': 'Attach the V8 file as "file".'}, status=status.HTTP_400_BAD_REQUEST)
+        if hasattr(upload, 'seek'):
+            upload.seek(0)
+        payload = upload.read()
+        if hasattr(upload, 'seek'):
+            upload.seek(0)
+        try:
+            stock_map = load_v8_stock_map(payload, upload.name or '')
+        except V8FileError as exc:
+            return None, Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return (upload, payload, stock_map), None
+
+    @action(detail=False, methods=['post'], url_path='v8-inventory-check')
+    def check_v8_inventory(self, request):
+        """Check a V8 file before the store exists (store wizard). Saves nothing."""
+        parsed, error = self._read_v8_upload(request)
+        if error is not None:
+            return error
+        _upload, _payload, stock_map = parsed
+        return Response({
+            'ok': True,
+            'skus': len(stock_map),
+            'message': f'V8 file OK ({len(stock_map)} SKU(s)). It uploads after you save the store.',
+        })
+
+    @action(detail=True, methods=['post'], url_path='v8-inventory')
+    def upload_v8_inventory(self, request, pk=None):
+        """Upload / replace the V8 file for this store.
+
+        Column A is the SKU and column B must be headed "Inventory". The file is
+        rejected when column B has another heading or a SKU is repeated. Only
+        stock is taken from it.
+        """
+        from decimal import Decimal
+
+        from django.utils import timezone
+        from stores.models import StoreInventoryRangeMultiplier, StoreVendorInventorySettings
+        from stores.v8 import get_v8_inventory_settings
+        from vendor.models import Vendor
+
+        store = self.get_object()
+        parsed, error = self._read_v8_upload(request)
+        if error is not None:
+            return error
+        upload, payload, stock_map = parsed
+
+        inv = get_v8_inventory_settings(store)
+        if inv is None:
+            v8 = Vendor.objects.filter(code='v8').first()
+            if not v8:
+                return Response(
+                    {'detail': 'V8 vendor is not set up. Run migrations.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            inv = StoreVendorInventorySettings.objects.create(
+                store=store,
+                vendor=v8,
+                rule_type='multiplier',
+            )
+            StoreInventoryRangeMultiplier.objects.create(
+                inventory_settings=inv,
+                from_value=Decimal('0'),
+                to_value=Decimal('999999999'),
+                range_type='multiplier',
+                multiplier=Decimal('1'),
+            )
+
+        if inv.nora_inventory_file:
+            inv.nora_inventory_file.delete(save=False)
+        inv.nora_inventory_file = upload
+        inv.inventory_file_bytes = payload
+        inv.nora_inventory_original_name = upload.name or ''
+        inv.nora_inventory_uploaded_at = timezone.now()
+        inv.save(update_fields=[
+            'nora_inventory_file',
+            'inventory_file_bytes',
+            'nora_inventory_original_name',
+            'nora_inventory_uploaded_at',
+            'updated_at',
+        ])
+        return Response({
+            'ok': True,
+            'message': f'V8 file uploaded ({len(stock_map)} SKU(s)).',
+            'skus': len(stock_map),
+            'file_name': inv.nora_inventory_original_name,
+            'uploaded_at': inv.nora_inventory_uploaded_at,
+        })
+
     @action(detail=True, methods=['post'], url_path='duplicate-vendor-settings')
     def duplicate_vendor_settings(self, request, pk=None):
         """Clone an existing per-vendor pricing+inventory setup to another vendor.

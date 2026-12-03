@@ -4,7 +4,7 @@ import Button from '../ui/Button';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
 import { importOrdersFile } from '../../services/listingService';
-import { createStore, getMarketplaces, getVendors, testEtsyConnection, testSearsConnection, testTemuConnection, testWalmartConnection, uploadNoraInventory, uploadWallkoalaInventory } from '../../services/storeService';
+import { createStore, getMarketplaces, getVendors, testEtsyConnection, testSearsConnection, testTemuConnection, testWalmartConnection } from '../../services/storeService';
 import { validateVendorPriceSettings } from '../../utils/priceRangeValidation';
 import MydealSetupFields from './MydealSetupFields';
 import MydealUploadModal from '../catalog/MydealUploadModal';
@@ -15,7 +15,7 @@ import TemuConnectionFields, {
     emptyTemuFields,
     validateTemuFields,
 } from './TemuConnectionFields';
-import NoraInventoryUploadField, { isNoraVendor, isWallkoalaVendor } from './NoraInventoryUploadField';
+import NoraInventoryUploadField, { inventoryFileKind, uploadInventoryFile } from './NoraInventoryUploadField';
 import AutoPurchasingStep, { buildAutoBuyPayload } from './AutoPurchasingStep';
 import {
     AutoSchedulingStep,
@@ -810,11 +810,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                         for (const [vendorId, file] of pending) {
                             try {
                                 const vendor = vendors.find((v) => String(v.id) === String(vendorId));
-                                if (isWallkoalaVendor(vendor)) {
-                                    await uploadWallkoalaInventory(id, file, vendorId);
-                                } else {
-                                    await uploadNoraInventory(id, file);
-                                }
+                                await uploadInventoryFile(inventoryFileKind(vendor) || 'nora', id, file, vendorId);
                             } catch {
                                 /* non-fatal; user can re-upload in settings */
                             }
@@ -898,11 +894,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                     for (const [vendorId, file] of pending) {
                         try {
                             const vendor = vendors.find((v) => String(v.id) === String(vendorId));
-                            if (isWallkoalaVendor(vendor)) {
-                                await uploadWallkoalaInventory(id, file, vendorId);
-                            } else {
-                                await uploadNoraInventory(id, file);
-                            }
+                            await uploadInventoryFile(inventoryFileKind(vendor) || 'nora', id, file, vendorId);
                         } catch {
                             /* non-fatal */
                         }
@@ -1537,12 +1529,11 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                         </div>
                                         {(() => {
                                             const selected = vendors.find((v) => String(v.id) === String(vi.vendor_id));
-                                            const showNora = isNoraVendor(selected);
-                                            const showWallkoala = isWallkoalaVendor(selected);
-                                            if (!showNora && !showWallkoala) return null;
+                                            const fileKind = inventoryFileKind(selected);
+                                            if (!fileKind) return null;
                                             return (
                                             <NoraInventoryUploadField
-                                                kind={showWallkoala ? 'wallkoala' : 'nora'}
+                                                kind={fileKind}
                                                 vendorId={vi.vendor_id}
                                                 pendingFile={noraPendingByVendorId[vi.vendor_id] || null}
                                                 onPendingFile={(file) => {

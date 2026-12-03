@@ -54,6 +54,24 @@ export const uploadWallkoalaInventory = (storeId, file, vendorId) => {
     });
 };
 
+/** Upload / replace the V8 file (column A SKU, column B Inventory). Only stock is used. */
+export const uploadV8Inventory = (storeId, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post(`/stores/${storeId}/v8-inventory/`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    });
+};
+
+/** Check a V8 file before the store exists. Saves nothing. */
+export const checkV8Inventory = (file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post('/stores/v8-inventory-check/', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    });
+};
+
 export const getSyncSchedule = (storeId) => api.get(`/stores/${storeId}/sync/schedule/`);
 export const updateSyncSchedule = (storeId, data) => api.put(`/stores/${storeId}/sync/schedule/`, data);
 export const createSyncSchedule = (storeId, data) => api.post(`/stores/${storeId}/sync/schedule/`, data);

@@ -484,6 +484,12 @@ def _is_wallkoala_listing(listing) -> bool:
     return is_wallkoala_vendor_code(getattr(listing, "source_vendor_code", None))
 
 
+def _is_v8_listing(listing) -> bool:
+    from scrapers.v8_ingest import is_v8_vendor_code
+
+    return is_v8_vendor_code(getattr(listing, "source_vendor_code", None))
+
+
 def progress_vendor_label(
     *,
     source_vendor_code: str = "",
@@ -497,6 +503,7 @@ def progress_vendor_label(
     from scrapers.costway_au_ingest import is_costway_feed_listing
     from scrapers.nora_au_ingest import is_nora_vendor_code
     from scrapers.vevor_au_ingest import is_vevor_product_url, is_vevor_vendor_code
+    from scrapers.v8_ingest import is_v8_vendor_code
     from scrapers.wallkoala_ingest import is_wallkoala_vendor_code
 
     from .template_routing import is_nora_like
@@ -518,6 +525,8 @@ def progress_vendor_label(
         return "Vevor"
     if is_wallkoala_vendor_code(src):
         return "Wallkoala"
+    if is_v8_vendor_code(src):
+        return "V8"
     if is_nora_like(src) or is_nora_vendor_code(src):
         return "Nora"
     if "heb.com" in url_l or src_l.startswith("heb"):
@@ -609,6 +618,9 @@ def _listing_is_scrapeable(listing, nora_map) -> bool:
     """True when a managed listing can be scraped (URL, Nora ID, or feed SKU)."""
     has_url = bool((listing.vendor_url or "").strip())
     if has_url:
+        return True
+    if _is_v8_listing(listing):
+        # Stock comes from the V8 file. A missing Vendor ID fails with a reason.
         return True
     if nora_map is not None and bool((listing.vendor_id or "").strip()):
         return True
@@ -2704,11 +2716,11 @@ def start_scrape_async(user, store, listing_ids=None, vendor_code=None, exclude_
             )
         if store_wide:
             raise MarketplaceError(
-                "No Pending listings with a Vendor URL, Nora Vendor ID, Vevor SKU, Costway SKU, or Wallkoala Vendor ID to scrape. "
+                "No Pending listings with a Vendor URL, Nora Vendor ID, Vevor SKU, Costway SKU, Wallkoala or V8 Vendor ID to scrape. "
                 "Use Reset status to move Scraped or Failed rows back to Pending first."
             )
         raise MarketplaceError(
-            "No listings with a Vendor URL, Nora Vendor ID, Vevor SKU, Costway SKU, or Wallkoala Vendor ID to scrape. "
+            "No listings with a Vendor URL, Nora Vendor ID, Vevor SKU, Costway SKU, Wallkoala or V8 Vendor ID to scrape. "
             "Add a vendor link / Vendor ID on each listing first."
         )
 
@@ -2955,9 +2967,16 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
             )
             wallkoala_feed = None
 
+    v8_map = None
+    v8_vendor_pk = None
+    if any(_is_v8_listing(listing) for listing in listings):
+        from stores.v8 import load_store_v8
+
+        v8_map, v8_vendor_pk = load_store_v8(store)
+
     if not listings:
         raise MarketplaceError(
-            "No listings with a Vendor URL, Nora Vendor ID, Vevor SKU, Costway SKU, or Wallkoala Vendor ID to scrape. "
+            "No listings with a Vendor URL, Nora Vendor ID, Vevor SKU, Costway SKU, Wallkoala or V8 Vendor ID to scrape. "
             "Add a vendor link / Vendor ID on each listing first."
         )
 
@@ -3215,10 +3234,12 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                     return "costway"
                 if is_wallkoala_vendor_code(src):
                     return "wallkoala"
+                if _is_v8_listing(listing):
+                    return "v8"
                 return ""
 
             page_listings = []
-            feed_groups = {"costway": [], "vevor": [], "wallkoala": []}
+            feed_groups = {"costway": [], "vevor": [], "wallkoala": [], "v8": []}
             desktop_groups = {code: [] for code in DESKTOP_RUNNER_VENDORS}
             for listing in listings:
                 kind = _feed_kind(listing)
@@ -3307,6 +3328,13 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                     except (TypeError, ValueError):
                         stock = 0
                     return price, stock, ""
+                if kind == "v8":
+                    from stores.v8 import v8_stock
+
+                    try:
+                        return None, v8_stock(v8_map, listing.vendor_id or ""), ""
+                    except ValueError as v8_err:
+                        return None, None, str(v8_err)
                 if wallkoala_feed is None:
                     return None, None, (
                         "Upload a Wallkoala Excel file in Store Settings "
@@ -3334,9 +3362,9 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
             def _apply_vendor_feeds():
                 """Match a whole vendor file, then save price and stock in large batches."""
                 nonlocal scraped, failed
-                labels = {"costway": "Costway", "vevor": "Vevor", "wallkoala": "Wallkoala"}
+                labels = {"costway": "Costway", "vevor": "Vevor", "wallkoala": "Wallkoala", "v8": "V8"}
                 fail_logs = 0
-                for kind in ("costway", "vevor", "wallkoala"):
+                for kind in ("costway", "vevor", "wallkoala", "v8"):
                     group = feed_groups[kind]
                     if not group:
                         continue
@@ -3355,6 +3383,7 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                     if state == "cancel":
                         return _cancel_result(scraped, failed, rows)
                     label = labels[kind]
+                    what = "stock" if kind == "v8" else "prices"
                     _set_progress(
                         processed=scraped + failed,
                         scraped=scraped,
@@ -3362,7 +3391,7 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                         current_sku="",
                         feed_batch=True,
                         vendor_label=label,
-                        message=f"Applying {label} prices… {scraped + failed} of {total}",
+                        message=f"Applying {label} {what}… {scraped + failed} of {total}",
                     )
                     batch = []
 
@@ -3385,7 +3414,7 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                             current_sku="",
                             feed_batch=True,
                             vendor_label=label,
-                            message=f"Applying {label} prices… {done} of {total}",
+                            message=f"Applying {label} {what}… {done} of {total}",
                         )
 
                     for listing in group:
@@ -3428,7 +3457,8 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                             listing.inventory_sync_status = InventorySyncStatus.FAILED
                             listing.last_scrape_at = now
                             listing.last_scrape_error = (err or "No price or stock returned.")[:500]
-                            if kind == "costway":
+                            if kind == "costway" or (kind == "v8" and v8_map is not None):
+                                # Not in the vendor file: sell none until it is back.
                                 listing.inventory = 0
                                 listing.infinite_quantity = False
                                 row["inventory"] = 0
@@ -3448,6 +3478,8 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                         inventory_vendor = (
                             wallkoala_vendor_pk
                             if kind == "wallkoala" and wallkoala_vendor_pk
+                            else v8_vendor_pk
+                            if kind == "v8" and v8_vendor_pk
                             else vendor_id
                         )
                         listing.last_scrape_at = now

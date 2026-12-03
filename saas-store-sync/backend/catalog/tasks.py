@@ -136,6 +136,35 @@ def _load_wallkoala_store_feed(store):
     return feed, vendor_pk
 
 
+def _apply_v8_stock(pm, product, row, *, v8_map, v8_vendor_pk, inv_by_vid, inv_fb, now, store):
+    """Set a V8 row's stock from the store's V8 file. Price is left as it is.
+
+    Returns None on success, or the reason it failed (the row is then Failed
+    with stock 0).
+    """
+    from stores.v8 import resolve_v8_vendor_id, v8_stock
+    from sync.tasks import _apply_inventory, _get_inventory_for_vendor_from_cache
+
+    try:
+        stock = v8_stock(v8_map, resolve_v8_vendor_id(product, row))
+    except ValueError as err:
+        code = 'no_v8_file' if v8_map is None else 'v8_sku_missing'
+        _fail_mapping(pm, code, str(err), store=store)
+        return str(err)
+    inventory = _get_inventory_for_vendor_from_cache(
+        v8_vendor_pk or product.vendor_id, inv_by_vid, inv_fb,
+    )
+    pm.store_stock = int(_apply_inventory(stock, inventory))
+    pm.sync_status = 'scraped'
+    pm.failed_sync_count = 0
+    pm.last_scrape_time = now
+    pm.scrape_error = None
+    pm.save(update_fields=[
+        'store_stock', 'sync_status', 'failed_sync_count', 'last_scrape_time', 'scrape_error',
+    ])
+    return None
+
+
 def _ingest_only_vendor_ids(*, here: bool = False) -> list:
     """Primary keys for vendors handled by feed/desktop ingest (not browser scrape).
 
@@ -1168,6 +1197,8 @@ def _process_catalog_upload_scrape_rows(rows, *, upload, store, upload_id, sessi
             logger.warning('Nora inventory map unavailable for store %s: %s', store.id, nora_err)
             nora_map = None
         wallkoala_feed, wallkoala_vendor_pk = _load_wallkoala_store_feed(store)
+        from stores.v8 import load_store_v8, product_uses_v8
+        v8_map, v8_vendor_pk = load_store_v8(store)
 
         def stop_requested() -> bool:
             return should_abort_celery_scrape(str(store.id), root_task_id=scrape_root_id)
@@ -1222,6 +1253,19 @@ def _process_catalog_upload_scrape_rows(rows, *, upload, store, upload_id, sessi
                         metadata={'upload_id': str(upload_id), 'scope': 'upload'},
                     )
                 break
+
+            if product_uses_v8(product):
+                v8_err = _apply_v8_stock(
+                    pm, product, row,
+                    v8_map=v8_map, v8_vendor_pk=v8_vendor_pk,
+                    inv_by_vid=inv_by_vid, inv_fb=inv_fb, now=now, store=store,
+                )
+                if v8_err:
+                    failed += 1
+                else:
+                    succeeded += 1
+                last_progress_at = timezone.now()
+                continue
 
             url = resolve_vendor_scrape_url(product, store, row)
             from stores.nora import override_stock_from_nora, product_uses_nora_inventory
@@ -1953,6 +1997,8 @@ def _process_store_wide_scrape_mappings(
             logger.warning('Nora inventory map unavailable for store %s: %s', store.id, nora_err)
             nora_map = None
         wallkoala_feed, wallkoala_vendor_pk = _load_wallkoala_store_feed(store)
+        from stores.v8 import load_store_v8, product_uses_v8
+        v8_map, v8_vendor_pk = load_store_v8(store)
 
         def stop_requested() -> bool:
             return should_abort_celery_scrape(str(store.id), root_task_id=scrape_root_id)
@@ -2015,6 +2061,20 @@ def _process_store_wide_scrape_mappings(
                     )
                 error_summary = stall_msg if not error_summary else error_summary
                 break
+
+            if product_uses_v8(product):
+                v8_err = _apply_v8_stock(
+                    pm, product, None,
+                    v8_map=v8_map, v8_vendor_pk=v8_vendor_pk,
+                    inv_by_vid=inv_by_vid, inv_fb=inv_fb, now=now, store=store,
+                )
+                if v8_err:
+                    failed += 1
+                    error_summary = v8_err if not error_summary else error_summary
+                else:
+                    succeeded += 1
+                last_progress_at = timezone.now()
+                continue
 
             pricing = _get_pricing_for_vendor_from_cache(product.vendor_id, price_by_vid, price_fb)
             from stores.nora import override_stock_from_nora, product_uses_nora_inventory

@@ -35,6 +35,9 @@ VENDOR_NAME_ALIASES: dict[str, str] = {
     "wall koala": "wallkoala",
     "wallkoala au": "wallkoala",
     "wallkoalaau": "wallkoala",
+    "v8": "v8",
+    "v 8": "v8",
+    "v-8": "v8",
 }
 
 # Marketplace labels users may type (including the common "Lesso" misspelling).
@@ -183,6 +186,12 @@ def validate_vendor_name_row(row: dict) -> tuple[str, list[str]]:
                 "Vendor ID is required when Vendor Name is Wallkoala "
                 "(SKU from the Excel file)."
             )
+    elif is_v8_like(code):
+        if not vendor_id:
+            errors.append(
+                "Vendor ID is required when Vendor Name is V8 "
+                "(SKU from column A of the V8 file)."
+            )
     elif code in ("amazonus", "amazon") or (
         code.startswith("amazon") and "au" not in code
     ):
@@ -228,6 +237,11 @@ def is_nora_like(code: str | None) -> bool:
 def is_wallkoala_like(code: str | None) -> bool:
     c = (code or "").strip().lower().replace("-", "").replace("_", "").replace(" ", "")
     return c.startswith("wallkoala")
+
+
+def is_v8_like(code: str | None) -> bool:
+    c = (code or "").strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    return c == "v8"
 
 
 def is_feed_vendor_like(code: str | None) -> bool:
@@ -297,6 +311,12 @@ def validate_source_vendor_for_store(store, data: dict) -> list[str]:
             errors.append(
                 "Vendor ID is required when Vendor is Wallkoala "
                 "(SKU from the Excel file)."
+            )
+    elif is_v8_like(code):
+        if not (data.get("vendor_id") or "").strip():
+            errors.append(
+                "Vendor ID is required when Vendor is V8 "
+                "(SKU from column A of the V8 file)."
             )
     elif is_feed_vendor_like(code):
         # SKU / Vendor ID is enough; Price and QTY come from the vendor CSV/XLSX feed.
