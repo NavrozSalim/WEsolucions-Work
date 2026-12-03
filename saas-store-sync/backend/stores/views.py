@@ -204,6 +204,8 @@ class StoreViewSet(viewsets.ModelViewSet):
             'nora_inventory_uploaded_at',
             'updated_at',
         ])
+        from catalog.scrape_progress import invalidate_scrape_progress_cache
+        invalidate_scrape_progress_cache(store.id)
         return Response({
             'ok': True,
             'message': f'Nora inventory uploaded ({len(stock_map)} Vendor ID(s)).',
@@ -291,6 +293,8 @@ class StoreViewSet(viewsets.ModelViewSet):
             'nora_inventory_uploaded_at',
             'updated_at',
         ])
+        from catalog.scrape_progress import invalidate_scrape_progress_cache
+        invalidate_scrape_progress_cache(store.id)
         return Response({
             'ok': True,
             'message': f'Wallkoala inventory uploaded ({sku_count} Vendor ID(s)).',
@@ -386,6 +390,8 @@ class StoreViewSet(viewsets.ModelViewSet):
             'nora_inventory_uploaded_at',
             'updated_at',
         ])
+        from catalog.scrape_progress import invalidate_scrape_progress_cache
+        invalidate_scrape_progress_cache(store.id)
         return Response({
             'ok': True,
             'message': f'V8 file uploaded ({len(stock_map)} SKU(s)).',

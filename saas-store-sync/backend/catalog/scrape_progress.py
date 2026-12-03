@@ -95,6 +95,50 @@ def get_scrape_progress_payload(store) -> dict[str, Any]:
     return payload
 
 
+_FILE_VENDOR_LABELS = {'nora': 'Nora Inventory', 'v8': 'V8', 'wallkoala': 'Wallkoala'}
+
+
+def file_vendor_kind(vendor_code: str | None) -> str:
+    """'nora', 'v8' or 'wallkoala' for vendors whose stock comes from an uploaded file; else ''."""
+    from scrapers.nora_au_ingest import is_nora_vendor_code
+    from scrapers.v8_ingest import is_v8_vendor_code
+    from scrapers.wallkoala_ingest import is_wallkoala_vendor_code
+
+    if is_v8_vendor_code(vendor_code):
+        return 'v8'
+    if is_wallkoala_vendor_code(vendor_code):
+        return 'wallkoala'
+    if is_nora_vendor_code(vendor_code):
+        return 'nora'
+    return ''
+
+
+def _vendor_file_payload(store, kind: str) -> dict[str, Any]:
+    """Name and upload time of the store's file for this vendor kind."""
+    if kind == 'v8':
+        from stores.v8 import get_v8_inventory_settings as get_settings
+    elif kind == 'wallkoala':
+        from stores.wallkoala import get_wallkoala_inventory_settings as get_settings
+    else:
+        from stores.nora import get_nora_inventory_settings as get_settings
+    inv = get_settings(store)
+    has_file = bool(inv is not None and (inv.nora_inventory_file or inv.inventory_file_bytes))
+    name = ''
+    uploaded_at = None
+    if has_file:
+        name = (inv.nora_inventory_original_name or '').strip() or (
+            inv.nora_inventory_file.name.rsplit('/', 1)[-1] if inv.nora_inventory_file else ''
+        )
+        uploaded_at = inv.nora_inventory_uploaded_at.isoformat() if inv.nora_inventory_uploaded_at else None
+    return {
+        'kind': kind,
+        'has_file': has_file,
+        'name': name,
+        'uploaded_at': uploaded_at,
+        'vendor_id': str(inv.vendor_id) if inv is not None else None,
+    }
+
+
 def build_scrape_progress_payload(store) -> dict[str, Any]:
     from catalog.ingest_views import SUPPORTED_VENDORS
     from catalog.models import HebScrapeJob, ProductMapping, StoreCatalogCeleryScrapeState
@@ -255,6 +299,24 @@ def build_scrape_progress_payload(store) -> dict[str, Any]:
             v_job_payload = None
             v_queue_payload = None
 
+        file_kind = '' if is_runner else file_vendor_kind(vendor_code)
+        v_file_payload = None
+        if file_kind:
+            # Stock comes from the store's uploaded file, not a web page.
+            runner_kind = 'file'
+            label = _FILE_VENDOR_LABELS[file_kind]
+            v_file_payload = _vendor_file_payload(store, file_kind)
+            # "Updated" counts: when rows last took stock from the file.
+            if v_total:
+                updated = active.filter(product__vendor_id__in=vendor_ids).aggregate(
+                    last=Max('last_scrape_time'),
+                    last_5m=Count('id', filter=Q(last_scrape_time__gte=recent_5m)),
+                    last_24h=Count('id', filter=Q(last_scrape_time__gte=recent_24h)),
+                )
+                v_last_ingest_at = updated['last'].isoformat() if updated['last'] else None
+                v_ingested_last_5m = updated['last_5m'] or 0
+                v_ingested_last_24h = updated['last_24h'] or 0
+
         vendors_payload[vendor_code] = {
             'vendor': vendor_code,
             'label': label,
@@ -271,6 +333,7 @@ def build_scrape_progress_payload(store) -> dict[str, Any]:
             'job': v_job_payload,
             'queue': v_queue_payload,
             'runner': runner_kind,
+            'file': v_file_payload,
         }
 
     heb = vendors_payload.get('heb') or {}

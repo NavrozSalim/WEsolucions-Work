@@ -55,6 +55,7 @@ import {
 import MydealUploadModal from '../../components/catalog/MydealUploadModal';
 import MydealMarketplaceUploadModal from '../../components/catalog/MydealMarketplaceUploadModal';
 import ListingFormModal from '../../components/listings/ListingFormModal';
+import VendorFileButton from '../../components/catalog/VendorFileButton';
 import BulkListingModal from '../../components/listings/BulkListingModal';
 import MarketplaceLookupModal from '../../components/listings/MarketplaceLookupModal';
 import CreatedProductsPanel from '../../components/listings/CreatedProductsPanel';
@@ -720,15 +721,18 @@ function vendorIngestQueue(vendor) {
  *   - tracking state (so the user knows the Scrape button is intentionally
  *     still working in the background)
  */
-function VendorProgressStrip({ vendor, tracking, onStopScrape, stopping }) {
+function VendorProgressStrip({ vendor, tracking, onStopScrape, stopping, storeId, onFileUploaded }) {
     if (!vendor || !vendor.has_products) return null;
     const label = vendor.label || (vendor.code || 'vendor').toUpperCase();
     const runner = vendor.runner || 'live';
+    const isFileVendor = runner === 'file' && Boolean(vendor.file);
     const runnerLabel = runner === 'desktop'
         ? 'your computer'
         : runner === 'server'
             ? 'data feed'
-            : 'live price check';
+            : runner === 'file'
+                ? 'vendor file'
+                : 'live price check';
     const pct = Math.max(0, Math.min(100, Number(vendor.pct || 0)));
     const recent5 = vendor.ingested_last_5m || 0;
     const recent24 = vendor.ingested_last_24h || 0;
@@ -827,11 +831,28 @@ function VendorProgressStrip({ vendor, tracking, onStopScrape, stopping }) {
                             {statusPill}
                         </h3>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                            {vendor.scraped || 0}/{vendor.total || 0} products populated · last upload {lastAgo} · {recent5} in last 5 min · {recent24} in last 24 h
+                            {vendor.scraped || 0}/{vendor.total || 0} products populated · {isFileVendor ? 'stock updated' : 'last upload'} {lastAgo} · {recent5} in last 5 min · {recent24} in last 24 h
                         </p>
+                        {isFileVendor && (
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                                {vendor.file.has_file
+                                    ? `File: ${vendor.file.name || 'uploaded'}${vendor.file.uploaded_at ? ` · uploaded ${formatLastSync(vendor.file.uploaded_at)}` : ''}`
+                                    : 'No file uploaded yet — stock cannot update until you upload one.'}
+                            </p>
+                        )}
                         {queueLine}
                     </div>
                 </div>
+                {isFileVendor && !isActive && storeId && (
+                    <VendorFileButton
+                        kind={vendor.file.kind}
+                        label={label}
+                        storeId={storeId}
+                        vendorId={vendor.file.vendor_id}
+                        hasFile={vendor.file.has_file}
+                        onUploaded={onFileUploaded}
+                    />
+                )}
                 {isActive && (
                     <button
                         type="button"
@@ -3272,6 +3293,17 @@ export default function Catalog() {
                         tracking={trackingScrape}
                         onStopScrape={() => handleStopScrape()}
                         stopping={stoppingScrape}
+                        storeId={selectedStore}
+                        onFileUploaded={() => {
+                            const storeAtUpload = selectedStore;
+                            getScrapeProgress(storeAtUpload)
+                                .then((res) => {
+                                    const data = res.data || null;
+                                    if (data?.store_id && data.store_id !== storeAtUpload) return;
+                                    setScrapeProgress(data);
+                                })
+                                .catch(() => { /* the next poll refreshes it */ });
+                        }}
                     />
                 ))}
 

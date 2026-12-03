@@ -342,3 +342,60 @@ class V8InventoryOnlyTests(TestCase):
         pm.refresh_from_db()
         self.assertEqual(pm.sync_status, 'failed')
         self.assertIn('Vendor ID is required for V8', pm.scrape_error)
+
+
+@override_settings(DEBUG=True, ENCRYPTION_KEY=Fernet.generate_key().decode())
+class FileVendorCatalogCardTests(TestCase):
+    """The Catalog vendor card shows the file and lets the user upload or replace it."""
+
+    def setUp(self):
+        from catalog.scrape_progress import invalidate_scrape_progress_cache
+
+        self.user = User.objects.create_user(username='v8_card', email='v8_card@example.com', password='pass12345')
+        mp, _ = Marketplace.objects.get_or_create(code='kogan_card', defaults={'name': 'Kogan Card'})
+        self.store = Store.objects.create(
+            user=self.user, name='Kogan Card', region='AU', api_token='tok', marketplace=mp,
+        )
+        self.vendor = Vendor.objects.get(code='v8')
+        product = Product.objects.create(
+            vendor=self.vendor, vendor_sku='MKT-1', owner=self.user, inventory_vendor_id='A1',
+        )
+        ProductMapping.objects.create(
+            store=self.store, product=product, marketplace_id='MKT-1', sync_status='pending', is_active=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        invalidate_scrape_progress_cache(self.store.id)
+
+    def _card(self):
+        from catalog.scrape_progress import get_scrape_progress_payload
+
+        return get_scrape_progress_payload(self.store)['vendors']['v8']
+
+    def test_card_without_file(self):
+        card = self._card()
+        self.assertEqual(card['runner'], 'file')
+        self.assertEqual(card['label'], 'V8')
+        self.assertEqual(card['file']['kind'], 'v8')
+        self.assertFalse(card['file']['has_file'])
+
+    def test_upload_shows_on_card_right_away(self):
+        self._card()  # fills the progress cache
+        res = self.client.post(
+            f'/api/v1/stores/{self.store.id}/v8-inventory/',
+            {'file': _upload(_xlsx([['A1', 5]]), name='V8 stock.xlsx')}, format='multipart',
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        card = self._card()
+        self.assertTrue(card['file']['has_file'])
+        self.assertEqual(card['file']['name'], 'V8 stock.xlsx')
+        self.assertIsNotNone(card['file']['uploaded_at'])
+        self.assertEqual(card['file']['vendor_id'], str(self.vendor.id))
+
+    def test_wallkoala_and_nora_cards_are_file_vendors(self):
+        from catalog.scrape_progress import file_vendor_kind
+
+        self.assertEqual(file_vendor_kind('wallkoala'), 'wallkoala')
+        self.assertEqual(file_vendor_kind('noraau'), 'nora')
+        self.assertEqual(file_vendor_kind('V8'), 'v8')
+        self.assertEqual(file_vendor_kind('amazonau'), '')
