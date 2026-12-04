@@ -119,6 +119,19 @@ class OrderTrackingTests(TrackingTestBase):
         self.assertEqual(runs['Costway AU'].vendor, 'costway_au')
         self.assertEqual(self.check(costway).tracking_run_id, runs['Costway AU'].id)
 
+    def test_ebay_orders_get_their_own_job_with_the_ebay_order_number(self):
+        PurchaseAccount.objects.create(user=self.user, name='eBay AU', vendor='ebay_au', region='AU',
+                                       chrome_profile='Profile 2')
+        ebay = self.purchased('E1', number='20-15492-00467', vendor='ebay_au')
+        self.assertEqual([c.order_id for c in due_checks(self.store)], [ebay.id])
+        runs = start_tracking(self.store)
+        self.assertEqual([(r.account_name, r.vendor) for r in runs], [('eBay AU', 'ebay_au')])
+        job = self.laptop.get(NEXT, TRACKING_AGENT).data
+        rows = list(openpyxl.load_workbook(io.BytesIO(b''.join(
+            self.laptop.get(job['files']['orders']).streaming_content))).worksheets[0].iter_rows(values_only=True))
+        got = dict(zip(rows[0], rows[1]))
+        self.assertEqual((got['vendor'], got['vendor_order_number']), ('ebay_au', '20-15492-00467'))
+
     def test_get_tracking_queues_one_job_with_the_orders_file(self):
         a = self.purchased('A')
         b = self.purchased('B', number='503-1, 503-2')
