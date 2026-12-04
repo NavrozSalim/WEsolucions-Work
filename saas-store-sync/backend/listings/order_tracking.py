@@ -13,8 +13,8 @@ Its result file comes back through the order-bot ingest endpoints and is saved a
 Upload to the marketplace (Kogan, Big W / MyDeal stores) happens only when the user asks: **Upload tracking** at
 the top of the Orders page shows what is ready (and what is not, and why), then queues one ``upload_tracking`` job
 for all of them; the **Upload** button next to a number does the same for that number alone. Tracking jobs only
-read. The courier is the one the user saved for the carrier (tracking_couriers); a carrier with no saved courier
-is not uploaded. Amazon's own TBA numbers are never uploaded. The outcome is kept on the ``OrderTracking`` row
+read. The courier comes from the courier mapping file, or the one the user saved for the carrier
+(tracking_couriers); a carrier with no courier is not uploaded. Amazon's own TBA numbers are never uploaded. The outcome is kept on the ``OrderTracking`` row
 (``upload_status``); the bot uploads the number and searches the order again to check it.
 """
 from __future__ import annotations
@@ -29,7 +29,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from .auto_purchase_jobs import AutoPurchaseError, _bot, _new_run, purchase_account_for
-from .tracking_couriers import carrier_name, is_tba, names_differ, saved_couriers
+from .tracking_couriers import (NOT_ON, carrier_name, is_tba, names_differ, no_courier_reason,
+                               upload_couriers)
 
 logger = logging.getLogger(__name__)
 
@@ -366,9 +367,9 @@ def write_upload_file(items, path: Path) -> None:
 
 
 def upload_courier(order, tracking, marketplace) -> tuple[str, str]:
-    """(carrier name, courier the user saved for it on this marketplace); courier '' when not saved."""
+    """(carrier name, courier to pick for it on this marketplace); courier '' when there is none."""
     name = carrier_name(tracking.carrier, tracking.tracking_number)
-    courier = saved_couriers(order.store.user, marketplace).get(name, '') if name else ''
+    courier = upload_couriers(order.store.user, marketplace).get(name, '') if name else ''
     return name, courier
 
 
@@ -385,7 +386,7 @@ def upload_plan(store) -> dict:
            'already': 0, 'uploading': 0}
     if not mp:
         return out
-    couriers = saved_couriers(store.user, mp)
+    couriers = upload_couriers(store.user, mp)
     orders = (MarketplaceOrder.objects.filter(store=store, is_history=False).exclude(invoice_number='')
               .prefetch_related('trackings').order_by('created_at'))
     for order in orders:
@@ -412,7 +413,7 @@ def upload_plan(store) -> dict:
                 out['skipped'].append({**item, 'kind': 'name', 'reason': f"shipped to {t.ship_name}, not {customer}"})
             elif not item['courier']:
                 out['skipped'].append({**item, 'kind': 'courier', 'reason': (
-                    f"no courier saved for {name}" if name else
+                    no_courier_reason(name, mp, out['label']) if name else
                     f"carrier '{t.carrier or 'not shown'}' unknown")})
             elif picked is not None:
                 out['skipped'].append({**item, 'kind': 'extra', 'reason': (
@@ -489,6 +490,8 @@ def start_upload(order, user, tracking_id):
     label = UPLOAD_MARKETPLACES[mp]
     name, courier = upload_courier(order, tracking, mp)
     if not courier:
+        if name and name in NOT_ON.get(mp, ()):
+            raise AutoPurchaseError(f'{label} has no courier for {name}: upload this number by hand.', 409)
         raise AutoPurchaseError(
             (f'No {label} courier is saved for {name}.' if name else
              f"The carrier '{tracking.carrier or 'not shown'}' is unknown.")

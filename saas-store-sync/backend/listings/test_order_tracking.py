@@ -490,21 +490,32 @@ class UploadAllTrackingTests(TrackingTestBase):
         t6.upload_status = 'verified'
         t6.save()
 
-        # Nothing is ready until a courier is saved: the suggestions are not used on their own.
+        self.tracked('K7', 'DPD123', carrier='Shipped with DPD')
+
+        # The mapping file's couriers are used as they are; DPD has no Kogan courier.
         plan = self.c.get(self.url('upload-tracking/')).data
-        self.assertEqual((plan['label'], plan['ready'], plan['already']), ('Kogan', [], 1))
-        kinds = {r['invoice']: r['kind'] for r in plan['skipped']}
-        self.assertEqual(kinds, {'K1': 'courier', 'K2': 'courier', 'K3': 'tba', 'K4': 'courier', 'K5': 'name'})
+        self.assertEqual((plan['label'], plan['already']), ('Kogan', 1))
+        self.assertEqual([(r['invoice'], r['courier']) for r in plan['ready']],
+                         [('K1', 'Australia Post'), ('K2', 'Australia Post'), ('K4', 'Couriers Please')])
+        skipped = {r['invoice']: (r['kind'], r['reason']) for r in plan['skipped']}
+        self.assertEqual({k: v[0] for k, v in skipped.items()}, {'K3': 'tba', 'K5': 'name', 'K7': 'courier'})
+        self.assertIn('Kogan has no courier for DPD', skipped['K7'][1])
 
         table = self.c.get(self.url('tracking-couriers/')).data
         rows = {r['carrier']: r for r in table['rows']}
-        self.assertEqual((rows['Australia Post']['courier'], rows['Australia Post']['suggestion']), ('', 'AUP'))
-        res = self.save_couriers([{'carrier': 'Australia Post', 'courier': 'AUP'}])
+        self.assertEqual((rows['Australia Post']['courier'], rows['Australia Post']['default']), ('', 'Australia Post'))
+        self.assertTrue(rows['DPD']['not_on_marketplace'])
+        self.assertEqual((rows['StarTrack']['default'], rows['StarTrack']['suggestion']), ('', 'StarTrack'))
+        # A saved courier replaces the mapping file's.
+        res = self.save_couriers([{'carrier': 'Australia Post', 'courier': 'AUP'},
+                                  {'carrier': 'CouriersPlease', 'courier': 'Couriers Please'}])
         self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(TrackingCourier.objects.count(), 1)  # the mapping file's own value is not saved
 
         plan = self.c.get(self.url('upload-tracking/')).data
-        self.assertEqual([(r['invoice'], r['courier']) for r in plan['ready']], [('K1', 'AUP'), ('K2', 'AUP')])
-        self.assertEqual({r['invoice'] for r in plan['skipped']}, {'K3', 'K4', 'K5'})
+        self.assertEqual([(r['invoice'], r['courier']) for r in plan['ready']],
+                         [('K1', 'AUP'), ('K2', 'AUP'), ('K4', 'Couriers Please')])
+        plan['ready'] = plan['ready'][:2]
 
         res = self.c.post(self.url('upload-tracking/'), {'tracking_ids': [r['tracking_id'] for r in plan['ready']]},
                           format='json')
@@ -518,9 +529,9 @@ class UploadAllTrackingTests(TrackingTestBase):
         self.assertEqual([(g['invoice'], g['courier']) for g in got], [('K1', 'AUP'), ('K2', 'AUP')])
         # While it uploads they are not offered again.
         plan = self.c.get(self.url('upload-tracking/')).data
-        self.assertEqual((plan['ready'], plan['uploading']), ([], 2))
+        self.assertEqual(([r['invoice'] for r in plan['ready']], plan['uploading']), (['K4'], 2))
 
-        # A blank courier removes the carrier again.
+        # A blank courier goes back to the mapping file.
         self.save_couriers([{'carrier': 'Australia Post', 'courier': ''}])
         self.assertEqual(TrackingCourier.objects.count(), 0)
 
@@ -539,3 +550,51 @@ class UploadAllTrackingTests(TrackingTestBase):
         self.store.save()
         self.assertEqual(self.c.get(self.url('tracking-couriers/')).status_code, 409)
         self.assertEqual(self.c.get(self.url('upload-tracking/')).data['ready'], [])
+
+
+class CourierMappingFileTests(TestCase):
+    """The courier mapping file: every Tracking Name the vendors show, and what Kogan / Big W get."""
+
+    def test_tracking_names_to_couriers(self):
+        from listings.tracking_couriers import MAPPED, NOT_ON, carrier_name
+
+        cases = [  # tracking name, Big W, Kogan (None = not on Kogan)
+            ('Yun Express', 'YunExpress', 'Yun Express'),
+            ('UPS', 'UPS', 'UPS'),
+            ('Toll', 'Team Global Express', 'Team Global Express'),
+            ('TGE', 'Team Global Express', 'Team Global Express'),
+            ('Team Gobal Express', 'Team Global Express', 'Team Global Express'),
+            ('PF Logistics', 'Other: Parcel Freight Logistics', 'Parcel Freight Logistics'),
+            ('Parcel Freight Logistics', 'Other: Parcel Freight Logistics', 'Parcel Freight Logistics'),
+            ('HunterExpress', 'Hunter Express', 'Hunter Express'),
+            ('Hunter Express', 'Hunter Express', 'Hunter Express'),
+            ('FedEx', 'FedEx', 'FedEX'),
+            ('Fastway', 'Aramex', 'Fastway'),
+            ('ECMS Express', 'Other: ECMS Express', None),
+            ('DRAGONFLY', 'Dragonfly Australia', 'Dragonfly'),
+            ('DPD', 'Other: DPD', None),
+            ('DirectFreight', 'Direct Freight Express', 'Direct Freight Express'),
+            ('Direct Freight Express', 'Direct Freight Express', 'Direct Freight Express'),
+            ('Direct Freight', 'Direct Freight Express', 'Direct Freight Express'),
+            ('Couriers Please', 'Couriers Please', 'Couriers Please'),
+            ('CODExpress', 'Other: CODExpress', 'CODExpress'),
+            ('AustraliaPost', 'Australia Post', 'Australia Post'),
+            ('Australia Post', 'Australia Post', 'Australia Post'),
+            ('Australia Parcel Post', 'Australia Post', 'Australia Post'),
+            ('Aramex Australia', 'Aramex', 'Aramex'),
+            ('Aramex', 'Aramex', 'Aramex'),
+            ('Allied Express', 'Allied Express', 'Allied Express'),
+            ('4PX', '4PX', '4PX'),
+        ]
+        for text, bigw, kogan in cases:
+            name = carrier_name(f'Shipped with {text}')
+            self.assertEqual(MAPPED['bigw'].get(name), bigw, text)
+            self.assertEqual(MAPPED['kogan'].get(name), kogan, text)
+            self.assertEqual(name in NOT_ON['kogan'], kogan is None, text)
+
+    def test_whole_words_only(self):
+        from listings.tracking_couriers import carrier_name
+
+        self.assertEqual(carrier_name('Pickups and groups'), '')
+        self.assertEqual(carrier_name('Delivery By Amazon'), 'Amazon')
+        self.assertEqual(carrier_name('Amazon', '3697B306387401002010905'), 'Australia Post')

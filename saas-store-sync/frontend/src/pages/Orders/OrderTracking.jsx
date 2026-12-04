@@ -530,8 +530,9 @@ export function CouriersModal({ open, storeId, onClose, onSaved }) {
                 </div>
                 <div className="space-y-3 overflow-y-auto px-6 py-4">
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                        Type the courier exactly as it is in the {data?.label || 'marketplace'} courier list. Only carriers with a
-                        courier here are uploaded. Leave it blank to never upload that carrier.
+                        Grey names come from the courier mapping file and are used as they are. Type a courier only to use
+                        another one, exactly as it is in the {data?.label || 'marketplace'} courier list; clear it to go back to
+                        the mapping file. &quot;Other: name&quot; picks Other and types the name in the Others box (Big W).
                     </p>
                     {error && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-800 dark:bg-rose-900/20 dark:text-rose-300">{error}</p>}
                     {!data && !error && <p className="text-sm text-slate-500">Loading…</p>}
@@ -549,7 +550,7 @@ export function CouriersModal({ open, storeId, onClose, onSaved }) {
                                                 <input
                                                     value={values[r.carrier] || ''}
                                                     onChange={(e) => setValues((v) => ({ ...v, [r.carrier]: e.target.value }))}
-                                                    placeholder={r.suggestion ? `e.g. ${r.suggestion}` : 'not uploaded'}
+                                                    placeholder={r.default || (r.not_on_marketplace ? `not on ${data.label}: not uploaded` : r.suggestion ? `e.g. ${r.suggestion}` : 'not uploaded')}
                                                     className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                                                 />
                                                 {r.suggestion && !values[r.carrier] && (
@@ -579,7 +580,7 @@ export function CouriersModal({ open, storeId, onClose, onSaved }) {
     );
 }
 
-const SKIP_LABEL = { tba: 'TBA number', courier: 'Courier not saved', name: 'Name differs', extra: 'Second number' };
+const SKIP_LABEL = { tba: 'TBA number', courier: 'No courier', name: 'Name differs', extra: 'Second number' };
 
 /** Upload tracking: check what goes to Kogan / Big W, then one job uploads all the ready numbers. */
 export function UploadTrackingModal({ open, storeId, orderIds = null, trackingOnline = null, onClose, onQueued }) {
