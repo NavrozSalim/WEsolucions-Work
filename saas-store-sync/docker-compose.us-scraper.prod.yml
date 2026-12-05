@@ -131,6 +131,10 @@ services:
       # +lite (e.g. google+profile+lite). Each try's log line ends with setup=<name>.
       # Empty = no mix (the switches above decide).
       - EBAY_US_CHROME_MIX=${EBAY_US_CHROME_MIX:-}
+      # Browse eBay like a person (mouse, scrolling, home page first). 0 off, 1 on,
+      # 0.5 = half the pages, to compare. Each Chrome try's log line shows human=on|off.
+      - EBAY_US_HUMAN_BROWSE=${EBAY_US_HUMAN_BROWSE:-0}
+      - EBAY_HUMAN_BROWSE_MAX_SEC=${EBAY_HUMAN_BROWSE_MAX_SEC:-6}
       # 1 = pick more often the setups that got through more in the last
       # EBAY_US_CHROME_MIX_HOURS hours (all workers), still trying the others.
       - EBAY_US_CHROME_MIX_ADAPTIVE=${EBAY_US_CHROME_MIX_ADAPTIVE:-0}

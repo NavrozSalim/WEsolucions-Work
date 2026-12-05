@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
+from . import ebay_human
 from .stop_signal import raise_if_scrape_stopped
 from .core import (
     random_delay,
@@ -1702,6 +1703,8 @@ class EbayHTTP:
             if client is None:
                 return None, None, "curl_cffi_not_installed"
             proxies.bind_curl_client(client, assignment)
+            if market == EBAY_MARKET_AU and ebay_human.enabled(True):
+                ebay_human.warm_http_client(client, headers, _ebay_region_referer("AU"))
             if market == EBAY_MARKET_AU:
                 from .ebay_au_location import ensure_http_postcode
 
@@ -1774,6 +1777,8 @@ class EbayHTTP:
             return None, None, "curl_cffi_not_installed"
 
         headers = cls._get_headers(url, region, session_dict, market)
+        if market == EBAY_MARKET_AU and ebay_human.enabled(True):
+            ebay_human.warm_http_client(client, headers, _ebay_region_referer("AU"))
         if market == EBAY_MARKET_AU:
             from .ebay_au_location import ensure_http_postcode
 
@@ -2510,11 +2515,13 @@ class EbayBrowserSession:
     @staticmethod
     def _wait_until_product_or_stable_challenge(
         driver, timeout: int = PAGE_WAIT_TIMEOUT, *, wait_out_challenge: bool = False,
+        human: bool = False,
     ) -> str:
         """Poll until the item page shows, or eBay blocks it.
 
         ``wait_out_challenge``: keep waiting on eBay's "Pardon Our Interruption"
         page, which lets a real browser through once its script has run.
+        ``human``: move the mouse a little while that page is open.
         """
         from selenium.webdriver.common.by import By
         start = time.time()
@@ -2549,6 +2556,8 @@ class EbayBrowserSession:
                     parsed = _parse_html_to_result(html, "")
                     if parsed is not None and parsed.get("price") is not None:
                         return html  # the item page itself, mentioning the check page
+                    if human:
+                        ebay_human.nudge(driver)
                     time.sleep(1.0)
                     continue
             except Exception:
@@ -2618,6 +2627,9 @@ class EbayBrowserSession:
 
         try:
             cls._apply_region_browser_profile(driver, region, url)
+            human = ebay_human.enabled(market == EBAY_MARKET_AU)
+            if session_dict is not None:
+                session_dict[_ebay_sk(market, "human_browse")] = human
 
             if market == EBAY_MARKET_AU:
                 try:
@@ -2646,7 +2658,7 @@ class EbayBrowserSession:
             us_chrome = market == EBAY_MARKET_US and ebay_us_browser_first()
             if not already_warmed:
                 driver.get(home)
-                if us_chrome:
+                if us_chrome or human:
                     # eBay's bot check runs its script on the first page; opening
                     # the item half a second later is what bots do.
                     _human_pause(driver)
@@ -2678,7 +2690,7 @@ class EbayBrowserSession:
             if us_chrome:
                 wait_timeout = max(wait_timeout, _US_CHALLENGE_WAIT_SEC)
             html = cls._wait_until_product_or_stable_challenge(
-                driver, timeout=wait_timeout, wait_out_challenge=us_chrome,
+                driver, timeout=wait_timeout, wait_out_challenge=us_chrome, human=human,
             )
             if us_chrome and _is_challenge_or_blocked(html)[1] == "blocked":
                 # A refusal often clears once the check script has run: one more
@@ -2686,12 +2698,18 @@ class EbayBrowserSession:
                 _human_pause(driver)
                 driver.get(url)
                 html = cls._wait_until_product_or_stable_challenge(
-                    driver, timeout=wait_timeout, wait_out_challenge=True,
+                    driver, timeout=wait_timeout, wait_out_challenge=True, human=human,
                 )
                 logger.info(
                     "eBay Chrome second visit: %s",
                     _is_challenge_or_blocked(html)[1] or "page loaded",
                 )
+
+            if human and not _is_challenge_or_blocked(html)[0]:
+                # Read the page as a person does; the next page in this Chrome
+                # benefits from the mouse and scroll eBay's check just saw.
+                ebay_human.browse(driver)
+                html = driver.page_source or html
 
             # Skip long discount polling when the first DOM already yields a BIN price.
             if _parse_html_to_result(html, url) is not None:
@@ -2953,9 +2971,10 @@ def scrape_ebay_for_market(
                 if browser_first:
                     chrome_setup = session.get(_ebay_sk(market, "chrome_setup")) if market == EBAY_MARKET_US else None
                     logger.info(
-                        "eBay Chrome attempt=%s via=%s result=%s setup=%s",
+                        "eBay Chrome attempt=%s via=%s human=%s result=%s setup=%s",
                         attempt + 1,
                         "proxy" if session.get(_ebay_sk(market, "selenium_proxy_url")) else "server IP",
+                        "on" if session.get(_ebay_sk(market, "human_browse")) else "off",
                         browser_err or "page loaded",
                         chrome_setup or "-",
                     )
