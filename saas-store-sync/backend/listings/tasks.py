@@ -412,11 +412,14 @@ def sync_bunnings_catalog_errors(store_id):
 
 
 @shared_task(name="listings.check_auto_purchase_orders", ignore_result=True, soft_time_limit=3 * 3600)
-def check_auto_purchase_orders(store_id: str, order_ids: list):
-    """Auto Purchasing: match, scrape and price each order (heavy-au / heavy-us by store region)."""
+def check_auto_purchase_orders(store_id: str, order_ids: list, retry_round: int = 0):
+    """Auto Purchasing: match, scrape and price each order (heavy-au / heavy-us by store region).
+
+    ``retry_round``: later rounds for orders whose vendor page was refused.
+    """
     from .auto_purchase_check import run_purchase_checks
 
-    counts = run_purchase_checks(store_id, order_ids)
+    counts = run_purchase_checks(store_id, order_ids, retry_round=retry_round)
     logger.info("Auto purchase check store=%s: %s", store_id, counts)
     return counts
 

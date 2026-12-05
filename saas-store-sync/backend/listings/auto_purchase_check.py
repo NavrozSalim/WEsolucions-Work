@@ -23,10 +23,23 @@ Shipping the customer paid is not added: the marketplace price already includes 
 The order is ``buyable`` only when every line is mapped to the store's Auto buying
 vendor, has vendor stock >= its quantity, and the order's Earning is above 0.
 Nothing here buys anything.
+
+A vendor page the scraper could not see (bot wall, captcha, timeout) is not an
+answer about the order, so it is tried again instead of blocking the order:
+  - the same page up to AUTO_PURCHASE_SCRAPE_ATTEMPTS times in a row (default 3), each
+    on a fresh eBay session, waiting AUTO_PURCHASE_RETRY_WAIT_SEC (default 10) x try between;
+  - then the order stays "Checking" and the whole check is queued again after
+    AUTO_PURCHASE_RETRY_DELAY_SEC (default 300), up to AUTO_PURCHASE_RETRY_ROUNDS
+    (default 6) more times. Only after the last round does the order show
+    "Scrape failed" (the user can still click Recheck).
+A page that loaded but has no price or no item (not found) is never retried.
 """
 from __future__ import annotations
 
 import logging
+import os
+import random
+import time
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.utils import timezone
@@ -178,31 +191,102 @@ def _live_price_stock(url: str, store, vendor_code: str, session: dict) -> dict:
     }
 
 
+def _env_number(name: str, default: float, low: float, high: float) -> float:
+    try:
+        return max(low, min(high, float((os.environ.get(name) or '').strip() or default)))
+    except ValueError:
+        return default
+
+
+def scrape_attempts() -> int:
+    """Tries at one vendor page before the line is left for a later round (AUTO_PURCHASE_SCRAPE_ATTEMPTS)."""
+    return int(_env_number('AUTO_PURCHASE_SCRAPE_ATTEMPTS', 3, 1, 10))
+
+
+def retry_rounds() -> int:
+    """Later rounds an order may wait in Checking (AUTO_PURCHASE_RETRY_ROUNDS; 0 = no later rounds)."""
+    return int(_env_number('AUTO_PURCHASE_RETRY_ROUNDS', 6, 0, 48))
+
+
+def retry_delay_sec() -> int:
+    """Seconds between rounds (AUTO_PURCHASE_RETRY_DELAY_SEC)."""
+    return int(_env_number('AUTO_PURCHASE_RETRY_DELAY_SEC', 300, 5, 3600))
+
+
+# A scrape that says one of these did not see the page; asking again can work.
+_TRANSIENT_WORDS = ('block', 'captcha', 'challenge', 'timeout', 'timed_out', 'proxy', 'exception')
+
+
+def is_transient_failure(got: dict) -> bool:
+    """True when the scraper was refused or crashed, not when the vendor page said "no price"/"gone"."""
+    code = str((got or {}).get('error_code') or '').lower()
+    return bool(code) and (got or {}).get('price') is None and any(w in code for w in _TRANSIENT_WORDS)
+
+
+def _fresh_vendor_session(session: dict) -> None:
+    """Drop the eBay browser/HTTP state so the next try starts as a new visitor."""
+    try:
+        from scrapers.ebay_common import close_ebay_session
+
+        close_ebay_session(session)
+    except Exception:
+        logger.debug('Auto purchase check: could not close eBay session', exc_info=True)
+    for key in [k for k in session if isinstance(k, str) and k.startswith('ebay_')]:
+        session.pop(key, None)
+
+
+def _wait_before_retry(attempt: int) -> None:
+    base = _env_number('AUTO_PURCHASE_RETRY_WAIT_SEC', 10, 0, 120)
+    if base > 0:
+        time.sleep(base * attempt + random.uniform(0, base / 2))
+
+
 def _vendor_price_stock(product, url: str, store, session: dict, *, auto_buy: str = '', postcode: str = '') -> dict:
     from scrapers.costway_au_ingest import is_costway_vendor_code
 
     vendor_code = (product.vendor.code if product.vendor else '') or ''
     if is_costway_vendor_code(vendor_code.lower()):
         return _feed_price_stock(product)
-    token = None
     if auto_buy == 'amazon_au' and postcode:
         from scrapers.amazon_au_scraper import SESSION_POSTCODE_KEY
 
         session[SESSION_POSTCODE_KEY] = postcode  # deliver-to = the order's postcode
-    if auto_buy == 'ebay_au':
-        from scrapers.ebay_common import ADD_POSTAGE_TO_PRICE
 
-        token = ADD_POSTAGE_TO_PRICE.set(False)  # item price only; postage is quoted for the postcode
-    try:
-        return _live_price_stock(url, store, vendor_code, session)
-    except Exception as exc:  # scraper crashed: report it on the line, keep checking others
-        logger.exception('Auto purchase check: scrape failed for %s', url[:120])
-        return {'error_code': 'scrape_exception', 'error_message': str(exc)[:300]}
-    finally:
-        if token is not None:
+    def _try_once() -> dict:
+        token = None
+        if auto_buy == 'ebay_au':
             from scrapers.ebay_common import ADD_POSTAGE_TO_PRICE
 
-            ADD_POSTAGE_TO_PRICE.reset(token)
+            token = ADD_POSTAGE_TO_PRICE.set(False)  # item price only; postage is quoted for the postcode
+        try:
+            return _live_price_stock(url, store, vendor_code, session)
+        except Exception as exc:  # scraper crashed: report it on the line, keep checking others
+            logger.exception('Auto purchase check: scrape failed for %s', url[:120])
+            return {'error_code': 'scrape_exception', 'error_message': str(exc)[:300]}
+        finally:
+            if token is not None:
+                from scrapers.ebay_common import ADD_POSTAGE_TO_PRICE
+
+                ADD_POSTAGE_TO_PRICE.reset(token)
+
+    attempts = scrape_attempts()
+    got: dict = {}
+    for attempt in range(attempts):
+        if attempt:
+            logger.info(
+                'Auto purchase check: %s refused, try %s of %s for %s',
+                got.get('error_code'), attempt + 1, attempts, url[:90],
+            )
+            _wait_before_retry(attempt)
+            _fresh_vendor_session(session)
+            if auto_buy == 'amazon_au' and postcode:
+                from scrapers.amazon_au_scraper import SESSION_POSTCODE_KEY
+
+                session[SESSION_POSTCODE_KEY] = postcode
+        got = _try_once()
+        if not is_transient_failure(got):
+            break
+    return got
 
 
 def _vendor_shipping(auto_buy: str, got: dict, url: str, postcode: str, qty: int, session: dict) -> dict:
@@ -333,6 +417,8 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
 
     if got.get('error_code'):
         line.update(result=LINE_SCRAPE_FAILED, message=got.get('error_message') or got['error_code'])
+        if is_transient_failure(got):
+            line['retryable'] = True  # removed before saving; the order is checked again later
     elif stock is not None and stock < qty:
         line.update(result=LINE_OUT_OF_STOCK, message=f'Vendor stock {stock}, order needs {qty}.')
     elif price is None:
@@ -366,6 +452,10 @@ def evaluate_order(order, *, session: dict | None = None, scrape: bool = True) -
     lines = [
         _check_line(store, it, session, scrape=scrape, postcode=postcode) for it in items if isinstance(it, dict)
     ]
+
+    retry = False
+    for ln in lines:
+        retry = bool(ln.pop('retryable', False)) or retry
 
     reasons = [_line_reason(ln) for ln in lines if ln['result'] != LINE_OK]
     if not lines:
@@ -405,16 +495,32 @@ def evaluate_order(order, *, session: dict | None = None, scrape: bool = True) -
         'shipping_cents': shipping,
         'earning_cents': earning,
         'buyable': buyable,
+        'retry': retry,
     }
 
 
-def check_order(order, *, session: dict | None = None):
-    """Run the check for one order and save it. Returns the OrderPurchaseCheck."""
+def check_order(order, *, session: dict | None = None, retry_round: int | None = None):
+    """Run the check for one order and save it. Returns the OrderPurchaseCheck.
+
+    ``retry_round`` is the worker's round (0 = first). When a vendor page was
+    refused and rounds are left, the check stays Checking with a note instead of
+    being saved as Blocked, and the caller queues the order again. ``None`` (a
+    direct call) always saves the result.
+    """
     from .models import OrderPurchaseCheck, PurchaseCheckStatus
 
     result = evaluate_order(order, session=session)
     buyable = result.pop('buyable')
+    retry = result.pop('retry', False)
     check, _ = OrderPurchaseCheck.objects.get_or_create(order=order, defaults={'store': order.store})
+    if retry and retry_round is not None and retry_round < retry_rounds():
+        check.status = PurchaseCheckStatus.CHECKING
+        check.reasons = [
+            'The vendor site refused the page. Checking again automatically in '
+            f'{max(1, retry_delay_sec() // 60)} min (try {retry_round + 2} of {retry_rounds() + 1}).'
+        ]
+        check.save(update_fields=['status', 'reasons'])
+        return check
     for k, v in result.items():
         setattr(check, k, v)
     check.status = PurchaseCheckStatus.BUYABLE if buyable else PurchaseCheckStatus.BLOCKED
@@ -475,8 +581,12 @@ def queue_purchase_checks(store, order_ids) -> dict:
     return {'queued': len(ids)}
 
 
-def run_purchase_checks(store_id: str, order_ids) -> dict:
-    """Worker side: check each order in turn with one shared scraper session."""
+def run_purchase_checks(store_id: str, order_ids, retry_round: int = 0) -> dict:
+    """Worker side: check each order in turn with one shared scraper session.
+
+    Orders whose vendor page was refused stay Checking and are queued again
+    (see the module notes); ``retry_round`` counts those later rounds.
+    """
     from scrapers import close_amazon_session
 
     from .models import MarketplaceOrder
@@ -487,24 +597,47 @@ def run_purchase_checks(store_id: str, order_ids) -> dict:
     session: dict = {}
     if orders and orders[0].store.user_id:
         session['aliexpress_user_id'] = str(orders[0].store.user_id)
-    counts = {'checked': 0, 'buyable': 0, 'blocked': 0}
+    counts = {'checked': 0, 'buyable': 0, 'blocked': 0, 'retry': 0}
+    again: list[MarketplaceOrder] = []
     try:
         for order in orders:
             from django.db import close_old_connections
 
             close_old_connections()
             try:
-                check = check_order(order, session=session)
+                check = check_order(order, session=session, retry_round=retry_round)
             except Exception as exc:
                 logger.exception('Auto purchase check failed for order %s', order.id)
                 _save_failure(order, str(exc))
                 counts['blocked'] += 1
                 continue
+            if check.status == 'checking':
+                again.append(order)
+                counts['retry'] += 1
+                continue
             counts['checked'] += 1
             counts['buyable' if check.status == 'buyable' else 'blocked'] += 1
     finally:
         close_amazon_session(session)
+    if again:
+        _queue_next_round(store_id, again, retry_round + 1)
     return counts
+
+
+def _queue_next_round(store_id: str, orders, next_round: int) -> None:
+    """Check these orders again after the delay; if that cannot be queued, show them as Blocked."""
+    try:
+        from .tasks import check_auto_purchase_orders
+
+        check_auto_purchase_orders.apply_async(
+            args=[str(store_id), [str(o.id) for o in orders]],
+            kwargs={'retry_round': next_round},
+            countdown=retry_delay_sec(),
+        )
+    except Exception:
+        logger.exception('Could not queue the next Auto Purchasing check round for store %s', store_id)
+        for order in orders:
+            _save_failure(order, 'could not queue the next try')
 
 
 def _save_failure(order, message: str) -> None:
