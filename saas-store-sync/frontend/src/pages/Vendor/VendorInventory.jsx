@@ -24,7 +24,12 @@ export default function VendorInventory() {
 
     async function upload(event) {
         event.preventDefault();
-        if (!file || busy) return;
+        if (busy) return;
+        if (!file) {
+            setError('Choose a file, then upload it.');
+            document.getElementById('inventory-file')?.click();
+            return;
+        }
         setBusy(true); setError(''); setMessage('');
         const body = new FormData(); body.append('file', file);
         try {
@@ -50,10 +55,16 @@ export default function VendorInventory() {
     return <div className="space-y-6">
         <PageHeader title="Inventory management" description={`${user?.vendor_name || 'Vendor'} · Upload inventory for all stores in your organization.`} />
         <form onSubmit={upload} className="rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900 space-y-3">
-            <label htmlFor="inventory-file" className="block text-sm font-medium">Inventory file</label>
-            <input id="inventory-file" type="file" required disabled={busy} onChange={e => setFile(e.target.files[0] || null)} className="block w-full text-sm" />
+            <p className="text-sm font-medium">Inventory file</p>
+            <div className="flex flex-wrap items-center gap-3">
+                <input id="inventory-file" type="file" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] || null); setError(''); }} className="sr-only" />
+                <Button type="button" variant="secondary" disabled={busy} onClick={() => document.getElementById('inventory-file')?.click()}>
+                    Choose file
+                </Button>
+                <span className="text-sm text-slate-600 dark:text-slate-300">{file ? file.name : 'No file chosen'}</span>
+            </div>
             <p className="text-sm text-slate-500">Files are checked using your vendor’s format before applying. Rejected files remain in the history for export.</p>
-            <Button type="submit" disabled={!file || busy}>{busy ? 'Checking and uploading…' : 'Upload inventory'}</Button>
+            <Button type="submit" disabled={busy}>{busy ? 'Checking and uploading…' : 'Upload inventory'}</Button>
         </form>
         {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
         {message && <p role="status" className="text-sm text-emerald-600">{message}</p>}

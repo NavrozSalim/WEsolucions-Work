@@ -8,8 +8,9 @@ from listings.models import OrderVendorPO
 from listings.order_service import _norm_match_key, build_order_details
 from scrapers.file_registry import file_vendor
 
-# First number is V8-10001, so a PO reads like the short id in the plan.
+# First number is V8-10001. Wallkoala is WLK and Nora is NO.
 _PO_START = 10000
+_PO_PREFIX = {'v8': 'V8', 'wallkoala': 'WLK', 'nora': 'NO'}
 
 
 class _LineSource:
@@ -23,6 +24,8 @@ class _LineSource:
 
 def po_prefix(vendor):
     entry = file_vendor(getattr(vendor, 'code', None))
+    if entry and entry.kind in _PO_PREFIX:
+        return _PO_PREFIX[entry.kind]
     label = entry.kind if entry else (getattr(vendor, 'code', None) or 'V')
     return str(label).upper()
 
@@ -139,36 +142,59 @@ def ensure_vendor_pos(order, grouped=None):
     return existing
 
 
+_ADDRESS_KEYS = ('line1', 'line2', 'city', 'state', 'postcode', 'country', 'company')
+
+
 def scalar(value):
     # Never pass through nested marketplace objects in otherwise harmless fields.
     return value if isinstance(value, (str, int, float, bool)) else ''
+
+
+def safe_address(value):
+    if not isinstance(value, dict):
+        return {key: '' for key in _ADDRESS_KEYS}
+    return {key: scalar(value.get(key)) for key in _ADDRESS_KEYS}
+
+
+def _clean_id(value):
+    return ' '.join(str(value or '').split())[:255]
 
 
 def vendor_order_payload(order, vendor, details, grouped, po):
     lines = grouped[vendor.pk]
     single_vendor = set(grouped) == {vendor.pk} and len(lines) == len(details['lineItems'] or [])
     check = getattr(order, 'purchase_check', None)
-    number = ''
+    number = (po.vendor_reference or '').strip()
     # A purchase number belongs to this vendor only when every purchased line does.
-    if check and check.purchase_status == 'purchased':
+    if not number and check and check.purchase_status == 'purchased':
         codes = {line.get('vendor_code') for line in check.lines_json if isinstance(line, dict)}
         if codes == {vendor.code} or (not codes and single_vendor):
             number = check.vendor_order_number
     tracking = []
+    seen_tracking = set()
+    if (po.tracking_number or '').strip():
+        tracking.append({'number': po.tracking_number, 'carrier': po.carrier})
+        seen_tracking.add(po.tracking_number)
     for row in order.trackings.all():
-        if not row.replaced_at and ((number and row.vendor_order_number == number) or
-                                    (single_vendor and not row.vendor_order_number)):
+        if row.replaced_at or row.tracking_number in seen_tracking:
+            continue
+        if (number and row.vendor_order_number == number) or (single_vendor and not row.vendor_order_number):
             tracking.append({'number': row.tracking_number, 'carrier': row.carrier})
+            seen_tracking.add(row.tracking_number)
     # Marketplace shipments lack vendor identity; safe only for single-vendor orders.
     if single_vendor:
         for shipment in order.shipments.all():
-            if shipment.tracking_number:
+            if shipment.tracking_number and shipment.tracking_number not in seen_tracking:
                 tracking.append({'number': shipment.tracking_number, 'carrier': shipment.carrier})
+                seen_tracking.add(shipment.tracking_number)
     customer = details.get('customer') or {}
     return {
         'id': str(order.pk), 'vendor_po': po.number,
         'ordered_at': scalar(details['dates'].get('orderedAt')) or order.created_at,
-        'customer': {key: scalar(customer.get(key)) for key in ('name', 'firstName', 'lastName')},
+        'customer': {
+            **{key: scalar(customer.get(key)) for key in ('name', 'firstName', 'lastName', 'email', 'phone', 'company')},
+            'shippingAddress': safe_address(details.get('shippingAddress') or customer.get('shippingAddress')),
+        },
         'items': [{'sku': scalar(item.get('sku')), 'title': scalar(item.get('title')),
                    'quantity': scalar(item.get('quantity')), 'vendor_id': product.vendor_sku}
                   for item, product in lines],
@@ -176,3 +202,31 @@ def vendor_order_payload(order, vendor, details, grouped, po):
         'status': order.status, 'shipping_status': order.shipping_status,
         'tracking': tracking, 'vendor_order_number': number,
     }
+
+
+def save_vendor_ids(order, vendor, po, grouped, *, vendor_order_number='', tracking_number='', carrier=''):
+    """Store the IDs the vendor types. A mixed order does not overwrite another vendor's number."""
+    from listings.models import OrderPurchaseCheck, OrderTracking
+
+    number = _clean_id(vendor_order_number)
+    tracking_number = _clean_id(tracking_number)
+    carrier = _clean_id(carrier)
+    if not number and not tracking_number:
+        raise ValueError('Enter a vendor order number or a tracking number.')
+    po.vendor_reference = number
+    po.tracking_number = tracking_number
+    po.carrier = carrier
+    po.save(update_fields=['vendor_reference', 'tracking_number', 'carrier'])
+    single_vendor = set(grouped) == {vendor.pk}
+    if single_vendor and number:
+        check, _created = OrderPurchaseCheck.objects.get_or_create(
+            order=order, defaults={'store': order.store},
+        )
+        check.vendor_order_number = number
+        check.save(update_fields=['vendor_order_number', 'updated_at'])
+    if tracking_number and not order.trackings.filter(tracking_number=tracking_number, replaced_at__isnull=True).exists():
+        OrderTracking.objects.create(
+            order=order, vendor_order_number=number, tracking_number=tracking_number,
+            carrier=carrier, source=OrderTracking.Source.USER,
+        )
+    return po

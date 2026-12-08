@@ -210,11 +210,14 @@ class VendorPortalTests(TestCase):
         self.assertEqual(len(row['items']), 1)
         self.assertEqual(set(row['items'][0]), {'sku', 'title', 'quantity', 'vendor_id'})
         self.assertEqual(row['items'][0]['sku'], 'V8-SKU')
+        self.assertNotIn('profit', row['customer'])
+        self.assertIn('shippingAddress', row['customer'])
         self.assertEqual(row['vendor_order_number'], '')
         self.assertEqual(row['tracking'], [])
         self.assertEqual(row['ordered_at'], '2026-12-01T10:00:00Z')
         number = row['vendor_po']
         self.assertEqual(number, 'V8-10001')
+        self.assertEqual(OrderVendorPO.objects.get(order=order, vendor=self.wall).number, 'WLK-10001')
         order.status = 'paid'; order.save()
         self.assertEqual(self.vendor_client.get('/api/v1/vendor-portal/orders/').data['results'][0]['vendor_po'], number)
         owner_data = MarketplaceOrderSerializer(order).data
@@ -269,12 +272,39 @@ class VendorPortalTests(TestCase):
         self.assertEqual(row['items'][0]['vendor_id'], 'C002-box')
         self.assertEqual(row['items'][0]['quantity'], 3)
 
+    def test_vendor_po_prefixes(self):
+        from listings.vendor_orders import po_prefix
+        self.assertEqual(po_prefix(self.v8), 'V8')
+        self.assertEqual(po_prefix(self.wall), 'WLK')
+        self.assertEqual(po_prefix(Vendor.objects.get(code='noraau')), 'NO')
+
     def test_vendor_po_numbers_increase_for_the_same_vendor(self):
         self.map_product(self.v8, 'V8-SKU')
         self.order(key='one')
         self.order(key='two')
         numbers = list(OrderVendorPO.objects.filter(vendor=self.v8).order_by('number').values_list('number', flat=True))
         self.assertEqual(numbers, ['V8-10001', 'V8-10002'])
+
+    def test_vendor_can_save_order_and_tracking_ids(self):
+        self.map_product(self.v8, 'V8-SKU')
+        order = self.order()
+        order.customer_info_json = {
+            'name': 'Timothy Godwin', 'email': 'tim@example.com', 'phone': '0400000000', 'profit': 50,
+        }
+        order.save(update_fields=['customer_info_json'])
+        saved = self.vendor_client.patch(f'/api/v1/vendor-portal/orders/{order.pk}/', {
+            'vendor_order_number': 'NORA-PO-9', 'tracking_number': 'TRACK-9', 'carrier': 'AusPost',
+        }, format='json')
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(saved.data['vendor_order_number'], 'NORA-PO-9')
+        self.assertEqual(saved.data['tracking'], [{'number': 'TRACK-9', 'carrier': 'AusPost'}])
+        self.assertEqual(saved.data['customer']['email'], 'tim@example.com')
+        self.assertNotIn('profit', saved.data['customer'])
+        order.purchase_check.refresh_from_db()
+        self.assertEqual(order.purchase_check.vendor_order_number, 'NORA-PO-9')
+        self.assertEqual(self.client_for(self.make_vendor(self.org, self.wall, 'wall-ids')).patch(
+            f'/api/v1/vendor-portal/orders/{order.pk}/', {'vendor_order_number': 'NO'}, format='json',
+        ).status_code, 404)
 
     def test_unmapped_lines_do_not_disclose_shared_tracking(self):
         from listings.models import OrderShipment

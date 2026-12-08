@@ -22,6 +22,7 @@ class VendorAccessMiddleware(MiddlewareMixin):
             'vendor_inventory': {'GET', 'POST'},
             'vendor_inventory_export': {'GET'},
             'vendor_orders': {'GET'},
+            'vendor_order_detail': {'PATCH'},
             'token_refresh': {'POST'},
         }
         name = request.resolver_match.url_name

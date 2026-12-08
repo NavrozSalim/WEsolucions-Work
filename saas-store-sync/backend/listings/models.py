@@ -532,6 +532,9 @@ class OrderVendorPO(models.Model):
     order = models.ForeignKey(MarketplaceOrder, on_delete=models.CASCADE, related_name='vendor_pos')
     vendor = models.ForeignKey('vendor.Vendor', on_delete=models.PROTECT)
     number = models.CharField(max_length=36, default=vendor_po_number, unique=True, editable=False)
+    vendor_reference = models.CharField(max_length=255, blank=True, default='')
+    tracking_number = models.CharField(max_length=255, blank=True, default='')
+    carrier = models.CharField(max_length=255, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

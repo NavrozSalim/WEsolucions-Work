@@ -113,3 +113,39 @@ class VendorOrdersView(APIView):
         paginator.page_size = 50
         page = paginator.paginate_queryset(rows, request)
         return paginator.get_paginated_response(page)
+
+
+class VendorOrderDetailView(APIView):
+    permission_classes = [IsVendor]
+
+    def patch(self, request, order_id):
+        from listings.models import MarketplaceOrder
+        from listings.vendor_orders import (
+            associated_lines, ensure_vendor_pos, save_vendor_ids, vendor_order_payload,
+        )
+
+        order = get_object_or_404(
+            MarketplaceOrder.objects.filter(store__in=stores_for_user(request.user)).select_related(
+                'store__marketplace', 'purchase_check',
+            ).prefetch_related('vendor_pos', 'trackings', 'shipments'),
+            pk=order_id,
+        )
+        details, grouped = associated_lines(order)
+        if request.user.vendor_id not in grouped:
+            return Response({'detail': 'This order is not assigned to your vendor.'}, status=404)
+        po = ensure_vendor_pos(order, grouped).get(request.user.vendor_id)
+        if po is None:
+            return Response({'detail': 'This order is not assigned to your vendor.'}, status=404)
+        try:
+            save_vendor_ids(
+                order, request.user.vendor, po, grouped,
+                vendor_order_number=request.data.get('vendor_order_number'),
+                tracking_number=request.data.get('tracking_number'),
+                carrier=request.data.get('carrier'),
+            )
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=400)
+        order.refresh_from_db()
+        details, grouped = associated_lines(order)
+        po = ensure_vendor_pos(order, grouped).get(request.user.vendor_id)
+        return Response(vendor_order_payload(order, request.user.vendor, details, grouped, po))
