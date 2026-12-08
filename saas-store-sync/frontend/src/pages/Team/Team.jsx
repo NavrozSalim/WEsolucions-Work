@@ -4,6 +4,7 @@ import { useI18n } from '../../context/I18nContext';
 import PageHeader from '../../components/design/PageHeader';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
+import Select from '../../components/ui/Select';
 import Modal from '../../components/ui/Modal';
 import {
     createTeamMember,
@@ -222,21 +223,13 @@ export default function Team() {
                                 </td>
                                 <td>
                                     {m.account_type !== 'super_user' && (
-                                        <div className="flex gap-2">
-                                            <button
-                                                type="button"
-                                                className="text-sm text-sky-700 hover:underline"
-                                                onClick={() => openEdit(m)}
-                                            >
+                                        <div className="flex items-center gap-2">
+                                            <Button type="button" size="sm" variant="secondary" onClick={() => openEdit(m)}>
                                                 Edit
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="text-sm text-rose-600 hover:underline"
-                                                onClick={() => removeMember(m)}
-                                            >
+                                            </Button>
+                                            <Button type="button" size="sm" variant="danger" onClick={() => removeMember(m)}>
                                                 {t('team.delete')}
-                                            </button>
+                                            </Button>
                                         </div>
                                     )}
                                 </td>
@@ -253,11 +246,17 @@ export default function Team() {
             >
                 <form className="space-y-4" onSubmit={submitMember}>
                     {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
-                    {!editMember && <label className="block text-sm">Type
-                        <select className="input mt-1 w-full" value={form.account_type} onChange={(e) => setForm(f => ({ ...f, account_type: e.target.value }))}>
-                            <option value="user_account">User login</option><option value="vendor">Vendor login</option>
-                        </select>
-                    </label>}
+                    {!editMember && (
+                        <Select
+                            label="Type"
+                            value={form.account_type}
+                            onChange={(e) => setForm((f) => ({ ...f, account_type: e.target.value }))}
+                            options={[
+                                { value: 'user_account', label: 'User login' },
+                                { value: 'vendor', label: 'Vendor login' },
+                            ]}
+                        />
+                    )}
                     {form.account_type === 'vendor' && <Input label="Login ID" required disabled={!!editMember} value={form.login_id} pattern="[A-Za-z0-9._-]+" onChange={(e) => setForm(f => ({ ...f, login_id: e.target.value }))} />}
                     {!editMember && form.account_type !== 'vendor' && (
                         <Input
@@ -290,12 +289,17 @@ export default function Team() {
                         onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
                     />
                     {form.account_type === 'vendor' && <>
-                        <label className="block text-sm">Vendor name
-                            <select className="input mt-1 w-full" required disabled={!!editMember} value={form.vendor} onChange={(e) => setForm(f => ({ ...f, vendor: e.target.value }))}>
-                                <option value="">Select vendor</option>
-                                {fileVendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-                            </select>
-                        </label>
+                        <Select
+                            label="Vendor name"
+                            required
+                            disabled={!!editMember}
+                            value={form.vendor}
+                            onChange={(e) => setForm((f) => ({ ...f, vendor: e.target.value }))}
+                            options={[
+                                { value: '', label: 'Select vendor' },
+                                ...fileVendors.map((v) => ({ value: v.id, label: v.name })),
+                            ]}
+                        />
                         <p className="text-sm text-slate-500">Does not use a team seat. The vendor cannot be changed later.</p>
                         {editMember && <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm(f => ({ ...f, is_active: e.target.checked }))} />Account enabled</label>}
                     </>}
