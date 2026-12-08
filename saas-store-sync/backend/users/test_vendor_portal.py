@@ -76,6 +76,11 @@ class VendorPortalTests(TestCase):
         result = self.owner_client.post('/api/v1/auth/team/', {'account_type': 'vendor', 'login_id': 'Wall.Login', 'password': 'password', 'vendor': str(self.wall.pk)})
         self.assertEqual(result.status_code, 201, result.data)
         self.assertEqual(result.data['login_id'], 'wall.login')
+        email_login = self.owner_client.post('/api/v1/auth/team/', {
+            'account_type': 'vendor', 'login_id': 'Nora@Gmail.com', 'password': 'password', 'vendor': str(Vendor.objects.get(code='noraau').pk),
+        })
+        self.assertEqual(email_login.status_code, 201, email_login.data)
+        self.assertEqual(email_login.data['login_id'], 'nora@gmail.com')
         self.assertEqual(self.org.occupied_seats(), 1)
 
     def test_duplicate_vendor_and_login_and_non_file_vendor_rejected(self):

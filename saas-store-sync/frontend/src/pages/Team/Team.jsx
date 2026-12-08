@@ -257,7 +257,18 @@ export default function Team() {
                             ]}
                         />
                     )}
-                    {form.account_type === 'vendor' && <Input label="Login ID" required disabled={!!editMember} value={form.login_id} pattern="[A-Za-z0-9._-]+" onChange={(e) => setForm(f => ({ ...f, login_id: e.target.value }))} />}
+                    {form.account_type === 'vendor' && (
+                        <Input
+                            label="Login ID"
+                            required
+                            disabled={!!editMember}
+                            value={form.login_id}
+                            pattern="[A-Za-z0-9._@+-]+"
+                            title="Use letters, numbers, or an email such as naro@gmail.com"
+                            placeholder="naro or naro@gmail.com"
+                            onChange={(e) => setForm((f) => ({ ...f, login_id: e.target.value }))}
+                        />
+                    )}
                     {!editMember && form.account_type !== 'vendor' && (
                         <Input
                             type="email"

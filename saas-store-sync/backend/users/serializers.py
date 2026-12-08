@@ -149,7 +149,7 @@ class MemberSerializer(serializers.ModelSerializer):
 
 
 class VendorCreateSerializer(serializers.Serializer):
-    login_id = serializers.RegexField(r'^[A-Za-z0-9._-]+$', max_length=150)
+    login_id = serializers.RegexField(r'^[A-Za-z0-9._@+-]+$', max_length=150)
     password = serializers.CharField(min_length=8, write_only=True)
     vendor = serializers.UUIDField()
 
