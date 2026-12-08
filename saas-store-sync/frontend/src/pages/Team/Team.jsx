@@ -25,6 +25,7 @@ const EMPTY_PERMS = {
 export default function Team() {
     const { t } = useI18n();
     const { refreshProfile } = useContext(AuthContext);
+    const [fileVendors, setFileVendors] = useState([]);
     const [org, setOrg] = useState(null);
     const [members, setMembers] = useState([]);
     const [permissionKeys, setPermissionKeys] = useState([]);
@@ -33,6 +34,7 @@ export default function Team() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editMember, setEditMember] = useState(null);
     const [form, setForm] = useState({
+        account_type: 'user_account', login_id: '', vendor: '', is_active: true,
         email: '',
         password: '',
         first_name: '',
@@ -46,6 +48,7 @@ export default function Team() {
         try {
             const data = await getTeam();
             setOrg(data.organization);
+            setFileVendors(data.file_vendors || []);
             setMembers(data.members || []);
             setPermissionKeys(data.permission_keys || []);
         } catch (err) {
@@ -60,9 +63,11 @@ export default function Team() {
     }, [load]);
 
     const openCreate = () => {
+        setError('');
         setEditMember(null);
         setForm({
-            email: '',
+            account_type: 'user_account', login_id: '', vendor: '', is_active: true,
+        email: '',
             password: '',
             first_name: '',
             last_name: '',
@@ -72,8 +77,10 @@ export default function Team() {
     };
 
     const openEdit = (member) => {
+        setError('');
         setEditMember(member);
         setForm({
+            account_type: member.account_type, login_id: member.login_id || '', vendor: member.vendor || '', is_active: member.is_active,
             email: member.email,
             password: '',
             first_name: member.first_name || '',
@@ -97,7 +104,7 @@ export default function Team() {
         setError('');
         try {
             if (editMember) {
-                const payload = {
+                const payload = form.account_type === 'vendor' ? { is_active: form.is_active } : {
                     first_name: form.first_name,
                     last_name: form.last_name,
                     permissions: { ...form.permissions, team: false },
@@ -105,7 +112,7 @@ export default function Team() {
                 if (form.password) payload.password = form.password;
                 await updateTeamMember(editMember.id, payload);
             } else {
-                await createTeamMember({
+                await createTeamMember(form.account_type === 'vendor' ? { account_type: 'vendor', login_id: form.login_id.trim(), password: form.password, vendor: form.vendor } : {
                     email: form.email.trim().toLowerCase(),
                     password: form.password,
                     first_name: form.first_name,
@@ -117,14 +124,14 @@ export default function Team() {
             await load();
             await refreshProfile?.();
         } catch (err) {
-            setError(err.response?.data?.detail || 'Save failed.');
+            setError(err.response?.data?.detail || Object.values(err.response?.data || {}).flat().join(' ') || 'Save failed.');
         } finally {
             setBusy(false);
         }
     };
 
     const removeMember = async (member) => {
-        if (!window.confirm(`Remove ${member.email}?`)) return;
+        if (!window.confirm(`Remove ${member.login_id || member.email}?`)) return;
         try {
             await deleteTeamMember(member.id);
             await load();
@@ -174,7 +181,7 @@ export default function Team() {
                 <table className="table-base">
                     <thead>
                         <tr>
-                            <th>{t('team.email')}</th>
+                            <th>Email / Login ID</th>
                             <th>{t('team.name')}</th>
                             <th>Role</th>
                             <th>{t('team.permissions')}</th>
@@ -191,12 +198,12 @@ export default function Team() {
                         )}
                         {members.map((m) => (
                             <tr key={m.id}>
-                                <td className="font-medium">{m.email}</td>
+                                <td className="font-medium">{m.login_id || m.email}</td>
                                 <td>
-                                    {[m.first_name, m.last_name].filter(Boolean).join(' ') || '—'}
+                                    {m.vendor_name || [m.first_name, m.last_name].filter(Boolean).join(' ') || '—'}
                                 </td>
                                 <td>
-                                    {m.account_type === 'super_user'
+                                    {m.account_type === 'vendor' ? 'Vendor login' : m.account_type === 'super_user'
                                         ? t('team.owner')
                                         : t('team.member')}
                                     {!m.is_active && (
@@ -206,10 +213,12 @@ export default function Team() {
                                     )}
                                 </td>
                                 <td className="max-w-xs text-xs text-slate-500">
-                                    {Object.entries(m.permissions || {})
-                                        .filter(([, v]) => v)
-                                        .map(([k]) => k)
-                                        .join(', ') || '—'}
+                                    {m.account_type === 'vendor'
+                                        ? (m.vendor_name || '—')
+                                        : Object.entries(m.permissions || {})
+                                            .filter(([, v]) => v)
+                                            .map(([k]) => k)
+                                            .join(', ') || '—'}
                                 </td>
                                 <td>
                                     {m.account_type !== 'super_user' && (
@@ -240,10 +249,17 @@ export default function Team() {
             <Modal
                 open={modalOpen}
                 onClose={() => setModalOpen(false)}
-                title={editMember ? 'Edit user account' : t('team.addMember')}
+                title={editMember ? 'Edit account' : t('team.addMember')}
             >
                 <form className="space-y-4" onSubmit={submitMember}>
-                    {!editMember && (
+                    {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+                    {!editMember && <label className="block text-sm">Type
+                        <select className="input mt-1 w-full" value={form.account_type} onChange={(e) => setForm(f => ({ ...f, account_type: e.target.value }))}>
+                            <option value="user_account">User login</option><option value="vendor">Vendor login</option>
+                        </select>
+                    </label>}
+                    {form.account_type === 'vendor' && <Input label="Login ID" required disabled={!!editMember} value={form.login_id} pattern="[A-Za-z0-9._-]+" onChange={(e) => setForm(f => ({ ...f, login_id: e.target.value }))} />}
+                    {!editMember && form.account_type !== 'vendor' && (
                         <Input
                             type="email"
                             label={t('team.email')}
@@ -253,7 +269,7 @@ export default function Team() {
                             placeholder="user@company.com"
                         />
                     )}
-                    <div className="grid grid-cols-2 gap-3">
+                    {form.account_type !== 'vendor' && <div className="grid grid-cols-2 gap-3">
                         <Input
                             label="First name"
                             value={form.first_name}
@@ -264,7 +280,7 @@ export default function Team() {
                             value={form.last_name}
                             onChange={(e) => setForm((f) => ({ ...f, last_name: e.target.value }))}
                         />
-                    </div>
+                    </div>}
                     <Input
                         type="password"
                         label={editMember ? 'New password (optional)' : 'Password'}
@@ -273,7 +289,17 @@ export default function Team() {
                         value={form.password}
                         onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
                     />
-                    <fieldset>
+                    {form.account_type === 'vendor' && <>
+                        <label className="block text-sm">Vendor name
+                            <select className="input mt-1 w-full" required disabled={!!editMember} value={form.vendor} onChange={(e) => setForm(f => ({ ...f, vendor: e.target.value }))}>
+                                <option value="">Select vendor</option>
+                                {fileVendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                            </select>
+                        </label>
+                        <p className="text-sm text-slate-500">Does not use a team seat. The vendor cannot be changed later.</p>
+                        {editMember && <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.is_active} onChange={(e) => setForm(f => ({ ...f, is_active: e.target.checked }))} />Account enabled</label>}
+                    </>}
+                    {form.account_type !== 'vendor' && <fieldset>
                         <legend className="text-sm font-medium text-slate-700 dark:text-slate-300">
                             {t('team.permissions')}
                         </legend>
@@ -297,7 +323,7 @@ export default function Team() {
                                     </label>
                                 ))}
                         </div>
-                    </fieldset>
+                    </fieldset>}
                     <div className="flex justify-end gap-2 pt-2">
                         <Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>
                             Cancel

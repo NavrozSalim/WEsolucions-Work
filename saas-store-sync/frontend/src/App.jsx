@@ -16,6 +16,8 @@ import AuthCallback from './pages/AuthCallback/AuthCallback';
 import Dashboard from './pages/Dashboard/Dashboard';
 import StoreSettings from './pages/StoreSettings/StoreSettings';
 import Team from './pages/Team/Team';
+import VendorInventory from './pages/Vendor/VendorInventory';
+import VendorOrders from './pages/Vendor/VendorOrders';
 import PlatformAdmin from './pages/Platform/PlatformAdmin';
 
 const Catalog = lazy(() => import('./pages/Catalog/Catalog'));
@@ -49,6 +51,12 @@ function App() {
 
                             <Route element={<PrivateRoute />}>
                                 <Route element={<DashboardLayout />}>
+                                    <Route element={<PermissionRoute permission="vendor_inventory" />}>
+                                        <Route path="/vendor/inventory" element={<VendorInventory />} />
+                                    </Route>
+                                    <Route element={<PermissionRoute permission="vendor_orders" />}>
+                                        <Route path="/vendor/orders" element={<VendorOrders />} />
+                                    </Route>
                                     <Route element={<PermissionRoute permission="dashboard" />}>
                                         <Route path="/app" element={<Dashboard />} />
                                         <Route path="/dashboard" element={<Dashboard />} />

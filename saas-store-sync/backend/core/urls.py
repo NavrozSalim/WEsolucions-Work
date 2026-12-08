@@ -4,7 +4,12 @@ from django.conf import settings
 from django.views.static import serve
 from .views import health, ready, metrics
 
+from users.vendor_views import VendorInventoryView, VendorInventoryExportView, VendorOrdersView
+
 urlpatterns = [
+    path('api/v1/vendor-portal/inventory/', VendorInventoryView.as_view(), name='vendor_inventory'),
+    path('api/v1/vendor-portal/inventory/<uuid:upload_id>/export/', VendorInventoryExportView.as_view(), name='vendor_inventory_export'),
+    path('api/v1/vendor-portal/orders/', VendorOrdersView.as_view(), name='vendor_orders'),
     path('health/', health),
     path('ready/', ready),
     path('metrics/', metrics),

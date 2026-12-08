@@ -14,6 +14,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Count, Max, Q
 from django.utils import timezone
+from scrapers.file_registry import FILE_VENDORS, file_vendor
 
 logger = logging.getLogger(__name__)
 
@@ -95,33 +96,18 @@ def get_scrape_progress_payload(store) -> dict[str, Any]:
     return payload
 
 
-_FILE_VENDOR_LABELS = {'nora': 'Nora Inventory', 'v8': 'V8', 'wallkoala': 'Wallkoala'}
+_FILE_VENDOR_LABELS = {entry.kind: entry.label for entry in FILE_VENDORS}
 
 
-def file_vendor_kind(vendor_code: str | None) -> str:
-    """'nora', 'v8' or 'wallkoala' for vendors whose stock comes from an uploaded file; else ''."""
-    from scrapers.nora_au_ingest import is_nora_vendor_code
-    from scrapers.v8_ingest import is_v8_vendor_code
-    from scrapers.wallkoala_ingest import is_wallkoala_vendor_code
-
-    if is_v8_vendor_code(vendor_code):
-        return 'v8'
-    if is_wallkoala_vendor_code(vendor_code):
-        return 'wallkoala'
-    if is_nora_vendor_code(vendor_code):
-        return 'nora'
-    return ''
+def file_vendor_kind(vendor_code):
+    entry = file_vendor(vendor_code)
+    return entry.kind if entry else ''
 
 
 def _vendor_file_payload(store, kind: str) -> dict[str, Any]:
     """Name and upload time of the store's file for this vendor kind."""
-    if kind == 'v8':
-        from stores.v8 import get_v8_inventory_settings as get_settings
-    elif kind == 'wallkoala':
-        from stores.wallkoala import get_wallkoala_inventory_settings as get_settings
-    else:
-        from stores.nora import get_nora_inventory_settings as get_settings
-    inv = get_settings(store)
+    inv = next((row for row in store.vendor_inventory_settings.select_related('vendor').all()
+                if row.vendor_id and file_vendor_kind(row.vendor.code) == kind), None)
     has_file = bool(inv is not None and (inv.nora_inventory_file or inv.inventory_file_bytes))
     name = ''
     uploaded_at = None

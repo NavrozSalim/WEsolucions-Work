@@ -1933,7 +1933,7 @@ class StoreOrdersView(APIView):
         orders = list(
             MarketplaceOrder.objects.filter(store=store)
             .select_related('purchase_check', 'store')
-            .prefetch_related('shipments', 'trackings')
+            .prefetch_related('shipments', 'trackings', 'vendor_pos')
         )
         tickets_by_order_key: dict[str, list] = {}
         for ticket in SupportTicket.objects.filter(store=store).exclude(
@@ -1972,7 +1972,7 @@ class StoreOrdersExportView(APIView):
         store = _get_store(request, store_pk)
         qs = (
             MarketplaceOrder.objects.filter(store=store)
-            .prefetch_related('shipments')
+            .prefetch_related('shipments', 'vendor_pos')
             .order_by('-created_at')
         )
         status_filter = (request.query_params.get('status') or '').strip().lower()

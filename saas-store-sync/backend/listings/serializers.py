@@ -393,6 +393,7 @@ class OrderShipmentSerializer(serializers.ModelSerializer):
 
 
 class MarketplaceOrderSerializer(serializers.ModelSerializer):
+    vendor_pos = serializers.SerializerMethodField()
     shipments = OrderShipmentSerializer(many=True, read_only=True)
     details = serializers.SerializerMethodField()
     related_tickets = serializers.SerializerMethodField()
@@ -411,8 +412,17 @@ class MarketplaceOrderSerializer(serializers.ModelSerializer):
             'details', 'related_tickets', 'created_at', 'updated_at',
             'shopify_order_id', 'shopify_order_name', 'shopify_synced_at',
             'shopify_sync_error', 'shopify_admin_url',
-            'purchase_check', 'is_history', 'tracking',
+            'purchase_check', 'is_history', 'tracking', 'vendor_pos',
         ]
+
+    def get_vendor_pos(self, obj):
+        from .vendor_orders import associated_lines, catalog_index, ensure_vendor_pos
+        caches = self.context.setdefault('vendor_catalog_indexes', {})
+        if obj.store_id not in caches:
+            caches[obj.store_id] = catalog_index(obj.store) if obj.store_id else ({}, {}, {}, {})
+        _, grouped = associated_lines(obj, caches[obj.store_id])
+        return [{'vendor_id': str(po.vendor_id), 'number': po.number}
+                for po in ensure_vendor_pos(obj, grouped).values()]
 
     def get_tracking(self, obj):
         """Tracking Bot numbers (and ones the user replaced) for an auto-purchase order; None otherwise."""

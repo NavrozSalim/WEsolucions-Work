@@ -23,10 +23,12 @@ import {
 import { SellerPilotHubLogo } from '../components/brand';
 import { SidebarActivityProvider, useSidebarActivity } from '../context/SidebarActivityContext';
 import SidebarActivityPanel from '../components/layout/SidebarActivityPanel';
-import { hasPermission } from '../services/authService';
+import { hasPermission, getDefaultAppPath } from '../services/authService';
 import { useI18n } from '../context/I18nContext';
 
 const navItems = [
+    { path: '/vendor/inventory', label: 'Inventory management', icon: Package, permission: 'vendor_inventory' },
+    { path: '/vendor/orders', label: 'Order management', icon: ShoppingCart, permission: 'vendor_orders' },
     { path: '/app', labelKey: 'navApp.dashboard', icon: LayoutDashboard, permission: 'dashboard' },
     { path: '/store-settings', labelKey: 'navApp.stores', icon: Store, permission: 'stores' },
     { path: '/catalog', labelKey: 'navApp.catalog', icon: Package, permission: 'catalog' },
@@ -127,7 +129,7 @@ function DashboardLayoutInner() {
                     } ${desktopCollapsed ? 'lg:justify-center lg:px-0' : ''}`}
                 >
                     <Link
-                        to="/app"
+                        to={getDefaultAppPath(user)}
                         className={`flex items-center overflow-hidden ${desktopCollapsed ? 'lg:justify-center lg:w-full' : 'min-w-0 flex-1'}`}
                         onClick={closeMobileSidebar}
                     >
@@ -149,8 +151,8 @@ function DashboardLayoutInner() {
 
                 <nav className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-4">
                     <div className="shrink-0 space-y-0.5 overflow-x-hidden overflow-y-auto">
-                        {visibleNav.map(({ path, labelKey, icon: Icon }) => {
-                            const label = t(labelKey);
+                        {visibleNav.map(({ path, label: fixedLabel, labelKey, icon: Icon }) => {
+                            const label = fixedLabel || t(labelKey);
                             const isActive =
                                 location.pathname === path ||
                                 (path !== '/app' && location.pathname.startsWith(path));
@@ -178,7 +180,7 @@ function DashboardLayoutInner() {
                             );
                         })}
                     </div>
-                    <SidebarActivityPanel activities={activities} desktopCollapsed={desktopCollapsed} />
+                    {user?.account_type !== 'vendor' && <SidebarActivityPanel activities={activities} desktopCollapsed={desktopCollapsed} />}
                 </nav>
 
                 <div
@@ -262,7 +264,7 @@ function DashboardLayoutInner() {
                                         dark ? 'text-slate-300' : 'text-slate-700'
                                     }`}
                                 >
-                                    {user?.email}
+                                    {user?.login_id || user?.email}
                                 </span>
                                 <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
                             </button>
@@ -290,10 +292,10 @@ function DashboardLayoutInner() {
                                                     dark ? 'text-slate-100' : 'text-slate-900'
                                                 }`}
                                             >
-                                                {user?.email}
+                                                {user?.login_id || user?.email}
                                             </p>
                                             <p className="text-xs text-slate-500">
-                                                {user?.account_type === 'super_user'
+                                                {user?.account_type === 'vendor' ? 'Vendor login' : user?.account_type === 'super_user'
                                                     ? 'Super User'
                                                     : user?.account_type === 'user_account'
                                                       ? 'User Account'

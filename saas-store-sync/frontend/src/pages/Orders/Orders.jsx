@@ -2595,6 +2595,7 @@ export default function Orders() {
                                                             View on Shopify
                                                         </a>
                                                     )}
+                                                    {(o.vendor_pos || []).map(po => <p key={po.vendor_id} className="mt-1 break-all text-xs text-slate-500">Vendor PO: {po.number}</p>)}
                                                     <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
                                                         {customerName(o)}
                                                     </p>
@@ -2714,6 +2715,7 @@ export default function Orders() {
                                             )}
                                             <th className="px-4 py-2.5">Ordered</th>
                                             <th className="px-4 py-2.5">{orderIdLabel}</th>
+                                            <th className="px-4 py-2.5">Vendor PO</th>
                                             <th className="px-4 py-2.5">Customer</th>
                                             <th className="px-4 py-2.5">Items</th>
                                             <th className="px-4 py-2.5">Source</th>
@@ -2763,6 +2765,7 @@ export default function Orders() {
                                                                 </a>
                                                             )}
                                                         </td>
+                                                        <td className="px-4 py-2.5 text-xs">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}</div>)}</td>
                                                         <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
                                                             <p>{customerName(o)}</p>
                                                             {o.details?.customer?.email && (
@@ -2869,7 +2872,7 @@ export default function Orders() {
                                                     </tr>
                                                     {expandedId === o.id && (
                                                         <tr className="border-t border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/40">
-                                                            <td colSpan={(showTracking ? 10 : 9) + (canSelect ? 1 : 0)} className="px-4 py-4">
+                                                            <td colSpan={(showTracking ? 11 : 10) + (canSelect ? 1 : 0)} className="px-4 py-4">
                                                                 <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} />
                                                             </td>
                                                         </tr>

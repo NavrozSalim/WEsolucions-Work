@@ -28,6 +28,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    login_id = serializers.CharField(read_only=True)
+    vendor_name = serializers.CharField(source='vendor.name', read_only=True)
     account_type = serializers.CharField(read_only=True)
     email_verified = serializers.BooleanField(read_only=True)
     is_platform_admin = serializers.SerializerMethodField()
@@ -43,7 +45,7 @@ class UserSerializer(serializers.ModelSerializer):
             'first_name',
             'last_name',
             'created_at',
-            'account_type',
+            'account_type', 'login_id', 'vendor', 'vendor_name',
             'email_verified',
             'is_platform_admin',
             'permissions',
@@ -53,6 +55,7 @@ class UserSerializer(serializers.ModelSerializer):
             'password': {'write_only': True},
             'id': {'read_only': True},
             'created_at': {'read_only': True},
+            'vendor': {'read_only': True},
         }
 
     def get_is_platform_admin(self, obj):
@@ -124,6 +127,7 @@ class MemberUpdateSerializer(serializers.Serializer):
 
 
 class MemberSerializer(serializers.ModelSerializer):
+    vendor_name = serializers.CharField(source='vendor.name', read_only=True)
     permissions = serializers.SerializerMethodField()
 
     class Meta:
@@ -133,7 +137,7 @@ class MemberSerializer(serializers.ModelSerializer):
             'email',
             'first_name',
             'last_name',
-            'account_type',
+            'account_type', 'login_id', 'vendor', 'vendor_name',
             'email_verified',
             'is_active',
             'created_at',
@@ -142,3 +146,22 @@ class MemberSerializer(serializers.ModelSerializer):
 
     def get_permissions(self, obj):
         return obj.effective_permissions()
+
+
+class VendorCreateSerializer(serializers.Serializer):
+    login_id = serializers.RegexField(r'^[A-Za-z0-9._-]+$', max_length=150)
+    password = serializers.CharField(min_length=8, write_only=True)
+    vendor = serializers.UUIDField()
+
+    def validate_login_id(self, value):
+        value = value.lower()
+        if User.objects.filter(login_id__iexact=value).exists():
+            raise serializers.ValidationError('This Login ID is already in use.')
+        return value
+
+    def validate_vendor(self, value):
+        from scrapers.file_registry import available_file_vendors
+        vendor = next((v for v in available_file_vendors() if v.pk == value), None)
+        if vendor is None:
+            raise serializers.ValidationError('Choose a registered file vendor.')
+        return vendor

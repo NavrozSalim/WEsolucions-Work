@@ -22,7 +22,7 @@ const ERROR_MESSAGES = {
 const Login = () => {
     const { mode } = useParams();
     const accountType =
-        mode === 'super'
+        mode === 'vendor' ? 'vendor' : mode === 'super'
             ? 'super_user'
             : mode === 'user'
               ? 'user_account'
@@ -53,7 +53,7 @@ const Login = () => {
 
     // If someone hits /login without a valid mode, send them to the chooser.
     useEffect(() => {
-        if (!mode || !['super', 'user', 'master'].includes(mode)) {
+        if (!mode || !['super', 'user', 'master', 'vendor'].includes(mode)) {
             navigate('/login/choose', { replace: true });
         }
     }, [mode, navigate]);
@@ -82,7 +82,7 @@ const Login = () => {
     }
 
     const title =
-        accountType === 'super_user'
+        accountType === 'vendor' ? 'Vendor login' : accountType === 'super_user'
             ? `${t('login.signIn')} — ${t('login.asSuper')}`
             : accountType === 'platform_admin'
               ? `${t('login.signIn')} — Master admin`
@@ -120,13 +120,13 @@ const Login = () => {
                         </div>
                     )}
                     <Input
-                        type="email"
+                        type={accountType === 'vendor' ? 'text' : 'email'}
                         required
                         autoComplete="username"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="you@company.com"
-                        label={t('login.email')}
+                        placeholder={accountType === 'vendor' ? 'Your Login ID' : 'you@company.com'}
+                        label={accountType === 'vendor' ? 'Login ID' : t('login.email')}
                     />
                     <Input
                         type="password"

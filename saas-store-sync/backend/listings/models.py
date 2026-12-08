@@ -521,3 +521,18 @@ class TicketMessage(models.Model):
 
     def __str__(self):
         return f"{self.direction} msg for ticket {self.ticket_id}"
+
+
+def vendor_po_number():
+    return 'VPO-' + uuid.uuid4().hex.upper()
+
+
+class OrderVendorPO(models.Model):
+    """Permanent PO for each order/vendor pair, retained across syncs and account removal."""
+    order = models.ForeignKey(MarketplaceOrder, on_delete=models.CASCADE, related_name='vendor_pos')
+    vendor = models.ForeignKey('vendor.Vendor', on_delete=models.PROTECT)
+    number = models.CharField(max_length=36, default=vendor_po_number, unique=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['order', 'vendor'], name='unique_order_vendor_po')]

@@ -9,7 +9,7 @@ const storeTokens = (data) => {
 };
 
 export const login = async (email, password, accountType) => {
-    const payload = { email, password };
+    const payload = accountType === 'vendor' ? { login_id: email, password } : { email, password };
     if (accountType) payload.account_type = accountType;
     const response = await api.post('/auth/login/', payload);
     storeTokens(response.data);
@@ -130,6 +130,8 @@ export const removePlatformUser = async (userId, { hard = false } = {}) => {
 
 export const hasPermission = (user, key) => {
     if (!user) return false;
+    if (user.account_type === 'vendor') return ['vendor_inventory', 'vendor_orders'].includes(key);
+    if (key.startsWith('vendor_')) return false;
     if (user.is_platform_admin) return true;
     if (user.account_type === 'super_user' || user.account_type === 'standalone') return true;
     return Boolean(user.permissions?.[key]);
@@ -147,6 +149,7 @@ const HOME_CANDIDATES = [
 
 export const getDefaultAppPath = (user) => {
     if (!user) return '/login/choose';
+    if (user.account_type === 'vendor') return '/vendor/inventory';
     if (user.is_platform_admin) return '/platform';
     for (const item of HOME_CANDIDATES) {
         if (hasPermission(user, item.permission)) return item.path;

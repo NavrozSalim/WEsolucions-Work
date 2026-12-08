@@ -129,277 +129,53 @@ class StoreViewSet(viewsets.ModelViewSet):
         except Exception:
             pass  # Don't block delete if audit fails
 
-    @action(detail=True, methods=['post'], url_path='nora-inventory')
-    def upload_nora_inventory(self, request, pk=None):
-        """Upload / overwrite the Nora Inventory Excel for this store.
-
-        Expects multipart field ``file`` (.xlsx). Requires Nora Inventory to
-        already be present in vendor_inventory_settings.
-        """
-        from django.utils import timezone
-        from scrapers.nora_au_ingest import load_nora_stock_map_from_file
-        from stores.models import StoreVendorInventorySettings
-        from stores.nora import get_nora_inventory_settings
+    def _upload_file_inventory(self, request, code):
+        from django.db import transaction
+        from scrapers.file_registry import available_file_vendors, parse_inventory, file_vendor
+        from stores.inventory_file import save_inventory_file
 
         store = self.get_object()
         upload = request.FILES.get('file')
         if not upload:
-            return Response({'detail': 'Attach an Excel file as "file".'}, status=status.HTTP_400_BAD_REQUEST)
-        name = (upload.name or '').lower()
-        if not name.endswith(('.xlsx', '.xlsm', '.xls')):
-            return Response(
-                {'detail': 'Nora inventory must be an Excel file (.xlsx).'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        inv = get_nora_inventory_settings(store)
-        if inv is None:
-            # Auto-create inventory settings row if Nora vendor exists but wasn't added yet.
-            from vendor.models import Vendor
-            nora = Vendor.objects.filter(code='noraau').first()
-            if not nora:
-                return Response(
-                    {'detail': 'Nora Inventory vendor is not seeded. Run migrations.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            inv = StoreVendorInventorySettings.objects.create(
-                store=store,
-                vendor=nora,
-                rule_type='multiplier',
-            )
-            from stores.models import StoreInventoryRangeMultiplier
-            from decimal import Decimal
-            StoreInventoryRangeMultiplier.objects.create(
-                inventory_settings=inv,
-                from_value=Decimal('0'),
-                to_value=Decimal('999999999'),
-                range_type='multiplier',
-                multiplier=Decimal('1'),
-            )
-
-        # Validate parse before saving
-        try:
-            stock_map = load_nora_stock_map_from_file(upload)
-        except Exception as exc:
-            return Response(
-                {'detail': f'Could not parse Nora Excel: {exc}'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if hasattr(upload, 'seek'):
-            upload.seek(0)
+            return Response({'detail': 'Attach an inventory file as "file".'}, status=400)
+        vendor = next((v for v in available_file_vendors() if file_vendor(v.code).kind == code), None)
+        if vendor is None:
+            return Response({'detail': 'Vendor is not set up. Run migrations.'}, status=400)
         payload = upload.read()
-        if hasattr(upload, 'seek'):
-            upload.seek(0)
+        try:
+            count = parse_inventory(vendor, payload, upload.name)
+        except Exception as exc:
+            return Response({'detail': str(exc)}, status=400)
+        with transaction.atomic():
+            inv = save_inventory_file(store, vendor, payload, upload.name)
+        return Response({'ok': True, 'message': f'{vendor.name} file uploaded ({count} rows).',
+                         'skus': count, 'vendor_ids': count, 'file_name': inv.nora_inventory_original_name,
+                         'uploaded_at': inv.nora_inventory_uploaded_at})
 
-        if inv.nora_inventory_file:
-            inv.nora_inventory_file.delete(save=False)
-        inv.nora_inventory_file = upload
-        inv.inventory_file_bytes = payload
-        inv.nora_inventory_original_name = upload.name or ''
-        inv.nora_inventory_uploaded_at = timezone.now()
-        inv.save(update_fields=[
-            'nora_inventory_file',
-            'inventory_file_bytes',
-            'nora_inventory_original_name',
-            'nora_inventory_uploaded_at',
-            'updated_at',
-        ])
-        from catalog.scrape_progress import invalidate_scrape_progress_cache
-        invalidate_scrape_progress_cache(store.id)
-        return Response({
-            'ok': True,
-            'message': f'Nora inventory uploaded ({len(stock_map)} Vendor ID(s)).',
-            'vendor_ids': len(stock_map),
-            'file_name': inv.nora_inventory_original_name,
-            'uploaded_at': inv.nora_inventory_uploaded_at,
-        })
+    @action(detail=True, methods=['post'], url_path='nora-inventory')
+    def upload_nora_inventory(self, request, pk=None):
+        return self._upload_file_inventory(request, 'nora')
 
     @action(detail=True, methods=['post'], url_path='wallkoala-inventory')
     def upload_wallkoala_inventory(self, request, pk=None):
-        """Upload / overwrite the Wallkoala Excel for this store.
-
-        Expects multipart field ``file`` (.xlsx or .csv). Price and inventory
-        come from Vendor ID / Vendor Price / Vendor Inventory. Vendor Shipping
-        Price is not added to the cost.
-        """
-        from django.utils import timezone
-        from scrapers.wallkoala_ingest import load_wallkoala_feed_from_file
-        from stores.models import StoreVendorInventorySettings
-        from stores.wallkoala import get_wallkoala_inventory_settings
-
-        store = self.get_object()
-        upload = request.FILES.get('file')
-        if not upload:
-            return Response({'detail': 'Attach an Excel file as "file".'}, status=status.HTTP_400_BAD_REQUEST)
-        name = (upload.name or '').lower()
-        if not name.endswith(('.xlsx', '.xlsm', '.xls', '.csv')):
-            return Response(
-                {'detail': 'Wallkoala inventory must be an Excel or CSV file (.xlsx / .csv).'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        inv = get_wallkoala_inventory_settings(store)
-        if inv is None:
-            from vendor.models import Vendor
-            wallkoala = (
-                Vendor.objects.filter(code='wallkoala').first()
-                or Vendor.objects.filter(code__istartswith='wallkoala').first()
-            )
-            if not wallkoala:
-                return Response(
-                    {'detail': 'Wallkoala vendor is not seeded. Run migrations.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            inv = StoreVendorInventorySettings.objects.create(
-                store=store,
-                vendor=wallkoala,
-                rule_type='multiplier',
-            )
-            from stores.models import StoreInventoryRangeMultiplier
-            from decimal import Decimal
-            StoreInventoryRangeMultiplier.objects.create(
-                inventory_settings=inv,
-                from_value=Decimal('0'),
-                to_value=Decimal('999999999'),
-                range_type='multiplier',
-                multiplier=Decimal('1'),
-            )
-
-        try:
-            feed = load_wallkoala_feed_from_file(upload)
-        except Exception as exc:
-            return Response(
-                {'detail': f'Could not parse Wallkoala Excel: {exc}'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if hasattr(upload, 'seek'):
-            upload.seek(0)
-        payload = upload.read()
-        if hasattr(upload, 'seek'):
-            upload.seek(0)
-
-        sku_count = len({id(v) for v in feed.values()}) if feed else 0
-
-        if inv.nora_inventory_file:
-            inv.nora_inventory_file.delete(save=False)
-        inv.nora_inventory_file = upload
-        inv.inventory_file_bytes = payload
-        inv.nora_inventory_original_name = upload.name or ''
-        inv.nora_inventory_uploaded_at = timezone.now()
-        inv.save(update_fields=[
-            'nora_inventory_file',
-            'inventory_file_bytes',
-            'nora_inventory_original_name',
-            'nora_inventory_uploaded_at',
-            'updated_at',
-        ])
-        from catalog.scrape_progress import invalidate_scrape_progress_cache
-        invalidate_scrape_progress_cache(store.id)
-        return Response({
-            'ok': True,
-            'message': f'Wallkoala inventory uploaded ({sku_count} Vendor ID(s)).',
-            'skus': sku_count,
-            'file_name': inv.nora_inventory_original_name,
-            'uploaded_at': inv.nora_inventory_uploaded_at,
-        })
-
-    @staticmethod
-    def _read_v8_upload(request):
-        """(file, bytes, stock map) for a V8 upload, or a 400 Response when it is rejected."""
-        from scrapers.v8_ingest import V8FileError, load_v8_stock_map
-
-        upload = request.FILES.get('file')
-        if not upload:
-            return None, Response({'detail': 'Attach the V8 file as "file".'}, status=status.HTTP_400_BAD_REQUEST)
-        if hasattr(upload, 'seek'):
-            upload.seek(0)
-        payload = upload.read()
-        if hasattr(upload, 'seek'):
-            upload.seek(0)
-        try:
-            stock_map = load_v8_stock_map(payload, upload.name or '')
-        except V8FileError as exc:
-            return None, Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return (upload, payload, stock_map), None
-
-    @action(detail=False, methods=['post'], url_path='v8-inventory-check')
-    def check_v8_inventory(self, request):
-        """Check a V8 file before the store exists (store wizard). Saves nothing."""
-        parsed, error = self._read_v8_upload(request)
-        if error is not None:
-            return error
-        _upload, _payload, stock_map = parsed
-        return Response({
-            'ok': True,
-            'skus': len(stock_map),
-            'message': f'V8 file OK ({len(stock_map)} SKU(s)). It uploads after you save the store.',
-        })
+        return self._upload_file_inventory(request, 'wallkoala')
 
     @action(detail=True, methods=['post'], url_path='v8-inventory')
     def upload_v8_inventory(self, request, pk=None):
-        """Upload / replace the V8 file for this store.
+        return self._upload_file_inventory(request, 'v8')
 
-        Column A is the SKU, column B must be headed "Inventory", and the file
-        must have an "AU Price" column (column H). The file is rejected when
-        column B has another heading, AU Price is missing, or a SKU is repeated.
-        Stock is Inventory. The selling price is AU Price plus this store's V8 margins.
-        """
-        from decimal import Decimal
-
-        from django.utils import timezone
-        from stores.models import StoreInventoryRangeMultiplier, StoreVendorInventorySettings
-        from stores.v8 import get_v8_inventory_settings
-        from vendor.models import Vendor
-
-        store = self.get_object()
-        parsed, error = self._read_v8_upload(request)
-        if error is not None:
-            return error
-        upload, payload, stock_map = parsed
-
-        inv = get_v8_inventory_settings(store)
-        if inv is None:
-            v8 = Vendor.objects.filter(code='v8').first()
-            if not v8:
-                return Response(
-                    {'detail': 'V8 vendor is not set up. Run migrations.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            inv = StoreVendorInventorySettings.objects.create(
-                store=store,
-                vendor=v8,
-                rule_type='multiplier',
-            )
-            StoreInventoryRangeMultiplier.objects.create(
-                inventory_settings=inv,
-                from_value=Decimal('0'),
-                to_value=Decimal('999999999'),
-                range_type='multiplier',
-                multiplier=Decimal('1'),
-            )
-
-        if inv.nora_inventory_file:
-            inv.nora_inventory_file.delete(save=False)
-        inv.nora_inventory_file = upload
-        inv.inventory_file_bytes = payload
-        inv.nora_inventory_original_name = upload.name or ''
-        inv.nora_inventory_uploaded_at = timezone.now()
-        inv.save(update_fields=[
-            'nora_inventory_file',
-            'inventory_file_bytes',
-            'nora_inventory_original_name',
-            'nora_inventory_uploaded_at',
-            'updated_at',
-        ])
-        from catalog.scrape_progress import invalidate_scrape_progress_cache
-        invalidate_scrape_progress_cache(store.id)
-        return Response({
-            'ok': True,
-            'message': f'V8 file uploaded ({len(stock_map)} SKU(s)).',
-            'skus': len(stock_map),
-            'file_name': inv.nora_inventory_original_name,
-            'uploaded_at': inv.nora_inventory_uploaded_at,
-        })
+    @action(detail=False, methods=['post'], url_path='v8-inventory-check')
+    def check_v8_inventory(self, request):
+        from scrapers.v8_ingest import load_v8_stock_map
+        upload = request.FILES.get('file')
+        if not upload:
+            return Response({'detail': 'Attach the V8 file as "file".'}, status=400)
+        try:
+            stock_map = load_v8_stock_map(upload.read(), upload.name)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=400)
+        return Response({'ok': True, 'skus': len(stock_map),
+                         'message': f'V8 file OK ({len(stock_map)} SKU(s)). It uploads after you save the store.'})
 
     @action(detail=True, methods=['post'], url_path='duplicate-vendor-settings')
     def duplicate_vendor_settings(self, request, pk=None):

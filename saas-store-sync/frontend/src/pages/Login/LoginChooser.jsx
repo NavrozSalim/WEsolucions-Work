@@ -22,6 +22,7 @@ export default function LoginChooser() {
             title: t('loginChooser.superTitle'),
             body: t('loginChooser.superBody'),
         },
+        { to: '/login/vendor', icon: UserRound, title: 'Vendor login', body: 'Manage inventory and view orders for your vendor.' },
     ];
 
     return (
@@ -37,7 +38,7 @@ export default function LoginChooser() {
             </header>
 
             <main className="relative z-10">
-                <Container className="max-w-3xl py-14 sm:py-16">
+                <Container className="max-w-5xl py-14 sm:py-16">
                     <motion.h1
                         className="font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl"
                         initial={{ opacity: 0, y: 12 }}
@@ -46,7 +47,7 @@ export default function LoginChooser() {
                         {t('loginChooser.title')}
                     </motion.h1>
 
-                    <div className="mt-8 grid gap-4 sm:grid-cols-2">
+                    <div className="mt-8 grid gap-4 sm:grid-cols-3">
                         {options.map((opt, i) => {
                             const Icon = opt.icon;
                             return (

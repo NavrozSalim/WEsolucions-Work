@@ -12,6 +12,7 @@ class User(AbstractUser):
     class AccountType(models.TextChoices):
         SUPER_USER = 'super_user', 'Super User'
         USER_ACCOUNT = 'user_account', 'User Account'
+        VENDOR = 'vendor', 'Vendor login'
         STANDALONE = 'standalone', 'Standalone'  # legacy full-access accounts
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -32,14 +33,25 @@ class User(AbstractUser):
         related_name='users',
     )
 
+    vendor = models.ForeignKey('vendor.Vendor', null=True, blank=True, on_delete=models.PROTECT)
+    login_id = models.CharField(max_length=150, null=True, blank=True, unique=True)
+
+    class Meta(AbstractUser.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=['organization', 'vendor'], condition=models.Q(account_type='vendor'), name='unique_org_vendor_login'),
+            models.CheckConstraint(check=~models.Q(account_type='vendor') | (models.Q(organization__isnull=False, vendor__isnull=False, login_id__isnull=False) & ~models.Q(login_id='')), name='vendor_requires_scope'),
+        ]
+
     def __str__(self):
-        return self.email
+        return self.login_id or self.email
 
     @property
     def is_product_super_user(self) -> bool:
         return self.account_type == self.AccountType.SUPER_USER
 
     def effective_permissions(self) -> dict:
+        if self.account_type == self.AccountType.VENDOR:
+            return {**{key: False for key in ALL_PERMISSIONS}, 'vendor_inventory': True, 'vendor_orders': True}
         if self.account_type in (self.AccountType.SUPER_USER, self.AccountType.STANDALONE):
             return dict(ALL_PERMISSIONS)
         membership = getattr(self, 'membership', None)
@@ -166,8 +178,26 @@ class LoginEvent(models.Model):
     class Meta:
         ordering = ['-created_at']
         indexes = [
-            models.Index(fields=['user', '-created_at']),
+            models.Index(fields=['user', '-created_at'], name='users_login_user_id_5e2f0a_idx'),
         ]
 
     def __str__(self):
         return f'{self.email or self.user_id} @ {self.ip_address} ({self.created_at})'
+
+
+class VendorInventoryUpload(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE)
+    vendor = models.ForeignKey('vendor.Vendor', on_delete=models.PROTECT)
+    uploaded_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    uploader_name = models.CharField(max_length=150)
+    file_name = models.CharField(max_length=255)
+    original_file = models.BinaryField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    row_count = models.PositiveIntegerField(default=0)
+    store_count = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=20, default='pending')
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']

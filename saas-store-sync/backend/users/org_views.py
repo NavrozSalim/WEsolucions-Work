@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from django.utils import timezone
 from datetime import timedelta
 from rest_framework import status
@@ -28,6 +28,7 @@ from users.permissions_defs import (
 )
 from users.serializers import (
     MemberCreateSerializer,
+    VendorCreateSerializer,
     MemberSerializer,
     MemberUpdateSerializer,
     SuperUserSignupSerializer,
@@ -238,7 +239,7 @@ class TypedLoginView(FailedLoginThrottleMixin, APIView):
         from users.login_tracking import record_login_event
 
         identifier = (
-            request.data.get('email') or request.data.get('username') or ''
+            request.data.get('login_id') or request.data.get('email') or request.data.get('username') or ''
         ).strip()
         password = request.data.get('password') or ''
         account_type = (request.data.get('account_type') or '').strip().lower()
@@ -251,13 +252,14 @@ class TypedLoginView(FailedLoginThrottleMixin, APIView):
                 email=identifier,
             )
             return Response(
-                {'detail': 'Must include email and password.'},
+                {'detail': 'Must include Login ID and password.' if account_type == 'vendor' else 'Must include email and password.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        user = (
-            User.objects.filter(email__iexact=identifier).first()
-            or User.objects.filter(username__iexact=identifier).first()
-        )
+        if account_type == 'vendor':
+            user = User.objects.filter(account_type='vendor', login_id__iexact=identifier).first()
+        else:
+            user = (User.objects.exclude(account_type='vendor').filter(email__iexact=identifier).first()
+                    or User.objects.exclude(account_type='vendor').filter(username__iexact=identifier).first())
         if not user or not user.check_password(password):
             record_login_event(
                 request,
@@ -266,7 +268,7 @@ class TypedLoginView(FailedLoginThrottleMixin, APIView):
                 email=identifier,
             )
             return Response(
-                {'detail': 'Invalid email or password.'},
+                {'detail': 'Invalid Login ID or password.' if account_type == 'vendor' else 'Invalid email or password.'},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
         if not user.is_active:
@@ -367,7 +369,8 @@ class TeamMemberListCreateView(APIView):
                 {'detail': 'Only Super Users can manage team members.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        members = User.objects.filter(organization=org).order_by('created_at')
+        from scrapers.file_registry import available_file_vendors
+        members = User.objects.filter(organization=org).select_related('vendor').order_by('created_at')
         return Response({
             'organization': {
                 'id': str(org.id),
@@ -378,6 +381,7 @@ class TeamMemberListCreateView(APIView):
                 'seats_remaining': org.seats_remaining(),
             },
             'members': MemberSerializer(members, many=True).data,
+            'file_vendors': [{'id': str(v.pk), 'name': v.name} for v in available_file_vendors()],
             'permission_keys': [
                 {'key': k, 'label': PERMISSION_LABELS[k]} for k in PERMISSION_KEYS
             ],
@@ -390,6 +394,23 @@ class TeamMemberListCreateView(APIView):
                 {'detail': 'Only Super Users can create user accounts.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        if request.data.get('account_type') == 'vendor':
+            ser = VendorCreateSerializer(data=request.data)
+            ser.is_valid(raise_exception=True)
+            data = ser.validated_data
+            import uuid
+            try:
+                with transaction.atomic():
+                    user = User.objects.create_user(
+                        username=f'vendor-{uuid.uuid4()}', email=f'{uuid.uuid4()}@vendor.invalid',
+                        password=data['password'], login_id=data['login_id'],
+                        vendor=data['vendor'], organization=org, account_type='vendor',
+                    )
+            except IntegrityError:
+                return Response({'detail': 'This vendor already has a login in this organization, or the Login ID is in use.'}, status=400)
+            return Response(MemberSerializer(user).data, status=201)
+        if request.data.get('account_type', 'user_account') != 'user_account':
+            return Response({'detail': 'Invalid account type.'}, status=400)
         ser = MemberCreateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         data = ser.validated_data
@@ -459,6 +480,8 @@ class TeamMemberDetailView(APIView):
         if err:
             return err
         org, member = result
+        if member.account_type == 'vendor' and set(request.data) - {'password', 'is_active'}:
+            return Response({'detail': 'Only the password and active status can be changed for a vendor login.'}, status=400)
 
         if member.id == request.user.id:
             # Super User can update own name/password but not strip own team access
