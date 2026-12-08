@@ -136,31 +136,80 @@ def _load_wallkoala_store_feed(store):
     return feed, vendor_pk
 
 
-def _apply_v8_stock(pm, product, row, *, v8_map, v8_vendor_pk, inv_by_vid, inv_fb, now, store):
-    """Set a V8 row's stock from the store's V8 file. Price is left as it is.
+def _apply_v8_stock(
+    pm, product, row, *, v8_map, v8_vendor_pk, inv_by_vid, inv_fb, price_by_vid, now, store,
+):
+    """Set a V8 row's stock and price from the store's V8 file.
 
-    Returns None on success, or the reason it failed (the row is then Failed
-    with stock 0).
+    Stock is column B. The vendor cost is the AU Price column. The store price
+    is that cost after this store's V8 margins. Another vendor's margins are
+    not used. Returns None on success, or the reason it failed (the row is
+    then Failed with stock 0 and its last price kept).
     """
-    from stores.v8 import resolve_v8_vendor_id, v8_stock
-    from sync.tasks import _apply_inventory, _get_inventory_for_vendor_from_cache
+    from decimal import Decimal
 
+    from stores.pricing_tiers import resolve_margin_tier_for_raw_cost
+    from stores.v8 import resolve_v8_vendor_id, v8_price, v8_stock
+    from sync.tasks import (
+        _apply_inventory,
+        _apply_pricing,
+        _get_inventory_for_vendor_from_cache,
+        _has_fixed_tier,
+        _missing_fixed_inputs,
+    )
+    from vendor.models import VendorPrice
+
+    vendor_key = resolve_v8_vendor_id(product, row)
     try:
-        stock = v8_stock(v8_map, resolve_v8_vendor_id(product, row))
+        stock = v8_stock(v8_map, vendor_key)
+        raw_price = v8_price(v8_map, vendor_key)
     except ValueError as err:
         code = 'no_v8_file' if v8_map is None else 'v8_sku_missing'
+        if v8_map is not None and 'AU Price' in str(err):
+            code = 'v8_price_missing'
         _fail_mapping(pm, code, str(err), store=store)
         return str(err)
+
+    pricing = None
+    if price_by_vid:
+        pricing = price_by_vid.get(product.vendor_id)
+        if pricing is None and v8_vendor_pk:
+            pricing = price_by_vid.get(v8_vendor_pk)
+    if pricing is not None and _has_fixed_tier(pricing):
+        tier_now = resolve_margin_tier_for_raw_cost(pricing, raw_price)
+        if tier_now is not None and getattr(tier_now, 'margin_type', '') == 'fixed':
+            missing_inputs = _missing_fixed_inputs(pm)
+            if missing_inputs:
+                message = f"Fixed pricing requires {', '.join(missing_inputs)} on the catalog row."
+                _fail_mapping(pm, 'missing_fixed_inputs', message, store=store)
+                return message
+
+    new_price = _apply_pricing(
+        raw_price,
+        pricing,
+        pack_qty=getattr(pm, 'pack_qty', None),
+        prep_fees=getattr(pm, 'prep_fees', None),
+        shipping_fees=getattr(pm, 'shipping_fees', None),
+    )
+    if new_price is None:
+        new_price = Decimal(str(raw_price))
     inventory = _get_inventory_for_vendor_from_cache(
         v8_vendor_pk or product.vendor_id, inv_by_vid, inv_fb,
     )
+    VendorPrice.objects.create(
+        product=product,
+        price=Decimal(str(raw_price)),
+        stock=int(stock),
+    )
+    pm.store_price = new_price
     pm.store_stock = int(_apply_inventory(stock, inventory))
     pm.sync_status = 'scraped'
     pm.failed_sync_count = 0
     pm.last_scrape_time = now
     pm.scrape_error = None
     pm.save(update_fields=[
-        'store_stock', 'sync_status', 'failed_sync_count', 'last_scrape_time', 'scrape_error',
+        'store_price', 'store_stock', 'sync_status', 'failed_sync_count',
+        'last_scrape_time', 'scrape_error',
     ])
     return None
 
@@ -1258,7 +1307,8 @@ def _process_catalog_upload_scrape_rows(rows, *, upload, store, upload_id, sessi
                 v8_err = _apply_v8_stock(
                     pm, product, row,
                     v8_map=v8_map, v8_vendor_pk=v8_vendor_pk,
-                    inv_by_vid=inv_by_vid, inv_fb=inv_fb, now=now, store=store,
+                    inv_by_vid=inv_by_vid, inv_fb=inv_fb, price_by_vid=price_by_vid,
+                    now=now, store=store,
                 )
                 if v8_err:
                     failed += 1
@@ -2066,7 +2116,8 @@ def _process_store_wide_scrape_mappings(
                 v8_err = _apply_v8_stock(
                     pm, product, None,
                     v8_map=v8_map, v8_vendor_pk=v8_vendor_pk,
-                    inv_by_vid=inv_by_vid, inv_fb=inv_fb, now=now, store=store,
+                    inv_by_vid=inv_by_vid, inv_fb=inv_fb, price_by_vid=price_by_vid,
+                    now=now, store=store,
                 )
                 if v8_err:
                     failed += 1

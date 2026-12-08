@@ -620,7 +620,7 @@ def _listing_is_scrapeable(listing, nora_map) -> bool:
     if has_url:
         return True
     if _is_v8_listing(listing):
-        # Stock comes from the V8 file. A missing Vendor ID fails with a reason.
+        # Stock and AU Price come from the V8 file. A missing Vendor ID fails with a reason.
         return True
     if nora_map is not None and bool((listing.vendor_id or "").strip()):
         return True
@@ -3329,10 +3329,11 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                         stock = 0
                     return price, stock, ""
                 if kind == "v8":
-                    from stores.v8 import v8_stock
+                    from stores.v8 import v8_price, v8_stock
 
                     try:
-                        return None, v8_stock(v8_map, listing.vendor_id or ""), ""
+                        vid = listing.vendor_id or ""
+                        return v8_price(v8_map, vid), v8_stock(v8_map, vid), ""
                     except ValueError as v8_err:
                         return None, None, str(v8_err)
                 if wallkoala_feed is None:
@@ -3383,7 +3384,7 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                     if state == "cancel":
                         return _cancel_result(scraped, failed, rows)
                     label = labels[kind]
-                    what = "stock" if kind == "v8" else "prices"
+                    what = "prices"
                     _set_progress(
                         processed=scraped + failed,
                         scraped=scraped,
@@ -3488,9 +3489,14 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                         if price is not None:
                             vp = _safe_decimal(price)
                             listing.vendor_price = vp
-                            pricing = _get_pricing_for_vendor_from_cache(
-                                vendor_id, price_by_vid, price_fb,
-                            )
+                            if kind == "v8":
+                                # Only this store's V8 margins. Another vendor's
+                                # settings must not change the V8 selling price.
+                                pricing = price_by_vid.get(v8_vendor_pk) if v8_vendor_pk else None
+                            else:
+                                pricing = _get_pricing_for_vendor_from_cache(
+                                    vendor_id, price_by_vid, price_fb,
+                                )
                             priced = _apply_pricing(vp, pricing)
                             if priced is None:
                                 priced = vp

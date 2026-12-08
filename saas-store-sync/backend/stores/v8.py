@@ -1,14 +1,18 @@
-"""V8 stock file for a store: load it and look up stock by Vendor ID."""
+"""V8 file for a store: load it and look up stock and AU Price by Vendor ID."""
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 
-from scrapers.v8_ingest import is_v8_vendor_code, load_v8_stock_map, lookup_v8_stock
+from scrapers.v8_ingest import is_v8_vendor_code, load_v8_stock_map, lookup_v8_price, lookup_v8_stock
 from stores.inventory_file import read_saved_inventory
 
 logger = logging.getLogger("stores.v8")
 
-NO_FILE_MESSAGE = "Upload the V8 file in Store Settings (column A SKU, column B Inventory)."
+NO_FILE_MESSAGE = (
+    "Upload the V8 file in Store Settings "
+    "(column A SKU, column B Inventory, column H AU Price)."
+)
 
 
 def get_v8_inventory_settings(store):
@@ -68,14 +72,30 @@ def resolve_v8_vendor_id(product, row=None) -> str:
     return (getattr(product, "inventory_vendor_id", None) or "").strip()
 
 
-def v8_stock(stock_map: dict | None, vendor_id: str) -> int:
-    """Stock for a Vendor ID. Raises ValueError with the reason when it cannot be found."""
+def _require_v8_key(stock_map: dict | None, vendor_id: str) -> str:
     if stock_map is None:
         raise ValueError(NO_FILE_MESSAGE)
     key = (vendor_id or "").strip()
     if not key:
         raise ValueError("Vendor ID is required for V8")
+    return key
+
+
+def v8_stock(stock_map: dict | None, vendor_id: str) -> int:
+    """Stock for a Vendor ID. Raises ValueError with the reason when it cannot be found."""
+    key = _require_v8_key(stock_map, vendor_id)
     stock = lookup_v8_stock(stock_map, key)
     if stock is None:
         raise ValueError(f'Vendor ID "{key}" not in V8 file')
     return stock
+
+
+def v8_price(stock_map: dict | None, vendor_id: str) -> Decimal:
+    """AU Price (vendor cost) for a Vendor ID. Raises ValueError when it cannot be found."""
+    key = _require_v8_key(stock_map, vendor_id)
+    price = lookup_v8_price(stock_map, key)
+    if price is None:
+        if lookup_v8_stock(stock_map, key) is None:
+            raise ValueError(f'Vendor ID "{key}" not in V8 file')
+        raise ValueError(f'Vendor ID "{key}" has no AU Price in the V8 file')
+    return price

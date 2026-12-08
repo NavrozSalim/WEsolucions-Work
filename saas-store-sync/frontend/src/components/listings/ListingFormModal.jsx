@@ -170,7 +170,7 @@ function VendorSourceFields({
                 ) : null}
                 {v8Selected ? (
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        Optional. Stock comes from the V8 file: the Vendor ID is matched to column A (SKU) and stock is column B (Inventory). Price is not taken from the file.
+                        Optional. Stock and price come from the V8 file: the Vendor ID is matched to column A (SKU), stock is column B (Inventory), and the cost is the AU Price column. The selling price adds this store&apos;s margins.
                     </p>
                 ) : null}
                 {vevorSelected ? (

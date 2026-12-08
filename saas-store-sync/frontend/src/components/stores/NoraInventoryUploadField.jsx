@@ -137,11 +137,13 @@ export default function NoraInventoryUploadField({
             <p className="text-xs text-slate-600 dark:text-slate-400">
                 {isV8 ? (
                     <>
-                        Upload the V8 product file. Column A is the <strong>SKU</strong> and column B
-                        must be headed <strong>Inventory</strong>. The file is rejected if column B has
-                        another heading or a SKU appears more than once. Each V8 listing&apos;s
-                        Vendor ID is matched to the SKU and its stock is the Inventory value, after this
-                        store&apos;s inventory ranges. Price is not taken from this file.
+                        Upload the V8 product file. Column A is the <strong>SKU</strong>, column B
+                        must be headed <strong>Inventory</strong>, and the sheet must have an{' '}
+                        <strong>AU Price</strong> column (column H). The file is rejected if column B
+                        has another heading, AU Price is missing, or a SKU appears more than once.
+                        Each V8 listing&apos;s Vendor ID is matched to the SKU. Stock is the Inventory
+                        value, after this store&apos;s inventory ranges. The selling price is AU Price
+                        plus this store&apos;s price margins. NZ Price is not used.
                     </>
                 ) : isWallkoala ? (
                     <>

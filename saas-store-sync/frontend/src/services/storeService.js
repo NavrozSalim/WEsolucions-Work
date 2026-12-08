@@ -54,7 +54,7 @@ export const uploadWallkoalaInventory = (storeId, file, vendorId) => {
     });
 };
 
-/** Upload / replace the V8 file (column A SKU, column B Inventory). Only stock is used. */
+/** Upload / replace the V8 file (column A SKU, column B Inventory, AU Price). */
 export const uploadV8Inventory = (storeId, file) => {
     const form = new FormData();
     form.append('file', file);

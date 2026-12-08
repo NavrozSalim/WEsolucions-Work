@@ -339,9 +339,10 @@ class StoreViewSet(viewsets.ModelViewSet):
     def upload_v8_inventory(self, request, pk=None):
         """Upload / replace the V8 file for this store.
 
-        Column A is the SKU and column B must be headed "Inventory". The file is
-        rejected when column B has another heading or a SKU is repeated. Only
-        stock is taken from it.
+        Column A is the SKU, column B must be headed "Inventory", and the file
+        must have an "AU Price" column (column H). The file is rejected when
+        column B has another heading, AU Price is missing, or a SKU is repeated.
+        Stock is Inventory. The selling price is AU Price plus this store's V8 margins.
         """
         from decimal import Decimal
 

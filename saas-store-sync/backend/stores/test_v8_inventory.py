@@ -1,4 +1,4 @@
-"""V8 vendor: the store's V8 file sets stock by Vendor ID (managed and inventory-only stores)."""
+"""V8 vendor: the store's V8 file sets stock and AU Price by Vendor ID."""
 import io
 from decimal import Decimal
 from unittest.mock import patch
@@ -20,7 +20,14 @@ from listings.template_routing import validate_source_vendor_for_store
 from marketplace.models import Marketplace
 from products.models import Product
 from scrapers.v8_ingest import V8FileError, build_v8_stock_map_from_rows, load_v8_stock_map
-from stores.models import Store, StoreInventoryRangeMultiplier, StoreVendorInventorySettings, StoreVendorPriceSettings
+from stores.models import (
+    Store,
+    StoreInventoryRangeMultiplier,
+    StorePriceRange,
+    StorePriceRangeMargin,
+    StoreVendorInventorySettings,
+    StoreVendorPriceSettings,
+)
 from stores.v8 import get_v8_inventory_settings, load_store_v8_stock_map
 from vendor.models import Vendor
 
@@ -30,11 +37,22 @@ HEADER = ['SKU', 'Inventory', 'In-transit inventory', 'AU Price']
 
 
 def _xlsx(rows, header=HEADER) -> bytes:
+    price_at = next(
+        (
+            i for i, cell in enumerate(header)
+            if str(cell).strip().lower().replace(' ', '') == 'auprice'
+        ),
+        None,
+    )
     wb = Workbook()
     ws = wb.active
     ws.append(header)
     for row in rows:
-        ws.append(row)
+        padded = list(row)
+        if price_at is not None and len(padded) <= price_at:
+            padded.extend([''] * (price_at - len(padded)))
+            padded.append(10)
+        ws.append(padded)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -48,22 +66,53 @@ def _upload(data: bytes, name='Product data.xlsx'):
 
 
 class V8FileRulesTests(SimpleTestCase):
-    def test_reads_sku_and_inventory(self):
+    def test_reads_sku_inventory_and_au_price(self):
         stock = build_v8_stock_map_from_rows([
             HEADER,
             ['C002-box', 52, 0, 41.39],
             ['C005-200*80X4', 0, 20, 48.59],
         ])
         self.assertEqual(stock['c002-box']['inventory'], 52)
+        self.assertEqual(stock['c002-box']['price'], Decimal('41.39'))
         self.assertEqual(stock['c005-200*80x4']['inventory'], 0)
+        self.assertEqual(stock['c005-200*80x4']['price'], Decimal('48.59'))
+
+    def test_au_price_is_column_h_not_nz_price(self):
+        header = ['SKU', 'Inventory', 'C', 'D', 'E', 'F', 'G', 'AU Price', 'NZ Price']
+        stock = build_v8_stock_map_from_rows([
+            header,
+            ['A1', 5, '', '', '', '', '', '$41', '$54'],
+        ])
+        self.assertEqual(stock['a1']['inventory'], 5)
+        self.assertEqual(stock['a1']['price'], Decimal('41.00'))
+
+    def test_au_price_header_ignores_case_and_spaces(self):
+        stock = build_v8_stock_map_from_rows([
+            ['SKU', 'Inventory', ' au  price '],
+            ['A1', 3, '$1,234.50'],
+        ])
+        self.assertEqual(stock['a1']['price'], Decimal('1234.50'))
+
+    def test_missing_au_price_column_is_rejected(self):
+        with self.assertRaisesRegex(V8FileError, 'AU Price'):
+            build_v8_stock_map_from_rows([['SKU', 'Inventory'], ['A1', 3]])
+
+    def test_blank_au_price_is_rejected(self):
+        with self.assertRaisesRegex(V8FileError, 'Row 2: AU Price is empty'):
+            build_v8_stock_map_from_rows([HEADER, ['A1', 3, 0, None]])
+
+    def test_text_au_price_is_rejected(self):
+        with self.assertRaisesRegex(V8FileError, 'Row 2: AU Price "n/a" is not a number'):
+            build_v8_stock_map_from_rows([HEADER, ['A1', 3, 0, 'n/a']])
 
     def test_column_b_must_be_inventory(self):
         with self.assertRaisesRegex(V8FileError, 'Column B must be headed "Inventory" \\(it is "Stock"\\)'):
-            build_v8_stock_map_from_rows([['SKU', 'Stock'], ['A1', 3]])
+            build_v8_stock_map_from_rows([['SKU', 'Stock', 'AU Price'], ['A1', 3, 10]])
 
     def test_column_b_heading_ignores_case_and_spaces(self):
-        stock = build_v8_stock_map_from_rows([['SKU', ' INVENTORY '], ['A1', 3]])
+        stock = build_v8_stock_map_from_rows([['SKU', ' INVENTORY ', 'AU Price'], ['A1', 3, 10]])
         self.assertEqual(stock['a1']['inventory'], 3)
+        self.assertEqual(stock['a1']['price'], Decimal('10.00'))
 
     def test_empty_column_b_heading_is_rejected(self):
         with self.assertRaisesRegex(V8FileError, 'it is empty'):
@@ -73,36 +122,41 @@ class V8FileRulesTests(SimpleTestCase):
         with self.assertRaises(V8FileError) as ctx:
             build_v8_stock_map_from_rows([
                 HEADER,
-                ['A1', 1],
-                ['F200-Silver-2pcs', 21],
-                ['F200-Silver-2pcs', 21],
+                ['A1', 1, 0, 10],
+                ['F200-Silver-2pcs', 21, 0, 10],
+                ['F200-Silver-2pcs', 21, 0, 10],
             ])
         self.assertIn('1 SKU appears more than once: F200-Silver-2pcs (rows 3, 4)', str(ctx.exception))
 
     def test_duplicate_ignores_case_and_spaces(self):
         with self.assertRaisesRegex(V8FileError, 'more than once'):
-            build_v8_stock_map_from_rows([HEADER, ['Ab-1', 1], [' ab-1 ', 2]])
+            build_v8_stock_map_from_rows([HEADER, ['Ab-1', 1, 0, 4], [' ab-1 ', 2, 0, 4]])
 
     def test_blank_inventory_is_zero_and_empty_rows_are_skipped(self):
-        stock = build_v8_stock_map_from_rows([HEADER, ['A1', None], [None, None], ['', 5]])
-        self.assertEqual(stock, {'a1': {'sku': 'A1', 'inventory': 0, 'row': 2}})
+        stock = build_v8_stock_map_from_rows([HEADER, ['A1', None, None, 12], [None, None], ['', 5, 0, 1]])
+        self.assertEqual(
+            stock,
+            {'a1': {'sku': 'A1', 'inventory': 0, 'price': Decimal('12.00'), 'row': 2}},
+        )
 
     def test_text_inventory_is_rejected(self):
         with self.assertRaisesRegex(V8FileError, 'Row 2: Inventory "lots" is not a number'):
-            build_v8_stock_map_from_rows([HEADER, ['A1', 'lots']])
+            build_v8_stock_map_from_rows([HEADER, ['A1', 'lots', 0, 10]])
 
     def test_negative_inventory_is_zero(self):
-        stock = build_v8_stock_map_from_rows([HEADER, ['A1', -4]])
+        stock = build_v8_stock_map_from_rows([HEADER, ['A1', -4, 0, 8]])
         self.assertEqual(stock['a1']['inventory'], 0)
 
     def test_number_sku_matches_as_text(self):
-        stock = build_v8_stock_map_from_rows([HEADER, [12345.0, 7]])
+        stock = build_v8_stock_map_from_rows([HEADER, [12345.0, 7, 0, 4]])
         self.assertEqual(stock['12345']['inventory'], 7)
+        self.assertEqual(stock['12345']['price'], Decimal('4.00'))
 
     def test_reads_xlsx_and_csv(self):
-        self.assertEqual(load_v8_stock_map(_xlsx([['A1', 4]]), 'v8.xlsx')['a1']['inventory'], 4)
-        csv_bytes = 'SKU,Inventory\nB2,9\n'.encode()
+        self.assertEqual(load_v8_stock_map(_xlsx([['A1', 4, 0, 9]]), 'v8.xlsx')['a1']['price'], Decimal('9.00'))
+        csv_bytes = 'SKU,Inventory,AU Price\nB2,9,3.5\n'.encode()
         self.assertEqual(load_v8_stock_map(csv_bytes, 'v8.csv')['b2']['inventory'], 9)
+        self.assertEqual(load_v8_stock_map(csv_bytes, 'v8.csv')['b2']['price'], Decimal('3.50'))
 
     def test_other_file_types_are_rejected(self):
         with self.assertRaisesRegex(V8FileError, 'Excel \\(.xlsx\\) or CSV'):
@@ -191,6 +245,26 @@ def _v8_settings(store, data: bytes, multiplier='1'):
     return vendor
 
 
+def _v8_margin(store, percent='20'):
+    """Percentage margin on V8. Selling price = AU Price / (1 - percent/100), tax and fees 0."""
+    vendor = Vendor.objects.get(code='v8')
+    band = StorePriceRange.objects.create(from_value=Decimal('0'), to_value=None)
+    settings_row = StoreVendorPriceSettings.objects.create(
+        store=store,
+        vendor=vendor,
+        purchase_tax_percentage=Decimal('0'),
+        marketplace_fees_percentage=Decimal('0'),
+        rounding_option='none',
+    )
+    StorePriceRangeMargin.objects.create(
+        price_settings=settings_row,
+        price_range=band,
+        margin_type='percentage',
+        margin_percentage=Decimal(percent),
+    )
+    return settings_row
+
+
 class V8ManagedListingTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='v8_mg', email='v8_mg@example.com', password='pw')
@@ -214,8 +288,9 @@ class V8ManagedListingTests(TestCase):
 
     @patch('scrapers.close_amazon_session')
     @patch('scrapers.get_price_and_stock')
-    def test_stock_from_file_price_untouched(self, mock_price, _close):
-        _v8_settings(self.store, _xlsx([['C002-box', 52], ['C005', 0]]))
+    def test_au_price_plus_store_margin(self, mock_price, _close):
+        _v8_settings(self.store, _xlsx([['C002-box', 52, 0, 40], ['C005', 0, 0, 10]]))
+        _v8_margin(self.store, '20')
         found = self._listing('MY-SKU-1', ' c002-BOX ', url='https://example.com/not-used')
         zero = self._listing('MY-SKU-2', 'C005')
         result = listing_service.scrape_listings(self.user, self.store)
@@ -224,10 +299,33 @@ class V8ManagedListingTests(TestCase):
         found.refresh_from_db()
         self.assertEqual(found.inventory_sync_status, InventorySyncStatus.SCRAPED)
         self.assertEqual(found.inventory, 52)
-        self.assertEqual(found.sale_price, Decimal('49.95'))
-        self.assertEqual(found.vendor_price, Decimal('30.00'))
+        self.assertEqual(found.vendor_price, Decimal('40.00'))
+        self.assertEqual(found.sale_price, Decimal('50.00'))
+        self.assertEqual(found.original_price, Decimal('50.00'))
         zero.refresh_from_db()
         self.assertEqual(zero.inventory, 0)
+        self.assertEqual(zero.vendor_price, Decimal('10.00'))
+        self.assertEqual(zero.sale_price, Decimal('12.50'))
+
+    @patch('scrapers.close_amazon_session')
+    @patch('scrapers.get_price_and_stock')
+    def test_other_vendor_margin_does_not_change_v8_price(self, mock_price, _close):
+        _v8_settings(self.store, _xlsx([['A1', 4, 0, 40]]))
+        other = Vendor.objects.create(code='otherau', name='Other AU')
+        band = StorePriceRange.objects.create(from_value=Decimal('0'), to_value=None)
+        other_price = StoreVendorPriceSettings.objects.create(
+            store=self.store, vendor=other, purchase_tax_percentage=Decimal('0'),
+            marketplace_fees_percentage=Decimal('0'), rounding_option='none',
+        )
+        StorePriceRangeMargin.objects.create(
+            price_settings=other_price, price_range=band, margin_type='percentage',
+            margin_percentage=Decimal('50'),
+        )
+        listing = self._listing('S1', 'A1')
+        listing_service.scrape_listings(self.user, self.store)
+        listing.refresh_from_db()
+        self.assertEqual(listing.vendor_price, Decimal('40.00'))
+        self.assertEqual(listing.sale_price, Decimal('40.00'))
 
     @patch('scrapers.close_amazon_session')
     @patch('scrapers.get_price_and_stock')
@@ -310,15 +408,17 @@ class V8InventoryOnlyTests(TestCase):
         )
 
     @patch('scrapers.get_price_and_stock')
-    def test_stock_from_file_price_kept(self, mock_price):
-        _v8_settings(self.store, _xlsx([['C002-box', 52]]), multiplier='0.5')
+    def test_au_price_plus_store_margin(self, mock_price):
+        _v8_settings(self.store, _xlsx([['C002-box', 52, 0, 40]]), multiplier='0.5')
+        _v8_margin(self.store, '20')
         pm = self._mapping('MKT-1', 'C002-BOX')
         stats = self._run()
         mock_price.assert_not_called()
         pm.refresh_from_db()
         self.assertEqual(pm.sync_status, 'scraped')
         self.assertEqual(pm.store_stock, 26)
-        self.assertEqual(pm.store_price, Decimal('25.00'))
+        self.assertEqual(pm.store_price, Decimal('50.00'))
+        self.assertEqual(pm.product.vendor_prices.order_by('-scraped_at').first().price, Decimal('40.00'))
         self.assertIsNone(pm.scrape_error)
         self.assertEqual((stats['rows_succeeded'], stats['failed']), (1, 0))
 
