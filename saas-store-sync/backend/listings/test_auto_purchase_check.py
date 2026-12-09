@@ -105,6 +105,34 @@ class PurchaseCheckTests(TestCase):
         self.assertEqual(check.status, 'buyable')
         self.assertEqual(check.earning_cents, 5000 - 750 - 1000)
 
+    @mock.patch(LIVE, return_value=live('20.99', 5))
+    def test_line_without_sku_uses_variant_key(self, _live):
+        self._map('LASOO-VAR-1')
+        line = {'sku': '', 'title': 'Thing', 'externalVariantKey': 'LASOO-VAR-1', 'quantity': 1, 'priceCents': 3848}
+        check = check_order(self._order([line]))
+        self.assertEqual(check.status, 'buyable')
+        self.assertEqual(check.lines_json[0]['sku'], 'LASOO-VAR-1')
+
+    @mock.patch(LIVE, return_value=live('20.99', 5))
+    def test_line_without_sku_uses_raw_key(self, _live):
+        self._map('RAW-KEY-1')
+        line = {'sku': '', 'title': '', 'quantity': 1, 'priceCents': 3848, '_raw': {'variantKey': 'RAW-KEY-1'}}
+        check = check_order(self._order([line]))
+        self.assertEqual(check.status, 'buyable')
+
+    @mock.patch(LIVE, return_value=live('20.99', 5))
+    def test_line_without_sku_uses_listing_matched_by_title(self, _live):
+        from listings.models import StoreListing
+
+        self._map('LISTING-SKU-1')
+        StoreListing.objects.create(
+            store=self.store, external_variant_key='LISTING-SKU-1', sku='LISTING-SKU-1', title='Pretty Thing',
+        )
+        line = {'sku': '', 'title': 'Pretty Thing', 'quantity': 1, 'priceCents': 3848}
+        check = check_order(self._order([line]))
+        self.assertEqual(check.status, 'buyable')
+        self.assertEqual(check.lines_json[0]['sku'], 'LISTING-SKU-1')
+
     @mock.patch(LIVE, return_value=live('20.00', 2))
     def test_stock_below_quantity_blocks(self, _live):
         self._map('SKU-A')

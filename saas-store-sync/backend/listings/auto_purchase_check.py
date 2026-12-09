@@ -143,6 +143,40 @@ def find_catalog_mapping(store, sku: str):
     return None
 
 
+def _line_sku_candidates(store, item: dict, session: dict) -> list[str]:
+    """SKUs to try for one order line, best first.
+
+    Lasoo lines often carry the SKU as a variant key (or inside the raw line) instead of ``sku``.
+    When the line has no SKU or key at all, the store listing the Orders page matches it to
+    (by variant key or title) supplies one, so the check agrees with the Source link.
+    """
+    raw = item.get('_raw') if isinstance(item.get('_raw'), dict) else {}
+    out: list[str] = []
+
+    def add(value) -> None:
+        text = str(value or '').strip()
+        if text and text not in out:
+            out.append(text)
+
+    for value in (
+        item.get('sku'), item.get('externalVariantKey'), item.get('externalProductKey'),
+        raw.get('sku'), raw.get('SKU'), raw.get('sellerSku'), raw.get('variantKey'),
+        raw.get('externalVariantKey'), raw.get('externalProductKey'),
+    ):
+        add(value)
+    if not out:
+        from listings.order_service import _match_listing_for_line_item, listing_lookup_cache
+
+        lookup = session.get('_listing_lookup')
+        if lookup is None:
+            lookup = session['_listing_lookup'] = listing_lookup_cache(store)
+        listing = _match_listing_for_line_item(item, *lookup())
+        if listing is not None:
+            for value in (listing.sku, listing.external_variant_key, listing.external_product_key):
+                add(value)
+    return out
+
+
 def _store_fee_percent(store, vendor) -> Decimal | None:
     from stores.models import StoreVendorPriceSettings
 
@@ -338,7 +372,8 @@ def order_postcode(order) -> str:
 def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str = '') -> dict:
     from sync.tasks import resolve_vendor_scrape_url
 
-    sku = (item.get('sku') or '').strip()
+    candidates = _line_sku_candidates(store, item, session)
+    sku = candidates[0] if candidates else ''
     qty = int(item.get('quantity') or 1)
     unit_sale = item.get('priceCents')
     line = {
@@ -355,7 +390,12 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
         'result': LINE_OK, 'message': '',
     }
 
-    pm = find_catalog_mapping(store, sku)
+    pm = None
+    for candidate in candidates:
+        pm = find_catalog_mapping(store, candidate)
+        if pm is not None:
+            line['sku'] = candidate
+            break
     if pm is None:
         line.update(result=LINE_NOT_MAPPED, message='SKU not found in the catalog. Map the product, then Recheck.')
         return line
