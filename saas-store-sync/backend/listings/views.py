@@ -8,6 +8,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from users.drf_permissions import HasOrdersPermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -1383,7 +1384,7 @@ class StoreOrderFileImportView(APIView):
     ``today=1`` (Upload today's orders): the whole marketplace file is uploaded and only the orders
     dated today in the store's time are added and checked; orders already on the store are skipped.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk):
         from .order_file_import import OrderFileError, import_order_file
@@ -1429,7 +1430,7 @@ class StoreOrderFetchView(APIView):
     GET  -> latest fetch job and whether a laptop is online.
     POST -> queue a fetch (returns the running one if a fetch is already waiting).
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         from .auto_purchase_jobs import latest_fetch, run_payload
@@ -1468,7 +1469,7 @@ def _bots_payload(store, user) -> dict:
 
 class StoreOrderProcessView(APIView):
     """Auto Purchasing Process: buy this order through the store's Auto buying vendor (user click only)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from stores.auto_order_bot import laptop_online
@@ -1498,7 +1499,7 @@ class StoreOrderProcessView(APIView):
 
 class StoreOrderVendorNumberView(APIView):
     """Save the vendor's order number typed by the user on a purchased order (e.g. when the bot read UNREAD)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from .auto_purchase_check import check_payload
@@ -1518,7 +1519,7 @@ class StoreOrderVendorNumberView(APIView):
 
 class StoreOrderRecheckOrderIdView(APIView):
     """Recheck order ID: the laptop finds this processed order's vendor order number. Nothing is bought."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from stores.auto_order_bot import laptop_online
@@ -1573,7 +1574,7 @@ def _tracking_response(order, message, code=status.HTTP_200_OK):
 
 class StoreOrdersGetTrackingView(APIView):
     """Get tracking (whole store): the Tracking Bot reads tracking for every purchased order not yet tracked."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk):
         from stores.auto_order_bot import bots_status
@@ -1604,7 +1605,7 @@ class StoreOrdersGetTrackingView(APIView):
 
 class StoreOrderGetTrackingView(APIView):
     """Get tracking on one purchased order."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from stores.auto_order_bot import bots_status
@@ -1631,7 +1632,7 @@ class StoreOrderMarkUploadedView(APIView):
 
     POST ticks it (the user pasted the number on the marketplace themselves); DELETE unticks it.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def _set(self, request, store_pk, pk, uploaded):
         from .auto_purchase_jobs import AutoPurchaseError
@@ -1664,7 +1665,7 @@ class StoreOrderMarkUploadedView(APIView):
 
 class StoreOrderMarkPurchasedView(APIView):
     """Mark as purchased: the user bought the order by hand and types the vendor's order number."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from .auto_purchase_check import check_payload
@@ -1686,7 +1687,7 @@ class StoreOrderMarkPurchasedView(APIView):
 class StoreOrderUploadTrackingView(APIView):
     """Upload button: the Tracking Bot uploads one tracking number (``tracking_id``) to the marketplace order
     (Kogan / Big W) and searches the order again to check it."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from stores.auto_order_bot import bots_status
@@ -1720,7 +1721,7 @@ class StoreOrdersUploadTrackingView(APIView):
     GET: what is ready to upload to Kogan / Big W and what is not (TBA, courier not saved, other name), with why.
     POST ``tracking_ids`` (the ready ones the user saw): one Tracking Bot job uploads them all and checks each.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         from .order_tracking import upload_plan
@@ -1753,7 +1754,7 @@ class StoreTrackingCouriersView(APIView):
     GET: every known carrier (and any seen on this store's orders) with the saved courier and a suggestion.
     POST ``rows`` [{carrier, courier}]: save them; a blank courier removes the carrier.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def _setup(self, request, store_pk):
         from .order_tracking import UPLOAD_MARKETPLACES, upload_marketplace
@@ -1794,7 +1795,7 @@ class StoreTrackingCouriersView(APIView):
 class StoreOrderTrackingView(APIView):
     """Replace a tracking number (or add one): ``tracking_id`` of the number to replace, ``tracking_number``,
     optional ``carrier``. The old number is kept as history; the bot no longer changes this order."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from django.core.exceptions import ValidationError
@@ -1821,7 +1822,7 @@ class StoreOrderTrackingView(APIView):
 
 class StoreOrderStopView(APIView):
     """Auto Purchasing Stop: cancel the laptop run that is buying this order (the laptop kills the bot)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         from .auto_purchase_check import check_payload
@@ -1840,7 +1841,7 @@ class StoreOrderStopView(APIView):
 
 class StoreOrderProcessAllView(APIView):
     """Process all orders: buy every order that is in profit with no errors (one confirm on the page)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk):
         from stores.auto_order_bot import laptop_online
@@ -1864,7 +1865,7 @@ class StoreDetachedOrdersView(APIView):
     GET  -> deleted stores whose orders can still be linked.
     POST {store_name, marketplace} -> link those orders to this store.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         from .order_retention import detached_groups, retention_days
@@ -1890,7 +1891,7 @@ class StoreOrderPurchaseCheckView(APIView):
     Re-reads the catalog mapping for each line, so a product mapped after the first
     check is found now, then scrapes the vendor price and stock again.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk=None):
         from .auto_purchase_check import queue_purchase_checks
@@ -1920,7 +1921,7 @@ class StoreOrderPurchaseCheckView(APIView):
 
 class StoreOrdersView(APIView):
     """List orders for a store. ``?refresh=1`` pulls fresh orders from the marketplace first."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1966,7 +1967,7 @@ class StoreOrdersExportView(APIView):
 
     Optional ``?status=paid`` (or any local OrderStatus value) filters rows.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1993,7 +1994,7 @@ class StoreOrdersExportView(APIView):
 
 
 class StoreOrderTestView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -2006,7 +2007,7 @@ class StoreOrderTestView(APIView):
 
 
 class StoreOrderShippingView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         store = _get_store(request, store_pk)
@@ -2034,7 +2035,7 @@ class StoreOrderShippingView(APIView):
 
 
 class StoreOrderShippingCompleteView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         store = _get_store(request, store_pk)
@@ -2049,7 +2050,7 @@ class StoreOrderShippingCompleteView(APIView):
 
 class StoreOrderCancelView(APIView):
     """Cancel an order (Lasoo refund / Reverb seller refund) and mark cancelled locally."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         store = _get_store(request, store_pk)
@@ -2068,7 +2069,7 @@ class StoreOrderPartialRefundView(APIView):
 
     The order stays open. Etsy, Bunnings, and Temu have no refund route.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
         store = _get_store(request, store_pk)
@@ -2090,7 +2091,7 @@ class StoreOrderPartialRefundView(APIView):
 
 class StoreOrderCancelReasonsView(APIView):
     """Marketplace-provided cancel/refund reason options for the Orders UI."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)

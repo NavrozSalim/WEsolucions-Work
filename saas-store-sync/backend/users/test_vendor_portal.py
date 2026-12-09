@@ -408,3 +408,37 @@ class VendorPortalTests(TestCase):
         self.vendor_user.save()
         self.vendor_user.delete()
         self.assertEqual(APIClient().post('/api/v1/auth/refresh/', {'refresh': refresh}, format='json').status_code, 401)
+
+    def test_vendor_ids_show_for_owner_and_members_with_orders_access(self):
+        from users.models import Membership
+        from users.permissions_defs import DEFAULT_MEMBER_PERMISSIONS
+        self.map_product(self.v8, 'V8-SKU')
+        order = self.order()
+        self.vendor_client.patch(f'/api/v1/vendor-portal/orders/{order.pk}/', {
+            'vendor_order_number': 'V8-ORDER-1', 'tracking_number': 'TRK-1', 'carrier': 'AusPost',
+        }, format='json')
+        url = f'/api/v1/stores/{self.stores[0].pk}/orders/'
+
+        def vendor_pos(client):
+            response = client.get(url)
+            self.assertEqual(response.status_code, 200, response.data)
+            row = next(o for o in response.data['orders'] if o['id'] == str(order.pk))
+            return [(po['number'], po['vendor_reference'], po['tracking_number'], po['carrier']) for po in row['vendor_pos']]
+
+        expected = [('V8-10001', 'V8-ORDER-1', 'TRK-1', 'AusPost')]
+        self.assertEqual(vendor_pos(self.owner_client), expected)
+        member = User.objects.create_user(username='m@example.com', email='m@example.com', password='password', account_type='user_account', organization=self.org)
+        Membership.objects.create(user=member, organization=self.org, permissions={**DEFAULT_MEMBER_PERMISSIONS, 'orders': True})
+        self.assertEqual(vendor_pos(self.client_for(member)), expected)
+        # Orders access turned off: every order endpoint refuses, reads and writes alike.
+        no_orders = User.objects.create_user(username='n@example.com', email='n@example.com', password='password', account_type='user_account', organization=self.org)
+        Membership.objects.create(user=no_orders, organization=self.org, permissions={**DEFAULT_MEMBER_PERMISSIONS, 'orders': False})
+        blocked = self.client_for(no_orders)
+        self.assertEqual(blocked.get(url).status_code, 403)
+        self.assertEqual(blocked.get(url + 'export/').status_code, 403)
+        self.assertEqual(blocked.post(f'{url}{order.pk}/vendor-order-number/', {'vendor_order_number': 'X'}, format='json').status_code, 403)
+        # Turning access back on works straight away.
+        Membership.objects.filter(user=no_orders).update(permissions={**DEFAULT_MEMBER_PERMISSIONS, 'orders': True})
+        self.assertEqual(self.client_for(User.objects.get(pk=no_orders.pk)).get(url).status_code, 200)
+        # Another organization's owner cannot read it.
+        self.assertIn(self.client_for(self.other_owner).get(url).status_code, (403, 404))

@@ -21,3 +21,17 @@ class HasProductPermission(BasePermission):
         if not key:
             return True
         return user.has_product_permission(key)
+
+
+class HasOrdersPermission(BasePermission):
+    """Orders module: Super Users, standalone accounts and platform staff, or members given Orders access."""
+
+    message = 'You do not have permission to access Orders.'
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated:
+            return False
+        if getattr(user, 'is_staff', False) or getattr(user, 'is_superuser', False):
+            return True
+        return user.has_product_permission('orders')
