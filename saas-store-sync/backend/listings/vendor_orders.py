@@ -1,5 +1,6 @@
 """Catalog and managed-listing vendor association, plus a price-free order projection."""
 from collections import defaultdict
+from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 
@@ -142,6 +143,39 @@ def ensure_vendor_pos(order, grouped=None):
     return existing
 
 
+_SCAN_OVERLAP = timedelta(minutes=2)
+
+
+def scan_vendor_pos(organization_id, stores, full=False):
+    """Give a Vendor PO to orders changed since this organization's last scan (all orders the first time).
+
+    Signals already cover ordinary saves; this catches writes that skip them. Returns how many
+    orders were looked at.
+    """
+    from django.core.cache import cache
+    from django.utils import timezone
+    from listings.models import MarketplaceOrder
+
+    key = f'vendor-po-scan:{organization_id}'
+    started = timezone.now()
+    since = None if full else cache.get(key)
+    orders = MarketplaceOrder.objects.filter(store__in=stores)
+    if since is not None:
+        orders = orders.filter(updated_at__gte=since - _SCAN_OVERLAP)
+    orders = orders.select_related('store__marketplace').prefetch_related('vendor_pos').order_by('pk')
+    indexes = {}
+    seen = 0
+    for order in orders.iterator(chunk_size=200):
+        if order.store_id not in indexes:
+            indexes[order.store_id] = catalog_index(order.store)
+        _, grouped = associated_lines(order, indexes[order.store_id])
+        if grouped:
+            ensure_vendor_pos(order, grouped)
+        seen += 1
+    cache.set(key, started, timeout=None)
+    return seen
+
+
 _ADDRESS_KEYS = ('line1', 'line2', 'city', 'state', 'postcode', 'country', 'company')
 
 
@@ -218,10 +252,10 @@ def save_vendor_ids(order, vendor, po, grouped, *, vendor_order_number='', track
     po.carrier = carrier
     po.save(update_fields=['vendor_reference', 'tracking_number', 'carrier'])
     single_vendor = set(grouped) == {vendor.pk}
-    if single_vendor and number:
-        check, _created = OrderPurchaseCheck.objects.get_or_create(
-            order=order, defaults={'store': order.store},
-        )
+    # Only fill in an existing Auto Purchasing check. Creating one here would leave a new
+    # "checking" row that the Orders page and the auto-order schedule treat as a running check.
+    check = OrderPurchaseCheck.objects.filter(order=order).first() if single_vendor and number else None
+    if check is not None:
         check.vendor_order_number = number
         check.save(update_fields=['vendor_order_number', 'updated_at'])
     if tracking_number and not order.trackings.filter(tracking_number=tracking_number, replaced_at__isnull=True).exists():

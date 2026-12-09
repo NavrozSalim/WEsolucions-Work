@@ -90,29 +90,33 @@ class VendorOrdersView(APIView):
     permission_classes = [IsVendor]
 
     def get(self, request):
-        from listings.models import MarketplaceOrder
-        from listings.vendor_orders import associated_lines, catalog_index, ensure_vendor_pos, vendor_order_payload
+        from listings.models import OrderVendorPO
+        from listings.vendor_orders import associated_lines, catalog_index, scan_vendor_pos, vendor_order_payload
         from rest_framework.pagination import PageNumberPagination
 
+        stores = stores_for_user(request.user)
+        # POs are saved when an order is first tied to a file vendor (order, catalog and listing
+        # signals). This pass only looks at orders changed since the last one, so the list can be
+        # paged in the database instead of matching every order on every request.
+        scan_vendor_pos(request.user.organization_id, stores)
+        pos = OrderVendorPO.objects.filter(vendor=request.user.vendor, order__store__in=stores).select_related(
+            'order__store__marketplace', 'order__purchase_check', 'vendor',
+        ).prefetch_related('order__vendor_pos', 'order__trackings', 'order__shipments').order_by(
+            '-order__created_at', '-order__pk',
+        )
+        paginator = PageNumberPagination()
+        paginator.page_size = 50
+        page = paginator.paginate_queryset(pos, request)
         indexes = {}
         rows = []
-        orders = MarketplaceOrder.objects.filter(store__in=stores_for_user(request.user)).select_related(
-            'store__marketplace', 'purchase_check',
-        ).prefetch_related('vendor_pos', 'trackings', 'shipments').order_by('-created_at', '-pk')
-        for order in orders.iterator(chunk_size=200):
+        for po in page:
+            order = po.order
             if order.store_id not in indexes:
                 indexes[order.store_id] = catalog_index(order.store)
             details, grouped = associated_lines(order, indexes[order.store_id])
-            if request.user.vendor_id not in grouped:
-                continue
-            pos = ensure_vendor_pos(order, grouped)
-            po = pos.get(request.user.vendor_id)
-            if po:
+            if request.user.vendor_id in grouped:
                 rows.append(vendor_order_payload(order, request.user.vendor, details, grouped, po))
-        paginator = PageNumberPagination()
-        paginator.page_size = 50
-        page = paginator.paginate_queryset(rows, request)
-        return paginator.get_paginated_response(page)
+        return paginator.get_paginated_response(rows)
 
 
 class VendorOrderDetailView(APIView):

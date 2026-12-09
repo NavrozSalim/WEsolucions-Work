@@ -1,5 +1,4 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
 
 from .org_views import (
     OrganizationPlanUpdateView,
@@ -17,12 +16,13 @@ from .platform_views import (
     PlatformUserDetailView,
     PlatformUserListView,
 )
+from .token_refresh import SafeTokenRefreshView
 from .views import GoogleCallbackView, GoogleLoginView, RegisterView, UserProfileView
 
 urlpatterns = [
     path('register/', RegisterView.as_view(), name='auth_register'),
     path('login/', TypedLoginView.as_view(), name='token_obtain_pair'),
-    path('refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('refresh/', SafeTokenRefreshView.as_view(), name='token_refresh'),
     path('profile/', UserProfileView.as_view(), name='user_profile'),
     path('pricing/', PricingPlansView.as_view(), name='auth_pricing'),
     path('super-user/signup/', SuperUserSignupStartView.as_view(), name='super_user_signup'),

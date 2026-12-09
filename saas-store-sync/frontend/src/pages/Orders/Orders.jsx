@@ -2595,7 +2595,7 @@ export default function Orders() {
                                                             View on Shopify
                                                         </a>
                                                     )}
-                                                    {(o.vendor_pos || []).map(po => <p key={po.vendor_id} className="mt-1 break-all text-xs text-slate-500">Vendor PO: {po.number}</p>)}
+                                                    {(o.vendor_pos || []).map(po => <p key={po.vendor_id} className="mt-1 break-all text-xs text-slate-500">Vendor PO: {po.number}{po.vendor_reference ? ` · Vendor order: ${po.vendor_reference}` : ''}{po.tracking_number ? ` · Tracking: ${po.tracking_number}` : ''}</p>)}
                                                     <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
                                                         {customerName(o)}
                                                     </p>
@@ -2765,7 +2765,7 @@ export default function Orders() {
                                                                 </a>
                                                             )}
                                                         </td>
-                                                        <td className="px-4 py-2.5 text-xs">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}</div>)}</td>
+                                                        <td className="px-4 py-2.5 text-xs">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}{po.vendor_reference && <span className="block text-slate-500">Order: {po.vendor_reference}</span>}{po.tracking_number && <span className="block text-slate-500">Tracking: {po.tracking_number}</span>}</div>)}</td>
                                                         <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
                                                             <p>{customerName(o)}</p>
                                                             {o.details?.customer?.email && (

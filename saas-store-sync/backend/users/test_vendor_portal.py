@@ -300,8 +300,15 @@ class VendorPortalTests(TestCase):
         self.assertEqual(saved.data['tracking'], [{'number': 'TRACK-9', 'carrier': 'AusPost'}])
         self.assertEqual(saved.data['customer']['email'], 'tim@example.com')
         self.assertNotIn('profit', saved.data['customer'])
-        order.purchase_check.refresh_from_db()
-        self.assertEqual(order.purchase_check.vendor_order_number, 'NORA-PO-9')
+        # No Auto Purchasing check is invented; the owner sees the IDs on the Vendor PO instead.
+        self.assertFalse(OrderPurchaseCheck.objects.filter(order=order).exists())
+        po = MarketplaceOrderSerializer(order).data['vendor_pos'][0]
+        self.assertEqual((po['vendor_reference'], po['tracking_number'], po['carrier']), ('NORA-PO-9', 'TRACK-9', 'AusPost'))
+        # An existing check gets the number.
+        check = OrderPurchaseCheck.objects.create(order=order, store=order.store, status='buyable')
+        self.vendor_client.patch(f'/api/v1/vendor-portal/orders/{order.pk}/', {'vendor_order_number': 'NORA-PO-10'}, format='json')
+        check.refresh_from_db()
+        self.assertEqual((check.vendor_order_number, check.status), ('NORA-PO-10', 'buyable'))
         self.assertEqual(self.client_for(self.make_vendor(self.org, self.wall, 'wall-ids')).patch(
             f'/api/v1/vendor-portal/orders/{order.pk}/', {'vendor_order_number': 'NO'}, format='json',
         ).status_code, 404)
@@ -315,3 +322,60 @@ class VendorPortalTests(TestCase):
         row = self.vendor_client.get('/api/v1/vendor-portal/orders/').data['results'][0]
         self.assertEqual(row['tracking'], [])
         self.assertEqual(row['vendor_order_number'], '')
+
+    def test_orders_are_paged_in_the_database(self):
+        self.map_product(self.v8, 'V8-SKU')
+        for i in range(55):
+            self.order(key=f'page-{i}')
+        first = self.vendor_client.get('/api/v1/vendor-portal/orders/').data
+        self.assertEqual((first['count'], len(first['results'])), (55, 50))
+        self.assertIsNotNone(first['next'])
+        second = self.vendor_client.get('/api/v1/vendor-portal/orders/?page=2').data
+        self.assertEqual(len(second['results']), 5)
+        ids = {r['id'] for r in first['results']} | {r['id'] for r in second['results']}
+        self.assertEqual(len(ids), 55)
+
+    def test_orders_written_without_signals_are_picked_up(self):
+        from django.db.models.signals import post_save
+        from listings.vendor_signals import associate_order_vendors
+        self.map_product(self.v8, 'V8-SKU')
+        post_save.disconnect(associate_order_vendors, sender=MarketplaceOrder)
+        try:
+            order = self.order(key='quiet')
+        finally:
+            post_save.connect(associate_order_vendors, sender=MarketplaceOrder)
+        self.assertEqual(order.vendor_pos.count(), 0)
+        self.assertEqual(self.vendor_client.get('/api/v1/vendor-portal/orders/').data['count'], 1)
+        # Later quiet writes are found by the incremental pass too.
+        post_save.disconnect(associate_order_vendors, sender=MarketplaceOrder)
+        try:
+            later = self.order(key='quiet-2')
+        finally:
+            post_save.connect(associate_order_vendors, sender=MarketplaceOrder)
+        self.assertEqual(self.vendor_client.get('/api/v1/vendor-portal/orders/').data['count'], 2)
+        self.assertEqual(later.vendor_pos.count(), 1)
+
+    def test_backfill_command_assigns_pos(self):
+        from django.core.management import call_command
+        from django.db.models.signals import post_save
+        from listings.vendor_signals import associate_order_vendors
+        self.map_product(self.v8, 'V8-SKU')
+        post_save.disconnect(associate_order_vendors, sender=MarketplaceOrder)
+        try:
+            order = self.order(key='old')
+        finally:
+            post_save.connect(associate_order_vendors, sender=MarketplaceOrder)
+        call_command('backfill_vendor_pos', stdout=io.StringIO())
+        self.assertEqual(order.vendor_pos.get().number, 'V8-10001')
+
+    def test_refresh_token_stops_for_disabled_and_deleted_vendor(self):
+        refresh = str(RefreshToken.for_user(self.vendor_user))
+        ok = APIClient().post('/api/v1/auth/refresh/', {'refresh': refresh}, format='json')
+        self.assertEqual(ok.status_code, 200)
+        self.vendor_user.is_active = False
+        self.vendor_user.save()
+        self.assertEqual(APIClient().post('/api/v1/auth/refresh/', {'refresh': refresh}, format='json').status_code, 401)
+        self.vendor_user.is_active = True
+        self.vendor_user.save()
+        self.vendor_user.delete()
+        self.assertEqual(APIClient().post('/api/v1/auth/refresh/', {'refresh': refresh}, format='json').status_code, 401)

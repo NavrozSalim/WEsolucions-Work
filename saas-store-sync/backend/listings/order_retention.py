@@ -91,6 +91,7 @@ def link_detached_orders(user, store, store_name: str, marketplace: str = '') ->
             with transaction.atomic():
                 MarketplaceOrder.objects.filter(id=order.id).update(
                     store=store, detached_at=None, detached_store_name='', detached_store_marketplace='',
+                    updated_at=timezone.now(),  # Lets the vendor PO scan pick up the moved order.
                 )
                 OrderPurchaseCheck.objects.filter(order_id=order.id).update(store=store)
             linked += 1

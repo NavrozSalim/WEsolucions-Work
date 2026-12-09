@@ -421,7 +421,9 @@ class MarketplaceOrderSerializer(serializers.ModelSerializer):
         if obj.store_id not in caches:
             caches[obj.store_id] = catalog_index(obj.store) if obj.store_id else ({}, {}, {}, {})
         _, grouped = associated_lines(obj, caches[obj.store_id])
-        return [{'vendor_id': str(po.vendor_id), 'number': po.number}
+        return [{'vendor_id': str(po.vendor_id), 'number': po.number,
+                 'vendor_reference': po.vendor_reference, 'tracking_number': po.tracking_number,
+                 'carrier': po.carrier}
                 for po in ensure_vendor_pos(obj, grouped).values()]
 
     def get_tracking(self, obj):
