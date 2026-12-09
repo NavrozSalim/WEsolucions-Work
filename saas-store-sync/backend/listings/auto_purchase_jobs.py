@@ -63,6 +63,23 @@ def bot_marketplace_or_error(store) -> str:
     return mp
 
 
+# API stores whose orders come from the marketplace API (no portal file to fetch). Process
+# writes their one-order file in the Kogan layout, which the bot reads as plain columns.
+API_PURCHASE_LAYOUT = {('lasoo', 'AU'): 'kogan'}
+
+
+def purchase_marketplace_or_error(store) -> str:
+    """Order-file layout the bot buys this store's orders with (Process / Process all)."""
+    mp = _bot().bot_marketplace(store)
+    if mp in SUPPORTED_MARKETPLACES:
+        return mp
+    code = str(getattr(store.marketplace, 'code', '') or '').strip().lower()
+    layout = API_PURCHASE_LAYOUT.get((code, store.region))
+    if layout:
+        return layout
+    raise AutoPurchaseError('Auto Purchasing buys Kogan, BigW (MyDeal) and Lasoo orders only for now.')
+
+
 def _new_run(store, user, *, kind, marketplace, account_name='', vendor='', order_id=None, place=False):
     from stores.models import AutoOrderRun
 
@@ -163,12 +180,24 @@ def _money(cents) -> str:
     return f'{Decimal(cents) / 100:.2f}'
 
 
-def write_order_file(order, marketplace: str, path: Path) -> None:
-    """The one order, in the marketplace's export layout the order bot reads."""
+def write_order_file(order, marketplace: str, path: Path, skus: list | None = None) -> None:
+    """The one order, in the marketplace's export layout the order bot reads.
+
+    ``skus`` are the SKUs the purchase check matched, line by line. They fill a line whose saved
+    SKU is blank (Lasoo orders fetched before the nested ``item.variantSKU`` was read), so the
+    order file and the mapping file name the same SKU.
+    """
     raw = order.raw_response_json if isinstance(order.raw_response_json, dict) else {}
-    cust = raw.get('customer') or order.customer_info_json or {}
+    cust = raw.get('customer') if isinstance(raw.get('customer'), dict) else None
+    cust = cust or order.customer_info_json or {}
+    if not cust.get('name'):
+        cust = {**cust, 'name': ' '.join(p for p in (cust.get('firstName'), cust.get('lastName')) if p)}
     addr = cust.get('shippingAddress') or {}
-    items = order.line_items_json or []
+    items = []
+    for i, it in enumerate(it for it in (order.line_items_json or []) if isinstance(it, dict)):
+        if not (it.get('sku') or '').strip() and skus and i < len(skus) and skus[i]:
+            it = {**it, 'sku': skus[i]}
+        items.append(it)
     wb = openpyxl.Workbook()
     ws = wb.active
     if marketplace == 'kogan':
@@ -241,7 +270,7 @@ def start_purchase(order, user, *, force=False):
         raise AutoPurchaseError('This is an old order uploaded for the record; it is not bought.', 409)
     if not store.is_auto_purchase:
         raise AutoPurchaseError("Choose an Auto buying vendor on the store's Auto Purchasing step first.")
-    marketplace = bot_marketplace_or_error(store)
+    marketplace = purchase_marketplace_or_error(store)
     with transaction.atomic():
         check = OrderPurchaseCheck.objects.select_for_update().filter(order=order).first()
         forced = False
@@ -279,7 +308,7 @@ def start_purchase(order, user, *, force=False):
             account_name=account.name, vendor=account.vendor, order_id=order.id, place=True,
         )
         run_dir = Path(run.run_dir)
-        write_order_file(order, marketplace, run_dir / 'orders.xlsx')
+        write_order_file(order, marketplace, run_dir / 'orders.xlsx', skus=[ln.get('sku') for ln in lines])
         write_mapping_file(check, account.vendor, run_dir / 'mapping.xlsx', profit_guard=not forced)
         _bot().write_accounts_file(store.user, run_dir / 'accounts.json')
         run.command = json.dumps(_bot().build_command(
@@ -366,7 +395,7 @@ def process_all(store, user, vendor: str = '', order_ids=None, *, ordered_on=Non
 
     if not store.is_auto_purchase:
         raise AutoPurchaseError("Choose an Auto buying vendor on the store's Auto Purchasing step first.")
-    bot_marketplace_or_error(store)
+    purchase_marketplace_or_error(store)
     candidates = list(
         MarketplaceOrder.objects.filter(
             store=store, is_history=False, purchase_check__status=PurchaseCheckStatus.BUYABLE,
@@ -518,7 +547,7 @@ def start_order_lookup(order, user):
         raise AutoPurchaseError('Recheck order ID is for processed orders that have no vendor order number.', 409)
     if active_lookup(order.id) is not None:
         raise AutoPurchaseError('The laptop is already looking up this order ID.', 409)
-    marketplace = bot_marketplace_or_error(store)
+    marketplace = purchase_marketplace_or_error(store)
     lines = check.lines_json or []
     vendors = {ln.get('auto_buy_vendor') or store.auto_buy_vendor for ln in lines} or {store.auto_buy_vendor}
     vendor = sorted(v for v in vendors if v)[0] if any(vendors) else ''
@@ -528,7 +557,7 @@ def start_order_lookup(order, user):
     run = _new_run(store, user, kind=AutoOrderRun.Kind.LOOKUP_ORDER, marketplace=marketplace,
                    account_name=account.name, vendor=account.vendor, order_id=order.id, place=False)
     run_dir = Path(run.run_dir)
-    write_order_file(order, marketplace, run_dir / 'orders.xlsx')
+    write_order_file(order, marketplace, run_dir / 'orders.xlsx', skus=[ln.get('sku') for ln in lines])
     write_mapping_file(check, account.vendor, run_dir / 'mapping.xlsx')
     _bot().write_accounts_file(store.user, run_dir / 'accounts.json')
     run.command = json.dumps(_bot().build_command(

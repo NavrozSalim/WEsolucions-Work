@@ -225,6 +225,40 @@ class AutoPurchaseJobTests(TestCase):
                          [('TFS-KAZ-1-New', 'amazon_au', '30.00'), ('TFS-KAZ-2-New', 'amazon_au', '8.00')])
         self.assertEqual(self.laptop.get(job['files']['accounts']).status_code, 200)
 
+    def test_lasoo_order_goes_to_the_laptop_in_kogan_layout(self):
+        """A Lasoo (API) order is bought with a Kogan-layout file; a blank saved SKU takes the check's SKU."""
+        lasoo = Marketplace.objects.get_or_create(code='lasoo', defaults={'name': 'Lasoo'})[0]
+        self.store.marketplace = lasoo
+        self.store.save()
+        lines = [{'sku': 'COW-75749804-SP38881-New', 'quantity': 1, 'priceCents': 27576,
+                  'vendor_url': 'http://au.costway.com/hoop.html', 'vendor_id': 'SP38881',
+                  'vendor_price_cents': 16295}]
+        order = self.buyable_order(key='1086968', lines=lines)
+        order.line_items_json = [{'sku': '', 'title': 'Hoop', 'quantity': 1, 'priceCents': 27576}]
+        order.raw_response_json = {'id': 1086968, 'lineItems': []}  # API invoice: no 'customer' blob
+        order.customer_info_json = {'firstName': 'Craig', 'lastName': 'Forbes', 'phone': '0400000000',
+                                    'shippingAddress': {'line1': '1 Test St', 'line2': '', 'city': 'Caloundra',
+                                                        'state': 'QLD', 'postcode': '4504', 'country': 'AU'}}
+        order.save()
+
+        res = self.c.post(self.url(f'{order.id}/process/'))
+        self.assertEqual(res.status_code, 202, res.data)
+        job = self.claim()
+        self.assertEqual((job['kind'], job['marketplace'], job['order_id']), ('purchase', 'kogan', str(order.id)))
+        orders = xlsx_rows(b''.join(self.laptop.get(job['files']['orders']).streaming_content))
+        self.assertEqual(
+            (orders[0]['OrderID'], orders[0]['ProductCode'], orders[0]['DeliveryName'], orders[0]['DeliveryPostCode']),
+            ('1086968', 'COW-75749804-SP38881-New', 'Craig Forbes', '4504'),
+        )
+        mapping = xlsx_rows(b''.join(self.laptop.get(job['files']['mapping']).streaming_content))
+        self.assertEqual(mapping[0]['SKU'], 'COW-75749804-SP38881-New')
+
+    def test_lasoo_store_still_cannot_fetch_a_portal_file(self):
+        lasoo = Marketplace.objects.get_or_create(code='lasoo', defaults={'name': 'Lasoo'})[0]
+        self.store.marketplace = lasoo
+        self.store.save()
+        self.assertEqual(self.c.post(self.url('fetch-file/')).status_code, 400)
+
     def test_purchased_result_saves_vendor_order_number(self):
         order = self.buyable_order()
         self.c.post(self.url(f'{order.id}/process/'))
