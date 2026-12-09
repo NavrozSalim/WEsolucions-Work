@@ -17,7 +17,7 @@ function FAQItem({ item, index, open, onToggle }) {
                     aria-expanded={open}
                     aria-controls={panelId}
                     onClick={onToggle}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#060910] rounded-2xl"
+                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#020617] rounded-2xl"
                 >
                     <span className="text-sm font-medium text-white sm:text-base">{item.q}</span>
                     <ChevronDown

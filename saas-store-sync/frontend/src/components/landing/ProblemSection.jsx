@@ -37,8 +37,8 @@ export default function ProblemSection() {
 
                 <Reveal delay={0.25}>
                     <div className="mt-10 flex items-center justify-center">
-                        <p className="inline-flex items-center gap-2 rounded-full border border-sky-400/25 bg-sky-400/5 px-5 py-2.5 text-sm font-medium text-slate-200">
-                            <ArrowRight className="h-4 w-4 text-sky-300" />
+                        <p className="inline-flex items-center gap-2 rounded-full border border-accent-400/25 bg-accent-400/5 px-5 py-2.5 text-sm font-medium text-slate-200">
+                            <ArrowRight className="h-4 w-4 text-accent-300" />
                             {t('landing.problem.closing')}
                         </p>
                     </div>

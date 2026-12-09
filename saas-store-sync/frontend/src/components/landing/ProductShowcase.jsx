@@ -14,7 +14,7 @@ const CATALOG_ROWS = [
 
 const STATUS_MAP = {
     synced: { icon: CheckCircle2, cls: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/20', label: 'Synced' },
-    pending: { icon: Loader2, cls: 'text-sky-300 bg-sky-400/10 border-sky-400/20', label: 'Pending' },
+    pending: { icon: Loader2, cls: 'text-accent-300 bg-accent-400/10 border-accent-400/20', label: 'Pending' },
     failed: { icon: XCircle, cls: 'text-red-300 bg-red-400/10 border-red-400/20', label: 'Failed' },
 };
 
@@ -70,7 +70,7 @@ function CatalogPreview() {
 const SYNC_JOBS = [
     { name: 'Amazon price update', state: 'success', dur: '1m 12s', icon: CheckCircle2, tone: 'text-emerald-300' },
     { name: 'eBay inventory sync', state: 'success', dur: '48s', icon: CheckCircle2, tone: 'text-emerald-300' },
-    { name: 'Walmart listing push', state: 'running', dur: '00:34', icon: Loader2, tone: 'text-sky-300' },
+    { name: 'Walmart listing push', state: 'running', dur: '00:34', icon: Loader2, tone: 'text-accent-300' },
     { name: 'Supplier scrape · Vevor', state: 'queued', dur: '—', icon: Clock, tone: 'text-slate-400' },
     { name: 'HEB ingest', state: 'failed', dur: '2m 03s', icon: XCircle, tone: 'text-red-300' },
 ];
@@ -112,7 +112,7 @@ function AnalyticsPreview() {
                     {ANALYTICS_BARS.map((h, i) => (
                         <div key={i} className="flex-1">
                             <div
-                                className="w-full rounded-t-md bg-linear-to-t from-sky-500/40 to-cyan-400/80"
+                                className="w-full rounded-t-md bg-linear-to-t from-accent-500/40 to-cyan-400/80"
                                 style={{ height: `${h}%` }}
                             />
                         </div>
@@ -123,7 +123,7 @@ function AnalyticsPreview() {
                 {[
                     { label: 'Avg. margin', value: '41%', icon: TrendingUp, tone: 'text-emerald-300' },
                     { label: 'Failed syncs', value: '1.2%', icon: TrendingDown, tone: 'text-emerald-300' },
-                    { label: 'Products tracked', value: '12,480', icon: TrendingUp, tone: 'text-sky-300' },
+                    { label: 'Products tracked', value: '12,480', icon: TrendingUp, tone: 'text-accent-300' },
                 ].map((s) => {
                     const Icon = s.icon;
                     return (
@@ -152,7 +152,7 @@ function TeamAccessPreview() {
             {TEAM_ROWS.map((m) => (
                 <div key={m.name} className="flex items-center justify-between px-4 py-4">
                     <div className="flex items-center gap-3">
-                        <span className="grid h-9 w-9 place-items-center rounded-full bg-linear-to-br from-sky-400/30 to-cyan-400/20 text-xs font-semibold text-sky-200">
+                        <span className="grid h-9 w-9 place-items-center rounded-full bg-linear-to-br from-accent-400/30 to-cyan-400/20 text-xs font-semibold text-accent-200">
                             {m.name.split(' ').map((n) => n[0]).join('')}
                         </span>
                         <div>
@@ -207,7 +207,7 @@ export default function ProductShowcase() {
                 </Reveal>
 
                 <Reveal delay={0.1}>
-                    <div className="mt-10 rounded-2xl border border-white/10 bg-[#0b1120] p-4 sm:p-6">
+                    <div className="mt-10 rounded-2xl border border-white/10 bg-[#0f172a] p-4 sm:p-6">
                         <div
                             role="tablist"
                             aria-label={isEs ? 'Vistas del panel' : 'Dashboard views'}
@@ -219,14 +219,14 @@ export default function ProductShowcase() {
                                     role="tab"
                                     aria-selected={tab === item.id}
                                     onClick={() => setTab(item.id)}
-                                    className={`relative rounded-lg px-3.5 py-2 text-sm font-medium transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                                    className={`relative rounded-lg px-3.5 py-2 text-sm font-medium transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400 ${
                                         tab === item.id ? 'text-white' : 'text-slate-400 hover:text-slate-200'
                                     }`}
                                 >
                                     {tab === item.id ? (
                                         <motion.span
                                             layoutId="spl-tab-pill"
-                                            className="absolute inset-0 rounded-lg bg-sky-500/15 ring-1 ring-inset ring-sky-400/30"
+                                            className="absolute inset-0 rounded-lg bg-accent-500/15 ring-1 ring-inset ring-accent-400/30"
                                             transition={{ type: 'spring', stiffness: 400, damping: 32 }}
                                         />
                                     ) : null}

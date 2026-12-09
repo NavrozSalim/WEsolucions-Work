@@ -30,12 +30,12 @@ export default function PricingSection() {
                             <div
                                 className={`relative flex h-full flex-col rounded-2xl border p-6 ${
                                     plan.highlight
-                                        ? 'border-sky-400/45 bg-sky-500/8'
+                                        ? 'border-accent-400/45 bg-accent-500/8'
                                         : 'border-white/10 bg-white/2'
                                 }`}
                             >
                                 {plan.highlight ? (
-                                    <span className="absolute -top-3 left-6 rounded-full bg-sky-500 px-3 py-0.5 text-[11px] font-semibold text-white">
+                                    <span className="absolute -top-3 left-6 rounded-full bg-accent-500 px-3 py-0.5 text-[11px] font-semibold text-white">
                                         {t('landing.pricing.mostPopular')}
                                     </span>
                                 ) : null}
@@ -55,7 +55,7 @@ export default function PricingSection() {
                                 <ul className="mt-5 flex-1 space-y-2.5">
                                     {plan.features.map((f) => (
                                         <li key={f} className="flex items-start gap-2 text-sm text-slate-300">
-                                            <Check className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                                            <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent-400" />
                                             {f}
                                         </li>
                                     ))}
@@ -64,9 +64,9 @@ export default function PricingSection() {
                                 <button
                                     type="button"
                                     onClick={() => startPlan(plan)}
-                                    className={`mt-6 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#060910] ${
+                                    className={`mt-6 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#020617] ${
                                         plan.highlight
-                                            ? 'bg-sky-500 text-white hover:bg-sky-400'
+                                            ? 'bg-accent-500 text-white hover:bg-accent-400'
                                             : 'border border-white/15 bg-white/5 text-slate-100 hover:bg-white/10'
                                     }`}
                                 >
@@ -100,7 +100,7 @@ export default function PricingSection() {
                         </div>
                         <a
                             href={SALES_MAILTO}
-                            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-slate-100 transition-colors hover:bg-white/10 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400"
+                            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-slate-100 transition-colors hover:bg-white/10 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400"
                         >
                             {t('landing.pricing.contactSales')} <ArrowRight className="h-4 w-4" />
                         </a>

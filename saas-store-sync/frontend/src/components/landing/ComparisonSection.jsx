@@ -70,8 +70,8 @@ export default function ComparisonSection() {
                     </Reveal>
 
                     <Reveal delay={0.1}>
-                        <div className="relative h-full overflow-hidden rounded-2xl border border-sky-400/30 bg-linear-to-b from-sky-500/8 to-transparent p-6 sm:p-8">
-                            <div className="pointer-events-none absolute -right-20 -top-20 h-48 w-48 rounded-full bg-sky-500/10 blur-3xl" />
+                        <div className="relative h-full overflow-hidden rounded-2xl border border-accent-400/30 bg-linear-to-b from-accent-500/8 to-transparent p-6 sm:p-8">
+                            <div className="pointer-events-none absolute -right-20 -top-20 h-48 w-48 rounded-full bg-accent-500/10 blur-3xl" />
                             <h3 className="font-display text-lg font-semibold text-white">
                                 {isEs ? 'Con SellerPilot Hub' : 'With SellerPilot Hub'}
                             </h3>

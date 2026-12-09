@@ -30,7 +30,7 @@ export default function LoginChooser() {
     return (
         <div className="spl-page sph-home sph-login min-h-screen">
 
-            <header className="relative z-20 border-b border-white/10 bg-[#060910]/70 backdrop-blur-xl">
+            <header className="relative z-20 border-b border-white/10 bg-[#020617]/70 backdrop-blur-xl">
                 <Container className="flex h-16 items-center justify-between">
                     <BrandMark />
                     <LanguageSwitcher className="text-slate-200" />
@@ -59,16 +59,16 @@ export default function LoginChooser() {
                                 >
                                     <Link
                                         to={opt.to}
-                                        className="sph-login-option group flex h-full flex-col rounded-2xl border border-white/10 bg-white/2 p-6 transition-colors hover:border-sky-400/40 hover:bg-sky-400/4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400"
+                                        className="sph-login-option group flex h-full flex-col rounded-2xl border border-white/10 bg-white/2 p-6 transition-colors hover:border-accent-400/40 hover:bg-accent-400/4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400"
                                     >
-                                        <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-sky-400/10 text-sky-300">
+                                        <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-accent-400/10 text-accent-300">
                                             <Icon className="h-5 w-5" />
                                         </span>
                                         <h2 className="mt-5 font-display text-lg font-semibold text-white">
                                             {opt.title}
                                         </h2>
                                         <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-400">{opt.body}</p>
-                                        <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-sky-300 group-hover:text-sky-200">
+                                        <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-accent-300 group-hover:text-accent-200">
                                             {t('login.signIn')} <ArrowRight className="h-4 w-4" />
                                         </span>
                                     </Link>

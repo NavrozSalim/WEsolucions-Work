@@ -11,12 +11,12 @@ function PermissionToggle({ label, enabled, onToggle }) {
             role="switch"
             aria-checked={enabled}
             onClick={onToggle}
-            className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/2 px-4 py-3 text-left transition-colors hover:border-white/20 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-white/2 px-4 py-3 text-left transition-colors hover:border-white/20 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400"
         >
             <span className="text-sm font-medium text-slate-200">{label}</span>
             <span
                 className={`grid h-5 w-5 place-items-center rounded-md border transition-colors ${
-                    enabled ? 'border-sky-400 bg-sky-500 text-white' : 'border-white/20 bg-transparent text-transparent'
+                    enabled ? 'border-accent-400 bg-accent-500 text-white' : 'border-white/20 bg-transparent text-transparent'
                 }`}
             >
                 <Check className="h-3.5 w-3.5" />
@@ -68,7 +68,7 @@ export default function TeamPermissionsSection() {
                                     const Icon = c.icon;
                                     return (
                                         <li key={c.text} className="flex items-start gap-3">
-                                            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/10 bg-sky-400/10 text-sky-300">
+                                            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-white/10 bg-accent-400/10 text-accent-300">
                                                 <Icon className="h-4 w-4" />
                                             </span>
                                             <span className="pt-1.5 text-sm text-slate-300">{c.text}</span>
@@ -80,10 +80,10 @@ export default function TeamPermissionsSection() {
                     </Reveal>
 
                     <Reveal delay={0.1}>
-                        <div className="rounded-2xl border border-white/10 bg-[#121a2b]/90 p-6 shadow-2xl">
+                        <div className="rounded-2xl border border-white/10 bg-[#0f172a]/90 p-6 shadow-2xl">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-3">
-                                    <span className="grid h-10 w-10 place-items-center rounded-full bg-linear-to-br from-sky-400/30 to-cyan-400/20 text-xs font-semibold text-sky-200">
+                                    <span className="grid h-10 w-10 place-items-center rounded-full bg-linear-to-br from-accent-400/30 to-cyan-400/20 text-xs font-semibold text-accent-200">
                                         PS
                                     </span>
                                     <div>

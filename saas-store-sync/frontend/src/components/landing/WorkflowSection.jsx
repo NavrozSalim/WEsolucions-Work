@@ -13,12 +13,12 @@ function StepButton({ step, index, active, onSelect }) {
             type="button"
             onClick={onSelect}
             aria-pressed={active}
-            className={`sph-workflow-step relative w-full rounded-2xl border p-6 text-left transition-colors motion-reduce:transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 lg:p-8 ${
-                active ? 'is-active border-sky-400/30 bg-sky-400/5' : 'border-transparent bg-transparent hover:border-white/10'
+            className={`sph-workflow-step relative w-full rounded-2xl border p-6 text-left transition-colors motion-reduce:transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400 lg:p-8 ${
+                active ? 'is-active border-accent-400/30 bg-accent-400/5' : 'border-transparent bg-transparent hover:border-white/10'
             }`}
         >
             <div className="flex items-center justify-between">
-                <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-white/3 text-sky-300" aria-hidden="true">
+                <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-white/3 text-accent-300" aria-hidden="true">
                     <Icon className="h-5 w-5" />
                 </span>
                 <span className="font-mono text-sm tracking-wide text-slate-400" aria-hidden="true">
@@ -64,7 +64,7 @@ function StagePanel({ index, margin, onMargin }) {
                 ].map(([from, to]) => (
                     <div key={from} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/40 px-3 py-3 text-sm">
                         <span className="text-slate-300">{from}</span>
-                        <Icons.ArrowRight className="h-4 w-4 shrink-0 text-sky-300" />
+                        <Icons.ArrowRight className="h-4 w-4 shrink-0 text-accent-300" />
                         <span className="font-medium text-white">{to}</span>
                     </div>
                 ))}
@@ -77,7 +77,7 @@ function StagePanel({ index, margin, onMargin }) {
             <div className="rounded-xl border border-white/10 bg-slate-950/40 p-4">
                 <div className="flex items-center justify-between text-sm">
                     <span className="text-slate-300">{t('landing.workflow.margin')}</span>
-                    <span className="font-semibold text-sky-200">{margin}%</span>
+                    <span className="font-semibold text-accent-200">{margin}%</span>
                 </div>
                 <input
                     type="range"
@@ -86,7 +86,7 @@ function StagePanel({ index, margin, onMargin }) {
                     value={margin}
                     onChange={(event) => onMargin(Number(event.target.value))}
                     onWheel={(event) => event.currentTarget.blur()}
-                    className="mt-4 w-full accent-sky-400"
+                    className="mt-4 w-full accent-accent-400"
                     aria-label={t('landing.workflow.margin')}
                 />
                 <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
@@ -94,8 +94,8 @@ function StagePanel({ index, margin, onMargin }) {
                         <p className="text-[11px] text-slate-500">{t('landing.workflow.supplierPrice')}</p>
                         <p className="font-medium text-white">${supplier.toFixed(2)}</p>
                     </div>
-                    <div className="rounded-lg border border-sky-400/30 bg-sky-400/10 px-3 py-2">
-                        <p className="text-[11px] text-sky-200/80">{t('landing.workflow.storePrice')}</p>
+                    <div className="rounded-lg border border-accent-400/30 bg-accent-400/10 px-3 py-2">
+                        <p className="text-[11px] text-accent-200/80">{t('landing.workflow.storePrice')}</p>
                         <p className="font-medium text-white">${storePrice}</p>
                     </div>
                 </div>
@@ -113,7 +113,7 @@ function StagePanel({ index, margin, onMargin }) {
                 <div key={label} className="flex items-center justify-between rounded-xl border border-white/10 px-3 py-3 text-sm">
                     <span className="flex items-center gap-2 text-slate-200">
                         {state === 'running' ? (
-                            <Icons.Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-300 motion-reduce:animate-none" />
+                            <Icons.Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent-300 motion-reduce:animate-none" />
                         ) : (
                             <Icons.CheckCircle2 className="h-4 w-4 text-emerald-300" />
                         )}
@@ -196,7 +196,7 @@ export default function WorkflowSection() {
                                 className="sph-workflow-chapter py-4 lg:flex lg:min-h-[46vh] lg:flex-col lg:justify-center lg:py-10"
                             >
                                 <StepButton step={step} index={index} active={active === index} onSelect={() => selectStep(index)} />
-                                <div className="mt-4 rounded-2xl border border-white/10 bg-[#101622] p-5 lg:hidden">
+                                <div className="mt-4 rounded-2xl border border-white/10 bg-[#0f172a] p-5 lg:hidden">
                                     <p className="mb-4 text-[11px] font-medium uppercase tracking-wider text-slate-400">{isEs ? 'Vista de ejemplo' : 'Sample preview'}</p>
                                     <StagePanel index={index} margin={margin} onMargin={setMargin} />
                                 </div>
@@ -204,16 +204,16 @@ export default function WorkflowSection() {
                         ))}
                     </div>
 
-                    <div className="sph-workflow-preview sticky top-[120px] hidden overflow-hidden rounded-2xl border border-white/10 bg-[#101622] shadow-2xl lg:block">
+                    <div className="sph-workflow-preview sticky top-[120px] hidden overflow-hidden rounded-2xl border border-white/10 bg-[#0f172a] shadow-2xl lg:block">
                         <div className="flex items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
-                            <span className="flex items-center gap-2 text-sm font-medium text-slate-200"><Icons.RefreshCw className="h-4 w-4 text-sky-300" aria-hidden="true" /> SellerPilot Hub</span>
+                            <span className="flex items-center gap-2 text-sm font-medium text-slate-200"><Icons.RefreshCw className="h-4 w-4 text-accent-300" aria-hidden="true" /> SellerPilot Hub</span>
                             <span className="text-[11px] uppercase tracking-wider text-slate-400">{isEs ? 'Vista de ejemplo' : 'Sample preview'}</span>
                         </div>
                         <div className="p-8">
                             <div className="mb-8 flex gap-2" aria-hidden="true">
-                                {steps.map((step, index) => <span key={step.title} className={`h-1 flex-1 rounded-full transition-colors motion-reduce:transition-none ${index <= active ? 'bg-sky-400' : 'bg-white/10'}`} />)}
+                                {steps.map((step, index) => <span key={step.title} className={`h-1 flex-1 rounded-full transition-colors motion-reduce:transition-none ${index <= active ? 'bg-accent-400' : 'bg-white/10'}`} />)}
                             </div>
-                            <p className="text-[11px] font-semibold uppercase tracking-widest text-sky-300">0{active + 1} / 04</p>
+                            <p className="text-[11px] font-semibold uppercase tracking-widest text-accent-300">0{active + 1} / 04</p>
                             <h3 className="mt-3 font-display text-2xl font-semibold text-white">{steps[active].title}</h3>
                             <p className="mt-3 text-sm leading-relaxed text-slate-400">{steps[active].body}</p>
                             <div className="mt-8 min-h-[205px]">

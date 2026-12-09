@@ -7,7 +7,7 @@ import { useI18n } from '../../context/I18nContext';
 
 const TAG_TONE = {
     publish: 'text-emerald-300',
-    catalog: 'text-sky-300',
+    catalog: 'text-accent-300',
     sheet: 'text-amber-300',
     source: 'text-violet-300',
 };
@@ -67,8 +67,8 @@ export default function IntegrationLogos() {
                                 aria-pressed={group === id}
                                 aria-controls="sph-integration-options"
                                 onClick={() => setGroup(id)}
-                                className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-300 ${
-                                    group === id ? 'bg-[#292b3b] text-white' : 'text-slate-400 hover:text-white'
+                                className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-300 ${
+                                    group === id ? 'bg-[#1e293b] text-white' : 'text-slate-400 hover:text-white'
                                 }`}
                             >
                                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -92,14 +92,14 @@ export default function IntegrationLogos() {
                                     aria-pressed={active}
                                     aria-controls="sph-integration-detail"
                                     onClick={() => setSelection((current) => ({ ...current, [group]: item.name }))}
-                                    className={`sph-integration-tile relative flex min-w-0 flex-col items-start gap-4 rounded-xl border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-300 ${
-                                        active ? 'border-indigo-400/60 bg-indigo-400/10' : 'border-white/10 bg-[#15171e] hover:border-white/25 hover:bg-white/5'
+                                    className={`sph-integration-tile relative flex min-w-0 flex-col items-start gap-4 rounded-xl border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-300 ${
+                                        active ? 'border-accent-400/60 bg-accent-400/10' : 'border-white/10 bg-[#0f172a] hover:border-white/25 hover:bg-white/5'
                                     }`}
                                 >
-                                    <span className={`grid h-10 w-10 place-items-center rounded-lg text-lg font-semibold ${active ? 'bg-indigo-400/20 text-indigo-200' : 'bg-white/5 text-slate-300'}`} aria-hidden="true">
+                                    <span className={`grid h-10 w-10 place-items-center rounded-lg text-lg font-semibold ${active ? 'bg-accent-400/20 text-accent-200' : 'bg-white/5 text-slate-300'}`} aria-hidden="true">
                                         {item.name.charAt(0)}
                                     </span>
-                                    {active && <Check className="absolute right-3 top-3 h-4 w-4 text-indigo-300" aria-hidden="true" />}
+                                    {active && <Check className="absolute right-3 top-3 h-4 w-4 text-accent-300" aria-hidden="true" />}
                                     <span className="flex min-w-0 flex-col gap-1">
                                         <span className="font-display text-sm font-semibold text-slate-100">{item.name}</span>
                                         <span className={`text-xs ${TAG_TONE[item.tag]}`}>{tagLabel(item.tag)}</span>
@@ -120,7 +120,7 @@ export default function IntegrationLogos() {
                             transition={{ duration: reduce ? 0 : 0.16 }}
                             className="flex items-start gap-3 sm:gap-5"
                         >
-                            <ArrowRight className="mt-1 h-5 w-5 shrink-0 text-indigo-300" aria-hidden="true" />
+                            <ArrowRight className="mt-1 h-5 w-5 shrink-0 text-accent-300" aria-hidden="true" />
                             <div>
                                 <h3 className="font-display text-base font-semibold text-white">{selected.name}</h3>
                                 <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">

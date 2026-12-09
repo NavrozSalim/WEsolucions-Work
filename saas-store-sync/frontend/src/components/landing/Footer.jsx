@@ -51,7 +51,7 @@ export default function Footer() {
     ];
 
     return (
-        <footer className="border-t border-white/10 bg-[#070b14]">
+        <footer className="border-t border-white/10 bg-[#020617]">
             <Container className="py-14">
                 <div className="grid gap-10 lg:grid-cols-[1.4fr_repeat(3,1fr)]">
                     <div className="max-w-xs">

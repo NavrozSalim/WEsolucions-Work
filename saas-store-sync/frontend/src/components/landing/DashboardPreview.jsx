@@ -17,7 +17,7 @@ const HEALTH_FALLBACK = ['Reverb', 'Bunnings', 'MyDeal', 'Temu'];
 const STATUS_TONE = {
     healthy: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300',
     pending: 'border-amber-400/30 bg-amber-400/10 text-amber-300',
-    syncing: 'border-sky-400/30 bg-sky-400/10 text-sky-300',
+    syncing: 'border-accent-400/30 bg-accent-400/10 text-accent-300',
     attention: 'border-rose-400/30 bg-rose-400/10 text-rose-300',
 };
 
@@ -106,7 +106,7 @@ export default function DashboardPreview({ supplier: supplierProp, store: storeP
         { label: t('landing.sync.needsAttention'), value: '3', icon: AlertTriangle, tone: 'text-rose-300' },
         { label: t('landing.sync.pending'), value: phase === 'done' ? '17' : '18', icon: Clock3, tone: 'text-amber-300' },
         { label: t('landing.sync.outOfStock'), value: '6', icon: PackageX, tone: 'text-amber-300' },
-        { label: t('landing.sync.activeListings'), value: '1,240', icon: Package, tone: 'text-sky-300' },
+        { label: t('landing.sync.activeListings'), value: '1,240', icon: Package, tone: 'text-accent-300' },
     ];
     const progress = progressFor(phase);
     const statusLabel = {
@@ -122,7 +122,7 @@ export default function DashboardPreview({ supplier: supplierProp, store: storeP
             onMouseMove={onMove}
             onMouseLeave={() => setTilt('perspective(900px) rotateX(0deg) rotateY(0deg)')}
             style={{ transform: tiltEnabled && !reduce ? tilt : 'none' }}
-            className={`sph-dashboard overflow-hidden rounded-2xl border border-sky-400/20 bg-[#121a2b]/95 shadow-2xl transition-transform duration-200 ease-out will-change-transform ${
+            className={`sph-dashboard overflow-hidden rounded-2xl border border-accent-400/20 bg-[#0f172a]/95 shadow-2xl transition-transform duration-200 ease-out will-change-transform ${
                 hot ? 'spl-shimmer-border' : ''
             }`}
         >
@@ -154,7 +154,7 @@ export default function DashboardPreview({ supplier: supplierProp, store: storeP
                 <div className="mt-4 grid gap-3 lg:grid-cols-5">
                     <div className="rounded-xl border border-white/10 bg-slate-900/45 p-4 lg:col-span-3">
                         <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-                            <Activity className="h-4 w-4 text-sky-300" /> {t('landing.sync.recent')}
+                            <Activity className="h-4 w-4 text-accent-300" /> {t('landing.sync.recent')}
                         </div>
                         <ul className="mt-3 space-y-2">
                             <AnimatePresence initial={false}>
@@ -209,11 +209,11 @@ export default function DashboardPreview({ supplier: supplierProp, store: storeP
                             </div>
                             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                                 <div
-                                    className="h-full rounded-full bg-linear-to-r from-sky-400 to-emerald-400 transition-[width] duration-700 ease-out"
+                                    className="h-full rounded-full bg-linear-to-r from-accent-400 to-emerald-400 transition-[width] duration-700 ease-out"
                                     style={{ width: `${progress}%` }}
                                 />
                             </div>
-                            <p className="mt-2 text-[11px] text-sky-300">{t(`landing.sync.${phase}`)}</p>
+                            <p className="mt-2 text-[11px] text-accent-300">{t(`landing.sync.${phase}`)}</p>
                         </div>
                     </div>
                 </div>
