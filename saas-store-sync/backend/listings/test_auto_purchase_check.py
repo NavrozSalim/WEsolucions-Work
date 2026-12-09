@@ -133,6 +133,39 @@ class PurchaseCheckTests(TestCase):
         self.assertEqual(check.lines_json[0]['sku'], 'COW-75749804-SP38881-New')
 
     @mock.patch(LIVE, return_value=live('20.99', 5))
+    def test_listing_without_catalog_mapping_finds_product_by_vendor_id(self, _live):
+        from listings.models import StoreListing
+
+        Product.objects.create(
+            vendor=self.amazon, vendor_sku='B0LIST0001', owner=self.user,
+            vendor_url='https://www.amazon.com.au/dp/B0LIST0001',
+        )
+        StoreListing.objects.create(
+            store=self.store, external_variant_key='LST-1', sku='LST-1', title='Listed',
+            vendor_id='B0LIST0001', source_vendor_code='amazonau',
+        )
+        check = check_order(self._order([self.line('LST-1', 3848)]))
+        self.assertEqual(check.status, 'buyable')
+        ln = check.lines_json[0]
+        self.assertEqual((ln['sku'], ln['vendor_id'], ln['mapping_id']), ('LST-1', 'B0LIST0001', None))
+
+    @mock.patch(LIVE, return_value=live('20.99', 5))
+    def test_listing_product_of_another_organization_is_not_used(self, _live):
+        from listings.models import StoreListing
+
+        other = User.objects.create_user(username='oth', email='oth@example.com', password='pass12345')
+        Product.objects.create(
+            vendor=self.amazon, vendor_sku='B0LIST0002', owner=other,
+            vendor_url='https://www.amazon.com.au/dp/B0LIST0002',
+        )
+        StoreListing.objects.create(
+            store=self.store, external_variant_key='LST-2', sku='LST-2', vendor_id='B0LIST0002',
+            source_vendor_code='amazonau',
+        )
+        check = check_order(self._order([self.line('LST-2', 3848)]))
+        self.assertEqual(check.lines_json[0]['result'], 'not_mapped')
+
+    @mock.patch(LIVE, return_value=live('20.99', 5))
     def test_line_without_sku_uses_listing_matched_by_title(self, _live):
         from listings.models import StoreListing
 

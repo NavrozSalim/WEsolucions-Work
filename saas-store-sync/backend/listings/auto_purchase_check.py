@@ -42,6 +42,7 @@ import random
 import time
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.db.models import Q
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,45 @@ def find_catalog_mapping(store, sku: str):
             pm = qs.filter(**lookup).first()
             if pm is not None and pm.product_id:
                 return pm
+    return None
+
+
+def find_product_via_listing(store, candidates: list[str]):
+    """Catalog product for a store listing that has no catalog mapping row.
+
+    A store can have listings (pushed to the marketplace) without ``ProductMapping`` rows.
+    The listing carries the source vendor code and Vendor ID (for Costway SKUs the Vendor ID is
+    also embedded in ``COW-{item}-{vendorId}-New``), which identify the product among the
+    products owned by the store's organization.
+    """
+    from listings.models import StoreListing
+    from products.models import Product
+    from scrapers.costway_au_ingest import costway_vendor_id_from_listing_sku
+    from users.org_scope import organization_user_ids
+
+    owner_ids = organization_user_ids(store.user) if store.user_id else []
+    if not owner_ids:
+        return None
+    for candidate in candidates:
+        listing = (
+            StoreListing.objects.filter(store=store)
+            .filter(Q(sku__iexact=candidate) | Q(external_variant_key__iexact=candidate))
+            .first()
+        )
+        if listing is None:
+            continue
+        vendor_id = (listing.vendor_id or '').strip() or costway_vendor_id_from_listing_sku(candidate)
+        vendor_code = (listing.source_vendor_code or '').strip()
+        if not vendor_id:
+            continue
+        products = Product.objects.filter(owner_id__in=owner_ids, vendor_sku__iexact=vendor_id).select_related('vendor')
+        if vendor_code:
+            products = products.filter(vendor__code__iexact=vendor_code)
+        elif candidate.upper().startswith('COW-'):
+            products = products.filter(vendor__code__icontains='costway')
+        found = list(products[:2])
+        if len(found) == 1:  # ambiguous (two products) is left for the user to map
+            return found[0]
     return None
 
 
@@ -398,14 +438,14 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
         if pm is not None:
             line['sku'] = candidate
             break
-    if pm is None:
+    product = pm.product if pm is not None else find_product_via_listing(store, candidates)
+    if product is None:
         line.update(result=LINE_NOT_MAPPED, message='SKU not found in the catalog. Map the product, then Recheck.')
         return line
-    product = pm.product
     vendor = product.vendor
     url = resolve_vendor_scrape_url(product, store) or ''
     line.update(
-        mapping_id=str(pm.id),
+        mapping_id=str(pm.id) if pm is not None else None,
         vendor_code=(vendor.code if vendor else '') or '',
         vendor_name=(vendor.name if vendor else '') or '',
         vendor_id=(product.vendor_sku or '').strip(),
