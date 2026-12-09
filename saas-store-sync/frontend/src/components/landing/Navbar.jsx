@@ -68,12 +68,6 @@ export default function Navbar() {
 
                     <div className="hidden items-center gap-3 lg:flex">
                         <LanguageSwitcher className="text-slate-200" />
-                        <Link
-                            to="/login/choose"
-                            className="rounded-lg px-3 py-2 text-sm font-semibold text-slate-200 transition-colors hover:text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-400"
-                        >
-                            {t('nav.login')}
-                        </Link>
                         <CTAButton to="/login/choose" className="px-4 py-2">
                             {t('nav.login')}
                         </CTAButton>
@@ -132,9 +126,6 @@ export default function Navbar() {
                             </nav>
                             <div className="mt-auto flex flex-col gap-3 border-t border-white/10 pt-5">
                                 <LanguageSwitcher className="text-slate-200" />
-                                <CTAButton variant="secondary" to="/login/choose" onClick={() => setOpen(false)}>
-                                    {t('nav.login')}
-                                </CTAButton>
                                 <CTAButton to="/login/choose" onClick={() => setOpen(false)}>
                                     {t('nav.login')}
                                 </CTAButton>

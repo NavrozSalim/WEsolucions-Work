@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays } from 'lucide-react';
+import { CalendarDays } from 'lucide-react';
 import { CTAButton, Container, GridBackground, Reveal, Section } from './primitives';
 import { SALES_MAILTO } from './landingContent';
 import { useI18n } from '../../context/I18nContext';
@@ -20,10 +20,7 @@ export default function FinalCTA() {
                                 {t('landing.finalCta.body')}
                             </p>
                             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                                <CTAButton to="/login/choose">
-                                    {t('nav.login')} <ArrowRight className="h-4 w-4" />
-                                </CTAButton>
-                                <CTAButton variant="secondary" href={SALES_MAILTO}>
+                                <CTAButton href={SALES_MAILTO}>
                                     <CalendarDays className="h-4 w-4" /> {t('landing.ctaSecondary')}
                                 </CTAButton>
                             </div>

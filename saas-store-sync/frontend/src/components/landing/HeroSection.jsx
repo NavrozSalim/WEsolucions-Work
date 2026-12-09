@@ -34,8 +34,7 @@ export default function HeroSection() {
                     <h1>{t('landing.modern.title')}<br /><span>{t('landing.modern.titleAccent')}</span></h1>
                     <p className="sph-hero-description">{t('landing.subhead')}</p>
                     <div className="sph-hero-actions">
-                        <CTAButton to="/login/choose">{t('nav.login')}<ArrowRight size={17} /></CTAButton>
-                        <CTAButton variant="secondary" href="#how-it-works"><Play size={15} />{t('landing.modern.explore')}</CTAButton>
+                        <CTAButton href="#how-it-works"><Play size={15} />{t('landing.modern.explore')}</CTAButton>
                     </div>
                 </motion.div>
                 <motion.div className="sph-product-frame" initial={reduce ? false : { opacity: 0, y: 35 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, delay: 0.15 }}>

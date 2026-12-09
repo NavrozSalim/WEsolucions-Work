@@ -79,9 +79,6 @@ export default function Footer() {
                 <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-6 sm:flex-row">
                     <p className="text-sm text-slate-500">{t('landing.footer.rights')}</p>
                     <div className="flex items-center gap-5">
-                        <Link to="/login/choose" className="text-sm text-slate-400 transition-colors hover:text-white">
-                            {t('nav.login')}
-                        </Link>
                         <a href="#top" className="text-sm text-slate-400 transition-colors hover:text-white">
                             {t('landing.footer.backToTop')}
                         </a>
