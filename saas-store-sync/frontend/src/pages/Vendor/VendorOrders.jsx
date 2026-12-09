@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
@@ -14,6 +14,10 @@ function addressLines(address) {
     if (!address) return [];
     const cityLine = [address.city, address.state, address.postcode].filter(Boolean).join(' ');
     return [address.company, address.line1, address.line2, cityLine, address.country].filter(Boolean);
+}
+
+function statusLabel(value) {
+    return String(value || '').replace(/_/g, ' ');
 }
 
 function OrderRow({ order, onSaved }) {
@@ -44,43 +48,70 @@ function OrderRow({ order, onSaved }) {
         }
     }
 
+    const date = new Date(order.ordered_at);
+    const savedTracking = order.tracking[0];
+    const toggle = () => setOpen((value) => !value);
+
     return (
         <>
-            <tr className="border-t border-slate-100 dark:border-slate-800">
-                <td className="px-3 py-2">
-                    <button type="button" className="inline-flex items-center gap-1 font-mono text-xs text-sky-700 dark:text-sky-300" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+            <tr className="cursor-pointer" onClick={toggle}>
+                <td className="whitespace-nowrap">
+                    <button
+                        type="button"
+                        className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-sky-700 dark:text-sky-300"
+                        onClick={(e) => { e.stopPropagation(); toggle(); }}
+                        aria-expanded={open}
+                        aria-label={`${open ? 'Hide' : 'Show'} details for ${order.vendor_po}`}
+                    >
                         {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         {order.vendor_po}
                     </button>
                 </td>
-                <td className="px-3 py-2">{new Date(order.ordered_at).toLocaleString()}</td>
-                <td className="px-3 py-2">{customerLabel(customer)}</td>
-                <td className="px-3 py-2">
+                <td className="whitespace-nowrap">
+                    <p>{date.toLocaleDateString()}</p>
+                    <p className="text-xs text-slate-500">{date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                </td>
+                <td className="whitespace-nowrap">
+                    <p>{customerLabel(customer)}</p>
+                    <p className="text-xs text-slate-500">{order.store.name}</p>
+                </td>
+                <td className="min-w-[14rem]">
                     {order.items.map((item, index) => (
-                        <div key={`${item.sku}-${index}`} className="mb-2">
-                            <p>{item.title || item.sku} × {item.quantity}</p>
-                            <p className="text-xs text-slate-500">SKU: {item.sku} · Vendor ID: {item.vendor_id}</p>
+                        <div key={`${item.sku}-${index}`} className={index ? 'mt-2' : ''}>
+                            <p className="line-clamp-2">
+                                {item.title || item.sku}
+                                <span className="ml-1 font-medium text-slate-500">× {item.quantity}</span>
+                            </p>
+                            <p className="text-xs text-slate-500">SKU {item.sku} · Vendor ID {item.vendor_id || '—'}</p>
                         </div>
                     ))}
                 </td>
-                <td className="px-3 py-2">{order.store.name}</td>
-                <td className="px-3 py-2">{order.status}<p className="text-xs text-slate-500">{order.shipping_status}</p></td>
-                <td className="px-3 py-2 align-top">
-                    <Input label="Tracking number" value={trackingNumber} onChange={(e) => setTrackingNumber(e.target.value)} />
-                    <Input className="mt-2" label="Carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)} />
+                <td className="whitespace-nowrap">
+                    <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium capitalize text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        {statusLabel(order.status)}
+                    </span>
+                    {order.shipping_status && <p className="mt-1 text-xs capitalize text-slate-500">{statusLabel(order.shipping_status)}</p>}
                 </td>
-                <td className="px-3 py-2 align-top">
-                    <Input label="Vendor order number" value={vendorOrderNumber} onChange={(e) => setVendorOrderNumber(e.target.value)} />
-                    <Button className="mt-2" type="button" size="sm" disabled={saving} onClick={save}>
-                        {saving ? 'Saving…' : 'Save IDs'}
-                    </Button>
-                    {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
+                <td className="whitespace-nowrap text-xs">
+                    {order.vendor_order_number || savedTracking ? (
+                        <>
+                            {order.vendor_order_number && <p><span className="text-slate-500">Order </span><span className="font-mono">{order.vendor_order_number}</span></p>}
+                            {savedTracking && (
+                                <p>
+                                    <span className="text-slate-500">Tracking </span><span className="font-mono">{savedTracking.number}</span>
+                                    {savedTracking.carrier && <span className="text-slate-500"> · {savedTracking.carrier}</span>}
+                                </p>
+                            )}
+                        </>
+                    ) : <span className="text-slate-400">Not added yet</span>}
                 </td>
             </tr>
             {open && (
-                <tr className="bg-slate-50 dark:bg-slate-950/40">
-                    <td colSpan={8} className="px-4 py-3">
-                        <div className="grid gap-4 sm:grid-cols-2">
+                <tr className="bg-slate-50 hover:bg-slate-50 dark:bg-slate-950/40 dark:hover:bg-slate-950/40">
+                    <td colSpan={6} className="!p-0">
+                        {/* Pinned to the visible width so the panel never scrolls off with a wide table. */}
+                        <div className="@container sticky left-0 px-4 py-4" style={{ width: 'var(--vendor-orders-width, 100%)' }}>
+                        <div className="grid gap-6 @2xl:grid-cols-2 @5xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.6fr)]">
                             <div>
                                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Customer</p>
                                 <p className="mt-1 font-medium">{customerLabel(customer)}</p>
@@ -90,8 +121,23 @@ function OrderRow({ order, onSaved }) {
                             </div>
                             <div>
                                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Shipping address</p>
-                                {lines.length ? lines.map((line) => <p key={line} className="text-sm">{line}</p>) : <p className="text-sm text-slate-500">No shipping address.</p>}
+                                <div className="mt-1">
+                                    {lines.length ? lines.map((line) => <p key={line} className="text-sm">{line}</p>) : <p className="text-sm text-slate-500">No shipping address.</p>}
+                                </div>
                             </div>
+                            <form onSubmit={save} className="@2xl:col-span-2 @5xl:col-span-1">
+                                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Fulfilment</p>
+                                <div className="mt-2 grid gap-3 @xl:grid-cols-3">
+                                    <Input label="Vendor order number" value={vendorOrderNumber} onChange={(e) => setVendorOrderNumber(e.target.value)} />
+                                    <Input label="Tracking number" value={trackingNumber} onChange={(e) => setTrackingNumber(e.target.value)} />
+                                    <Input label="Carrier" value={carrier} placeholder="e.g. AusPost" onChange={(e) => setCarrier(e.target.value)} />
+                                </div>
+                                <div className="mt-3 flex items-center gap-3">
+                                    <Button type="submit" size="sm" disabled={saving}>{saving ? 'Saving…' : 'Save IDs'}</Button>
+                                    {error && <p className="text-xs text-rose-600">{error}</p>}
+                                </div>
+                            </form>
+                        </div>
                         </div>
                     </td>
                 </tr>
@@ -113,6 +159,14 @@ export default function VendorOrders() {
         finally { setLoading(false); }
     }, [page]);
     useEffect(() => { load(); }, [load]);
+    const scroller = useRef(null);
+    useEffect(() => {
+        const el = scroller.current;
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(() => el.style.setProperty('--vendor-orders-width', `${el.clientWidth}px`));
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
 
     function replaceOrder(saved) {
         setData((current) => ({
@@ -125,20 +179,20 @@ export default function VendorOrders() {
         <div className="space-y-6">
             <PageHeader
                 title="Order management"
-                description={`${user?.vendor_name || 'Vendor'} · Open an order for the customer and address. Type the vendor order number and tracking, then save.`}
+                description={`${user?.vendor_name || 'Vendor'} · Click an order to see the customer and address, and to save your order number and tracking.`}
                 actions={<Button variant="secondary" onClick={load} disabled={loading}>Refresh</Button>}
             />
             {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
-            <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+            <div ref={scroller} className="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
                 <table className="table-base">
                     <thead>
-                        <tr>
-                            <th>Vendor PO</th><th>Ordered date</th><th>Customer</th><th>Items</th><th>Store</th><th>Status</th><th>Tracking</th><th>Vendor order number</th>
+                        <tr className="[&>th]:whitespace-nowrap">
+                            <th>Vendor PO</th><th>Ordered</th><th>Customer / store</th><th>Items</th><th>Status</th><th>Order no. / tracking</th>
                         </tr>
                     </thead>
                     <tbody>
                         {(data.results || []).map((order) => <OrderRow key={order.id} order={order} onSaved={replaceOrder} />)}
-                        {!data.results?.length && <tr><td colSpan={8}>{loading ? 'Loading orders…' : 'No orders for your vendor yet.'}</td></tr>}
+                        {!data.results?.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">{loading ? 'Loading orders…' : 'No orders for your vendor yet.'}</td></tr>}
                     </tbody>
                 </table>
             </div>
