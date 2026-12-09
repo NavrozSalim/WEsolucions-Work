@@ -154,7 +154,7 @@ def find_product_via_listing(store, candidates: list[str]):
     """
     from listings.models import StoreListing
     from products.models import Product
-    from scrapers.costway_au_ingest import costway_vendor_id_from_listing_sku
+    from scrapers.costway_au_ingest import costway_pair_from_listing_sku, costway_vendor_id_from_listing_sku
     from users.org_scope import organization_user_ids
 
     owner_ids = organization_user_ids(store.user) if store.user_id else []
@@ -168,18 +168,26 @@ def find_product_via_listing(store, candidates: list[str]):
         )
         if listing is None:
             continue
-        vendor_id = (listing.vendor_id or '').strip() or costway_vendor_id_from_listing_sku(candidate)
         vendor_code = (listing.source_vendor_code or '').strip()
-        if not vendor_id:
-            continue
-        products = Product.objects.filter(owner_id__in=owner_ids, vendor_sku__iexact=vendor_id).select_related('vendor')
+        # Costway is saved either as the bare SKU (SP38881) or Item NO.-SKU (75749804-SP38881).
+        vendor_ids: list[str] = []
+        for value in (
+            listing.vendor_id,
+            costway_vendor_id_from_listing_sku(candidate),
+            costway_pair_from_listing_sku(candidate),
+        ):
+            value = (value or '').strip()
+            if value and value.lower() not in {v.lower() for v in vendor_ids}:
+                vendor_ids.append(value)
+        base = Product.objects.filter(owner_id__in=owner_ids).select_related('vendor')
         if vendor_code:
-            products = products.filter(vendor__code__iexact=vendor_code)
+            base = base.filter(vendor__code__iexact=vendor_code)
         elif candidate.upper().startswith('COW-'):
-            products = products.filter(vendor__code__icontains='costway')
-        found = list(products[:2])
-        if len(found) == 1:  # ambiguous (two products) is left for the user to map
-            return found[0]
+            base = base.filter(vendor__code__icontains='costway')
+        for vendor_id in vendor_ids:
+            found = list(base.filter(vendor_sku__iexact=vendor_id)[:2])
+            if len(found) == 1:  # ambiguous (two products) is left for the user to map
+                return found[0]
     return None
 
 

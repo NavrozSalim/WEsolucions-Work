@@ -149,6 +149,20 @@ class PurchaseCheckTests(TestCase):
         ln = check.lines_json[0]
         self.assertEqual((ln['sku'], ln['vendor_id'], ln['mapping_id']), ('LST-1', 'B0LIST0001', None))
 
+    def test_costway_listing_with_item_pair_finds_bare_sku_product(self):
+        from listings.auto_purchase_check import find_product_via_listing
+        from listings.models import StoreListing
+
+        product = Product.objects.create(
+            vendor=self.costway, vendor_sku='SP38881', owner=self.user,
+            vendor_url='http://au.costway.com/hoop.html',
+        )
+        StoreListing.objects.create(
+            store=self.store, external_variant_key='COW-75749804-SP38881-New', sku='COW-75749804-SP38881-New',
+            vendor_id='75749804-SP38881', source_vendor_code='costwayau',
+        )
+        self.assertEqual(find_product_via_listing(self.store, ['COW-75749804-SP38881-New']), product)
+
     @mock.patch(LIVE, return_value=live('20.99', 5))
     def test_listing_product_of_another_organization_is_not_used(self, _live):
         from listings.models import StoreListing
