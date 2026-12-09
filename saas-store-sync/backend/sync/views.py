@@ -1,4 +1,6 @@
+from django.http import Http404
 from django.shortcuts import get_object_or_404
+from core.job_registry import register_job, job_belongs_to_store
 from rest_framework import viewsets, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -135,7 +137,7 @@ class TriggerManualUpdateView(APIView):
         return Response(
             {
                 "message": msg,
-                "job_id": async_result.id,
+                "job_id": register_job(async_result.id, store.pk),
                 "status": "queued",
             },
             status=status.HTTP_202_ACCEPTED,
@@ -151,6 +153,8 @@ class SyncJobStatusView(APIView):
         from celery.result import AsyncResult
 
         get_object_or_404(Store, id=store_pk, user=request.user)
+        if not job_belongs_to_store(job_id, store_pk):
+            raise Http404
         result = AsyncResult(job_id)
         data = {
             "job_id": job_id,

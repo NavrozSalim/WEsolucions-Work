@@ -53,11 +53,17 @@ class LoginView(FailedLoginThrottleMixin, APIView):
         })
 
 
-class RegisterView(generics.CreateAPIView):
-    queryset = User.objects.all()
+class RegisterView(APIView):
+    """Legacy open registration is retired: it skipped email verification and password rules.
+    Accounts are created through /auth/super-user/signup/ + verify-otp."""
     permission_classes = (AllowAny,)
     throttle_classes = [AnonRateThrottle]
-    serializer_class = UserSerializer
+
+    def post(self, request):
+        return Response(
+            {'detail': 'This signup endpoint is retired. Use the verified Super User signup.'},
+            status=status.HTTP_410_GONE,
+        )
 
 class UserProfileView(APIView):
     permission_classes = (IsAuthenticated,)
@@ -183,11 +189,15 @@ class GoogleCallbackView(APIView):
         else:
             allowed = [str(o).strip() for o in allowed if str(o).strip()]
         frontend_base = (origin if origin in allowed else None) or (getattr(settings, 'FRONTEND_URL', None) or os.getenv('FRONTEND_URL', 'http://localhost:3000')).rstrip('/')
-        # URL-encode tokens (JWTs contain + and / which corrupt in query strings)
-        access_enc = quote(str(refresh.access_token), safe='')
-        refresh_enc = quote(str(refresh), safe='')
+        # Tokens never travel in the URL (history, logs, Referer). The frontend
+        # swaps this single-use, short-lived code for tokens via POST.
+        from django.core.cache import cache
+        one_time = secrets.token_urlsafe(32)
+        cache.set(f'google_exchange:{one_time}', {
+            'access': str(refresh.access_token), 'refresh': str(refresh),
+        }, 60)
         next_enc = quote(next_url, safe='')
-        callback_url = f'{frontend_base}/auth/callback?access={access_enc}&refresh={refresh_enc}&next={next_enc}'
+        callback_url = f'{frontend_base}/auth/callback?code={quote(one_time, safe="")}&next={next_enc}'
         response = redirect(callback_url)
         response.delete_cookie('oauth_state', path='/api/v1/auth')
         response.delete_cookie('oauth_next', path='/api/v1/auth')
@@ -197,3 +207,19 @@ class GoogleCallbackView(APIView):
     def _frontend_url(self, path):
         base = getattr(settings, 'FRONTEND_URL', None) or os.getenv('FRONTEND_URL', 'http://localhost:3000')
         return base.rstrip('/') + (path if path.startswith('/') else '/' + path)
+
+
+class GoogleExchangeView(APIView):
+    """Swap the one-time code from the Google callback redirect for JWTs."""
+    permission_classes = (AllowAny,)
+    throttle_classes = [AnonRateThrottle]
+
+    def post(self, request):
+        from django.core.cache import cache
+        code = str(request.data.get('code') or '')
+        key = f'google_exchange:{code}'
+        tokens = cache.get(key) if code else None
+        if not tokens:
+            return Response({'detail': 'Invalid or expired code.'}, status=status.HTTP_400_BAD_REQUEST)
+        cache.delete(key)
+        return Response(tokens)

@@ -344,7 +344,12 @@ else:
         }
     }
 
+# Trust only the last N X-Forwarded-For hops (our own reverse proxy) so clients
+# cannot pick their own throttle bucket by sending the header.
+NUM_PROXIES_SETTING = int(os.getenv('NUM_PROXIES', '1'))
+
 REST_FRAMEWORK = {
+    'NUM_PROXIES': NUM_PROXIES_SETTING,
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),

@@ -52,9 +52,29 @@ class ProductMappingSerializer(serializers.ModelSerializer):
             'margin_display',
         ]
         read_only_fields = (
-            'store_price', 'store_stock', 'sync_status',
+            'store', 'store_price', 'store_stock', 'sync_status',
             'last_sync_time', 'last_scrape_time', 'scrape_error',
         )
+
+    def validate_product(self, product):
+        from users.org_scope import organization_user_ids
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if user is None or not (
+            getattr(user, 'is_superuser', False) or getattr(user, 'is_staff', False)
+            or product.owner_id in set(organization_user_ids(user))
+        ):
+            raise serializers.ValidationError('Product not found.')
+        return product
+
+    def create(self, validated_data):
+        # The store always comes from the authorised URL, never the request body.
+        from users.org_scope import get_store_for_user
+        view = self.context.get('view')
+        store_pk = getattr(view, 'kwargs', {}).get('store_pk')
+        request = self.context.get('request')
+        validated_data['store'] = get_store_for_user(request.user, store_pk)
+        return super().create(validated_data)
 
     def get_vendor_url(self, obj):
         try:

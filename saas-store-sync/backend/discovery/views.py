@@ -286,6 +286,12 @@ class DiscoveryJobListCreateView(APIView):
         too_many = limits.limit_detail(mode, len(rows))
         if too_many:
             return Response({'detail': too_many}, status=status.HTTP_400_BAD_REQUEST)
+        from .urlguard import is_allowed_url
+        if any(str(r.get('url') or '').strip() and not is_allowed_url(r.get('url')) for r in rows):
+            return Response(
+                {'detail': 'Every URL must be an Amazon or eBay product/category page.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         upload.seek(0)
         source_bytes = upload.read()
         upload.seek(0)

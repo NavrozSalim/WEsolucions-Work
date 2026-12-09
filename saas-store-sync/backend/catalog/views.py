@@ -2,6 +2,7 @@ import csv
 import io
 import logging
 import uuid
+from django.http import Http404
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.views import APIView
@@ -52,7 +53,9 @@ from catalog.mydeal_templates import (
 from users.org_scope import get_store_for_user, stores_for_user
 from products.models import Product
 from stores.models import Store
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, SAFE_METHODS
+from users.drf_permissions import HasProductPermission
+from core.job_registry import register_job, job_belongs_to_store
 from audit.utils import log_action
 from django.db.models import Count, Q, Prefetch, OuterRef, Subquery
 from stores.models import StoreVendorPriceSettings
@@ -240,9 +243,23 @@ class CatalogStoresView(APIView):
         return Response(data)
 
 
+def _csv_safe(value):
+    """Stop spreadsheet apps executing untrusted cell text as a formula."""
+    if isinstance(value, str) and value[:1] in ('=', '+', '-', '@', '\t', '\r'):
+        return "'" + value
+    return value
+
+
 class ProductMappingViewSet(viewsets.ModelViewSet):
     serializer_class = ProductMappingSerializer
     permission_classes = [IsAuthenticated]
+    required_product_permission = 'catalog'
+
+    def get_permissions(self):
+        # Reads stay open to org members; writes need the Catalog permission.
+        if self.request.method in SAFE_METHODS:
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), HasProductPermission()]
     pagination_class = CatalogProductPagination
 
     def get_throttles(self):
@@ -374,10 +391,10 @@ class ProductMappingViewSet(viewsets.ModelViewSet):
             vprice = str(pm.export_vendor_price) if pm.export_vendor_price is not None else ''
             vinventory = str(pm.export_vendor_stock) if pm.export_vendor_stock is not None else ''
             writer.writerow([
-                sku or '',
-                (pm.title or '')[:500],
-                pm.product.vendor.name if pm.product and pm.product.vendor else '',
-                pm.product.vendor_url if pm.product else '',
+                _csv_safe(sku or ''),
+                _csv_safe((pm.title or '')[:500]),
+                _csv_safe(pm.product.vendor.name if pm.product and pm.product.vendor else ''),
+                _csv_safe(pm.product.vendor_url if pm.product else ''),
                 vprice,
                 vinventory,
                 str(pm.store_price) if pm.store_price is not None else '',
@@ -410,7 +427,8 @@ class ProductMappingViewSet(viewsets.ModelViewSet):
 
 class CatalogClearView(APIView):
     """Delete all products (catalog) for a store."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasProductPermission]
+    required_product_permission = 'catalog'
 
     def delete(self, request, store_pk):
         store = get_store_for_user(request.user, store_pk)
@@ -440,7 +458,8 @@ class StoreCatalogUploadView(APIView):
     Store-scoped catalog upload. Creates CatalogUpload + CatalogUploadRow.
     Sync step applies Add/Update/Delete. Preserves raw values including 'N/A'.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasProductPermission]
+    required_product_permission = 'catalog'
     parser_classes = (MultiPartParser, FormParser)
 
     def post(self, request, store_pk):
@@ -536,7 +555,8 @@ class CatalogUploadListView(APIView):
 
 class CatalogUploadDeleteView(APIView):
     """Delete a catalog upload and all product mappings created from it."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasProductPermission]
+    required_product_permission = 'catalog'
 
     def delete(self, request, store_pk, upload_id):
         store = get_store_for_user(request.user, store_pk)
@@ -746,7 +766,7 @@ class CatalogSyncTriggerView(APIView):
                 link=catalog_scrape_task.si(str(upload.id)),
             )
             return Response({
-                "job_id": async_result.id,
+                "job_id": register_job(async_result.id, store.id),
                 "upload_id": str(upload.id),
                 "status": "queued",
                 "scrape_after_sync": True,
@@ -757,7 +777,7 @@ class CatalogSyncTriggerView(APIView):
             replace_store_catalog=bool(replace_store_catalog),
         )
         return Response({
-            "job_id": task.id,
+            "job_id": register_job(task.id, store.id),
             "upload_id": str(upload.id),
             "status": "queued",
             "replace_store_catalog": bool(replace_store_catalog),
@@ -1194,7 +1214,7 @@ class CatalogScrapeTriggerView(APIView):
                 clear_celery_scrape_state(str(store.id), root_task_id=celery_task_id)
                 raise
             return Response({
-                "job_id": celery_task_id,
+                "job_id": register_job(celery_task_id, upload.store_id),
                 "upload_id": str(upload.id),
                 "scope": "upload",
                 "status": "accepted",
@@ -1244,7 +1264,7 @@ class CatalogScrapeTriggerView(APIView):
                 clear_celery_scrape_state(str(store.id), root_task_id=celery_task_id)
                 raise
             return Response({
-                "job_id": celery_task_id,
+                "job_id": register_job(celery_task_id, upload.store_id),
                 "upload_id": str(upload.id),
                 "scope": "upload",
                 "status": "accepted",
@@ -1313,7 +1333,7 @@ class CatalogScrapeTriggerView(APIView):
                 },
             )
             return Response({
-                "job_id": celery_task_id,
+                "job_id": register_job(celery_task_id, store.id),
                 "scope": "store",
                 "status": "accepted",
                 "browser_scrape": False,
@@ -1333,7 +1353,7 @@ class CatalogScrapeTriggerView(APIView):
             clear_celery_scrape_state(str(store.id), root_task_id=celery_task_id)
             raise
         return Response({
-            "job_id": celery_task_id,
+            "job_id": register_job(celery_task_id, store.id),
             "scope": "store",
             "status": "accepted",
             "desktop_jobs": desktop_jobs_payload,
@@ -1540,7 +1560,7 @@ class CatalogUpdateTriggerView(APIView):
             )
         task = catalog_update_task.delay(str(upload.id))
         return Response({
-            "job_id": task.id,
+            "job_id": register_job(task.id, upload.store_id),
             "upload_id": str(upload.id),
             "status": "queued",
         }, status=status.HTTP_202_ACCEPTED)
@@ -1754,6 +1774,8 @@ class CatalogJobStatusView(APIView):
     def get(self, request, store_pk, job_id):
         from celery.result import AsyncResult
         store = get_store_for_user(request.user, store_pk)
+        if not job_belongs_to_store(job_id, store.id):
+            raise Http404
         result = AsyncResult(job_id)
         data = {
             "job_id": job_id,
@@ -1896,7 +1918,7 @@ class CatalogPushListingsView(APIView):
 
         return Response(
             {
-                'job_id': async_result.id,
+                'job_id': register_job(async_result.id, store.id),
                 'status': 'queued',
                 'message': 'Manual listing push queued.',
             },
@@ -2145,7 +2167,7 @@ class StoreCriticalZeroView(APIView):
                 return Response(result, status=status.HTTP_200_OK)
             return Response({'detail': detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(
-            {'job_id': async_result.id, 'status': 'queued', 'message': 'Critical zero-inventory job queued.'},
+            {'job_id': register_job(async_result.id, store.id), 'status': 'queued', 'message': 'Critical zero-inventory job queued.'},
             status=status.HTTP_202_ACCEPTED,
         )
 
@@ -2185,7 +2207,7 @@ class StoreFailedZeroInventoryView(APIView):
             return Response({'detail': detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(
             {
-                'job_id': async_result.id,
+                'job_id': register_job(async_result.id, store.id),
                 'status': 'queued',
                 'message': 'Failed-listing zero-inventory job queued.',
             },

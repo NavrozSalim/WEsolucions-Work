@@ -17,7 +17,7 @@ from .platform_views import (
     PlatformUserListView,
 )
 from .token_refresh import SafeTokenRefreshView
-from .views import GoogleCallbackView, GoogleLoginView, RegisterView, UserProfileView
+from .views import GoogleCallbackView, GoogleExchangeView, GoogleLoginView, RegisterView, UserProfileView
 
 urlpatterns = [
     path('register/', RegisterView.as_view(), name='auth_register'),
@@ -39,5 +39,6 @@ urlpatterns = [
     # Backward-compatible alias for older frontend links still pointing to /google/next.
     path('google/next', GoogleLoginView.as_view(), name='auth_google_next'),
     path('google/next/', GoogleLoginView.as_view(), name='auth_google_next_slash'),
+    path('google/exchange/', GoogleExchangeView.as_view(), name='auth_google_exchange'),
     path('google/callback/', GoogleCallbackView.as_view(), name='auth_google_callback'),
 ]

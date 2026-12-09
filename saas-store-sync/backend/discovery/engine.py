@@ -171,6 +171,9 @@ def _fetch(url: str, session: requests.Session | None = None) -> str:
 
 
 def _fetch_once(url: str, session: requests.Session | None = None) -> str:
+    from .urlguard import is_allowed_url
+    if not is_allowed_url(url):
+        raise requests.RequestException('Blocked non-marketplace URL.')
     client = session or requests
     headers = {
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -180,7 +183,15 @@ def _fetch_once(url: str, session: requests.Session | None = None) -> str:
         headers['User-Agent'] = _UA
         headers['Accept-Language'] = 'en-US,en;q=0.9'
     try:
-        response = client.get(url, timeout=FETCH_TIMEOUT, headers=headers, allow_redirects=True)
+        response = client.get(url, timeout=FETCH_TIMEOUT, headers=headers, allow_redirects=False)
+        for _hop in range(5):
+            if getattr(response, 'is_redirect', False) is not True:
+                break
+            target = requests.compat.urljoin(url, response.headers.get('Location', ''))
+            if not is_allowed_url(target):
+                raise requests.RequestException('Blocked redirect to non-marketplace URL.')
+            url = target
+            response = client.get(url, timeout=FETCH_TIMEOUT, headers=headers, allow_redirects=False)
         response.raise_for_status()
     except requests.RequestException:
         raise
