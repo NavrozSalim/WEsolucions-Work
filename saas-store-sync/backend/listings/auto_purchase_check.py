@@ -151,6 +151,7 @@ def _line_sku_candidates(store, item: dict, session: dict) -> list[str]:
     (by variant key or title) supplies one, so the check agrees with the Source link.
     """
     raw = item.get('_raw') if isinstance(item.get('_raw'), dict) else {}
+    nested = raw.get('item') if isinstance(raw.get('item'), dict) else {}  # Lasoo: item.variantSKU etc.
     out: list[str] = []
 
     def add(value) -> None:
@@ -160,6 +161,7 @@ def _line_sku_candidates(store, item: dict, session: dict) -> list[str]:
 
     for value in (
         item.get('sku'), item.get('externalVariantKey'), item.get('externalProductKey'),
+        nested.get('variantSKU'), nested.get('externalVariantKey'), nested.get('externalProductKey'),
         raw.get('sku'), raw.get('SKU'), raw.get('sellerSku'), raw.get('variantKey'),
         raw.get('externalVariantKey'), raw.get('externalProductKey'),
     ):

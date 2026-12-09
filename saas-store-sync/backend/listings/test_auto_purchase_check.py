@@ -121,6 +121,18 @@ class PurchaseCheckTests(TestCase):
         self.assertEqual(check.status, 'buyable')
 
     @mock.patch(LIVE, return_value=live('20.99', 5))
+    def test_lasoo_nested_item_variant_sku(self, _live):
+        self._map('COW-75749804-SP38881-New')
+        line = {
+            'sku': '', 'title': 'Hoop', 'externalVariantKey': '', 'externalProductKey': '', 'quantity': 1,
+            'priceCents': 27576,
+            '_raw': {'item': {'variantSKU': 'COW-75749804-SP38881-New', 'externalVariantKey': 'COW-75749804-SP38881-New'}},
+        }
+        check = check_order(self._order([line]))
+        self.assertEqual(check.status, 'buyable')
+        self.assertEqual(check.lines_json[0]['sku'], 'COW-75749804-SP38881-New')
+
+    @mock.patch(LIVE, return_value=live('20.99', 5))
     def test_line_without_sku_uses_listing_matched_by_title(self, _live):
         from listings.models import StoreListing
 

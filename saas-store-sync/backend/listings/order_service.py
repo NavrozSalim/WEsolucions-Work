@@ -996,14 +996,19 @@ def _normalize_line_items(raw: dict) -> list:
             it.get("title"), it.get("name"), it.get("productName"),
             it.get("variantName"), it.get("description"),
         )
-        sku = _first(it.get("sku"), it.get("SKU"), it.get("sellerSku"))
+        # Lasoo Connect nests the keys under ``item`` (variantSKU / externalVariantKey / externalProductKey).
+        nested_item = it.get("item") if isinstance(it.get("item"), dict) else {}
+        sku = _first(
+            it.get("sku"), it.get("SKU"), it.get("sellerSku"),
+            nested_item.get("variantSKU"), nested_item.get("sku"),
+        )
         variant_key = _first(
             it.get("externalVariantKey"), it.get("variantKey"),
-            it.get("external_variant_key"), sku,
+            it.get("external_variant_key"), nested_item.get("externalVariantKey"), sku,
         )
         product_key = _first(
             it.get("externalProductKey"), it.get("productKey"),
-            it.get("external_product_key"),
+            it.get("external_product_key"), nested_item.get("externalProductKey"),
         )
         qty = it.get("quantity") if it.get("quantity") is not None else it.get("qty")
         try:
@@ -1213,10 +1218,14 @@ def _match_listing_for_line_item(item: dict, by_variant, by_sku, by_title):
     if not isinstance(item, dict):
         return None
     raw = item.get("_raw") if isinstance(item.get("_raw"), dict) else {}
+    nested = raw.get("item") if isinstance(raw.get("item"), dict) else {}
     for key in (
         item.get("externalVariantKey"),
         item.get("externalProductKey"),
         item.get("sku"),
+        nested.get("variantSKU"),
+        nested.get("externalVariantKey"),
+        nested.get("externalProductKey"),
         raw.get("externalVariantKey"),
         raw.get("variantKey"),
         raw.get("externalProductKey"),
