@@ -39,7 +39,7 @@ function progressFor(phase) {
     return { scrape: 32, rule: 64, push: 86, done: 100 }[phase] ?? 32;
 }
 
-export default function DashboardPreview({ supplier: supplierProp, store: storeProp, phase: phaseProp, hot = false }) {
+export default function DashboardPreview({ supplier: supplierProp, store: storeProp, phase: phaseProp, hot = false, tiltEnabled = true }) {
     const reduce = useReducedMotion();
     const { t } = useI18n();
     const controlled = phaseProp != null;
@@ -95,7 +95,7 @@ export default function DashboardPreview({ supplier: supplierProp, store: storeP
     }, [phase, supplier, store, t]);
 
     const onMove = (event) => {
-        if (reduce || !tiltRef.current) return;
+        if (reduce || !tiltEnabled || !tiltRef.current) return;
         const rect = tiltRef.current.getBoundingClientRect();
         const x = (event.clientX - rect.left) / rect.width - 0.5;
         const y = (event.clientY - rect.top) / rect.height - 0.5;
@@ -121,8 +121,8 @@ export default function DashboardPreview({ supplier: supplierProp, store: storeP
             ref={tiltRef}
             onMouseMove={onMove}
             onMouseLeave={() => setTilt('perspective(900px) rotateX(0deg) rotateY(0deg)')}
-            style={{ transform: tilt }}
-            className={`overflow-hidden rounded-2xl border border-sky-400/20 bg-[#121a2b]/95 shadow-2xl transition-transform duration-200 ease-out will-change-transform ${
+            style={{ transform: tiltEnabled && !reduce ? tilt : 'none' }}
+            className={`sph-dashboard overflow-hidden rounded-2xl border border-sky-400/20 bg-[#121a2b]/95 shadow-2xl transition-transform duration-200 ease-out will-change-transform ${
                 hot ? 'spl-shimmer-border' : ''
             }`}
         >

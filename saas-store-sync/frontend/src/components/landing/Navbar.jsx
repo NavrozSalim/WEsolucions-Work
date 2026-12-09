@@ -43,7 +43,7 @@ export default function Navbar() {
     }, [open]);
 
     return (
-        <header className="fixed inset-x-0 top-0 z-50">
+        <header className="sph-nav fixed inset-x-0 top-0 z-50">
             <div
                 className={`transition-all duration-300 ${
                     scrolled

@@ -82,7 +82,7 @@ export default function Footer() {
                         <Link to="/login/choose" className="text-sm text-slate-400 transition-colors hover:text-white">
                             {t('nav.login')}
                         </Link>
-                        <a href="#product" className="text-sm text-slate-400 transition-colors hover:text-white">
+                        <a href="#top" className="text-sm text-slate-400 transition-colors hover:text-white">
                             {t('landing.footer.backToTop')}
                         </a>
                     </div>

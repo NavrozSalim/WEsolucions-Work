@@ -8,7 +8,7 @@ export function Container({ className = '', children }) {
 // Section wrapper with an id anchor and consistent vertical rhythm.
 export function Section({ id, className = '', children }) {
     return (
-        <section id={id} className={`relative scroll-mt-24 py-20 sm:py-24 ${className}`}>
+        <section id={id} className={`sph-section relative scroll-mt-24 py-20 sm:py-24 ${className}`}>
             {children}
         </section>
     );
@@ -17,7 +17,7 @@ export function Section({ id, className = '', children }) {
 export function Eyebrow({ children, className = '' }) {
     return (
         <span
-            className={`inline-flex items-center gap-2 rounded-full border border-sky-400/25 bg-sky-400/10 px-3 py-1 text-xs font-medium uppercase tracking-wider text-sky-300 ${className}`}
+            className={`sph-eyebrow inline-flex items-center gap-2 rounded-full border border-sky-400/25 bg-sky-400/10 px-3 py-1 text-xs font-medium uppercase tracking-wider text-sky-300 ${className}`}
         >
             {children}
         </span>
@@ -27,7 +27,7 @@ export function Eyebrow({ children, className = '' }) {
 export function SectionHeading({ eyebrow, title, subtitle, align = 'center' }) {
     const alignment = align === 'center' ? 'text-center mx-auto' : 'text-left';
     return (
-        <div className={`max-w-2xl ${alignment}`}>
+        <div className={`sph-section-heading max-w-2xl ${alignment}`}>
             {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
             <h2 className="mt-4 font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">
                 {title}
@@ -71,17 +71,17 @@ const CTA_BASE =
 
 // Polymorphic CTA: internal route (to), anchor (href), or button (onClick).
 export function CTAButton({ variant = 'primary', to, href, onClick, className = '', children, ...rest }) {
-    const classes = `${CTA_BASE} ${CTA_VARIANTS[variant] || CTA_VARIANTS.primary} ${className}`;
+    const classes = `sph-cta sph-cta-${variant} ${CTA_BASE} ${CTA_VARIANTS[variant] || CTA_VARIANTS.primary} ${className}`;
     if (to) {
         return (
-            <Link to={to} className={classes} {...rest}>
+            <Link to={to} onClick={onClick} className={classes} {...rest}>
                 {children}
             </Link>
         );
     }
     if (href) {
         return (
-            <a href={href} className={classes} {...rest}>
+            <a href={href} onClick={onClick} className={classes} {...rest}>
                 {children}
             </a>
         );

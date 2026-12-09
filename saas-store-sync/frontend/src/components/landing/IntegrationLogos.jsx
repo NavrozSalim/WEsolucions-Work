@@ -1,64 +1,55 @@
 import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Container, GridBackground, Reveal, Section, SectionHeading } from './primitives';
+import { ArrowRight, Check, Store, Truck } from 'lucide-react';
+import { Container, Reveal, Section, SectionHeading } from './primitives';
 import { INTEGRATIONS } from './landingContent';
 import { useI18n } from '../../context/I18nContext';
 
 const TAG_TONE = {
-    publish: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300',
-    catalog: 'border-sky-400/30 bg-sky-400/10 text-sky-300',
-    sheet: 'border-amber-400/30 bg-amber-400/10 text-amber-300',
-    source: 'border-violet-400/30 bg-violet-400/10 text-violet-300',
+    publish: 'text-emerald-300',
+    catalog: 'text-sky-300',
+    sheet: 'text-amber-300',
+    source: 'text-violet-300',
 };
 
-function tickerLoop(items) {
-    const half = [];
-    while (half.length < 14) half.push(...items);
-    return [...half, ...half];
-}
-
-function Ticker({ items, selectedName, tagLabel, onSelect, reverse = false }) {
-    const loop = tickerLoop(items);
-    return (
-        <div className="spl-marquee-track relative overflow-hidden py-1 mask-[linear-gradient(to_right,transparent,#000_6%,#000_94%,transparent)]">
-            <div className={`spl-marquee ${reverse ? 'spl-marquee-reverse' : ''}`} style={{ animationDuration: '42s' }}>
-                {loop.map((item, index) => {
-                    const selected = selectedName === item.name;
-                    return (
-                        <button
-                            key={`${item.name}-${index}`}
-                            type="button"
-                            onClick={() => onSelect(item.name)}
-                            aria-pressed={selected}
-                            className={`mx-2 inline-flex items-center gap-2 rounded-full border px-4 py-2 transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                                selected ? 'border-sky-400/60 bg-sky-400/15' : 'border-white/10 bg-white/4 hover:border-white/25'
-                            }`}
-                        >
-                            <span className="font-display text-sm font-semibold text-slate-100">{item.name}</span>
-                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${TAG_TONE[item.tag]}`}>
-                                {tagLabel(item.tag)}
-                            </span>
-                        </button>
-                    );
-                })}
-            </div>
-        </div>
-    );
-}
+const SPANISH_DETAILS = {
+    Reverb: 'Conecta tu tienda, publica anuncios, actualiza precios y existencias y sincroniza pedidos.',
+    Etsy: 'Conecta tu tienda, publica anuncios, actualiza precios y existencias y sincroniza pedidos.',
+    Lasoo: 'Conecta el entorno de pruebas o producción, publica anuncios y actualiza precios y existencias.',
+    MyDeal: 'Conecta la API de vendedor, publica anuncios y actualiza precios y existencias.',
+    Bunnings: 'Conecta una clave de tienda Mirakl, publica anuncios y actualiza precios y existencias.',
+    Temu: 'Conecta la aplicación de vendedor, publica anuncios y actualiza precios y existencias.',
+    Walmart: 'Conecta tu tienda, importa el catálogo y actualiza precios y existencias tras consultar al proveedor.',
+    Sears: 'Conecta tu tienda, importa el catálogo y actualiza precios y existencias tras consultar al proveedor.',
+    Kogan: 'Conecta mediante Google Sheets. No admite la publicación completa de anuncios.',
+    Amazon: 'Fuente de proveedor. Consulta Amazon US y Amazon AU y vincula las URL de producto con las filas del catálogo.',
+    eBay: 'Fuente de proveedor. Consulta eBay US y eBay AU y vincula las URL de producto con las filas del catálogo.',
+    Vevor: 'Fuente de proveedor con seguimiento de cambios de precio y existencias.',
+    CostwayAU: 'Fuente de proveedor con seguimiento de cambios de precio y existencias.',
+    AliExpress: 'Fuente de proveedor con seguimiento de cambios de precio y existencias.',
+    HEB: 'Fuente de proveedor con seguimiento de cambios de precio y existencias.',
+};
 
 export default function IntegrationLogos() {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const reduce = useReducedMotion();
-    const [selectedName, setSelectedName] = useState(INTEGRATIONS[0].name);
-    const selected = INTEGRATIONS.find((item) => item.name === selectedName) || INTEGRATIONS[0];
-    const stores = INTEGRATIONS.filter((item) => item.group === 'store');
-    const suppliers = INTEGRATIONS.filter((item) => item.group === 'supplier');
+    const [group, setGroup] = useState('store');
+    const [selection, setSelection] = useState({
+        store: INTEGRATIONS.find((item) => item.group === 'store').name,
+        supplier: INTEGRATIONS.find((item) => item.group === 'supplier').name,
+    });
+    const items = INTEGRATIONS.filter((item) => item.group === group);
+    const selected = items.find((item) => item.name === selection[group]) || items[0];
     const tagLabel = (tag) => t(`landing.integrations.${tag}`);
+    const isSpanish = locale === 'es';
+    const categories = [
+        { id: 'store', label: isSpanish ? 'Marketplaces' : locale === 'en' ? 'Marketplaces' : t('landing.flowMarketplace'), icon: Store },
+        { id: 'supplier', label: isSpanish ? 'Proveedores' : locale === 'en' ? 'Suppliers' : t('landing.flowSupplier'), icon: Truck },
+    ];
 
     return (
-        <Section id="integrations">
-            <GridBackground />
-            <Container className="relative">
+        <Section id="integrations" className="sph-integrations">
+            <Container>
                 <Reveal>
                     <SectionHeading
                         eyebrow={t('landing.integrations.eyebrow')}
@@ -66,80 +57,79 @@ export default function IntegrationLogos() {
                         subtitle={t('landing.integrations.subtitle')}
                     />
                 </Reveal>
-            </Container>
 
-            <div className="relative mt-12 space-y-6">
-                <div>
-                    <p className="mb-3 text-center text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                        {t('landing.integrations.sellOn')}
-                    </p>
-                    {reduce ? (
-                        <Container>
-                            <div className="flex flex-wrap justify-center gap-2">
-                                {stores.map((item) => (
-                                    <button
-                                        key={item.name}
-                                        type="button"
-                                        onClick={() => setSelectedName(item.name)}
-                                        className="rounded-full border border-white/10 bg-white/4 px-4 py-2 text-sm font-semibold text-slate-100"
-                                    >
-                                        {item.name}
-                                    </button>
-                                ))}
-                            </div>
-                        </Container>
-                    ) : (
-                        <Ticker items={stores} selectedName={selectedName} tagLabel={tagLabel} onSelect={setSelectedName} />
-                    )}
+                <div className="mt-9 flex justify-center" role="group" aria-label={t('nav.integrations')}>
+                    <div className="inline-flex max-w-full gap-1 rounded-xl border border-white/10 bg-white/3 p-1">
+                        {categories.map(({ id, label, icon: Icon }) => (
+                            <button
+                                key={id}
+                                type="button"
+                                aria-pressed={group === id}
+                                aria-controls="sph-integration-options"
+                                onClick={() => setGroup(id)}
+                                className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-300 ${
+                                    group === id ? 'bg-[#292b3b] text-white' : 'text-slate-400 hover:text-white'
+                                }`}
+                            >
+                                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                {label}
+                            </button>
+                        ))}
+                    </div>
                 </div>
-                <div>
-                    <p className="mb-3 text-center text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                        {t('landing.integrations.sourceFrom')}
-                    </p>
-                    {reduce ? (
-                        <Container>
-                            <div className="flex flex-wrap justify-center gap-2">
-                                {suppliers.map((item) => (
-                                    <button
-                                        key={item.name}
-                                        type="button"
-                                        onClick={() => setSelectedName(item.name)}
-                                        className="rounded-full border border-white/10 bg-white/4 px-4 py-2 text-sm font-semibold text-slate-100"
-                                    >
-                                        {item.name}
-                                    </button>
-                                ))}
-                            </div>
-                        </Container>
-                    ) : (
-                        <Ticker
-                            items={suppliers}
-                            selectedName={selectedName}
-                            tagLabel={tagLabel}
-                            onSelect={setSelectedName}
-                            reverse
-                        />
-                    )}
-                </div>
-            </div>
 
-            <Container className="relative">
-                <AnimatePresence mode="wait">
-                    <motion.div
-                        key={selected.name}
-                        initial={reduce ? false : { opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={reduce ? {} : { opacity: 0, y: -8 }}
-                        transition={{ duration: 0.22 }}
-                        className="mx-auto mt-8 max-w-xl rounded-2xl border border-white/10 bg-[#0b1120] px-6 py-5 text-center"
-                    >
-                        <span className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-medium ${TAG_TONE[selected.tag]}`}>
-                            {tagLabel(selected.tag)}
-                        </span>
-                        <h3 className="mt-3 font-display text-2xl font-semibold text-white">{selected.name}</h3>
-                        <p className="mt-2 text-sm leading-relaxed text-slate-400">{selected.detail}</p>
-                    </motion.div>
-                </AnimatePresence>
+                <div id="sph-integration-options" className="mt-6">
+                    <p className="mb-4 text-center text-xs font-medium text-slate-400">
+                        {t(`landing.integrations.${group === 'store' ? 'sellOn' : 'sourceFrom'}`)}
+                    </p>
+                    <div className="sph-integration-grid grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                        {items.map((item) => {
+                            const active = selected.name === item.name;
+                            return (
+                                <button
+                                    key={item.name}
+                                    type="button"
+                                    aria-pressed={active}
+                                    aria-controls="sph-integration-detail"
+                                    onClick={() => setSelection((current) => ({ ...current, [group]: item.name }))}
+                                    className={`sph-integration-tile relative flex min-w-0 flex-col items-start gap-4 rounded-xl border p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-300 ${
+                                        active ? 'border-indigo-400/60 bg-indigo-400/10' : 'border-white/10 bg-[#15171e] hover:border-white/25 hover:bg-white/5'
+                                    }`}
+                                >
+                                    <span className={`grid h-10 w-10 place-items-center rounded-lg text-lg font-semibold ${active ? 'bg-indigo-400/20 text-indigo-200' : 'bg-white/5 text-slate-300'}`} aria-hidden="true">
+                                        {item.name.charAt(0)}
+                                    </span>
+                                    {active && <Check className="absolute right-3 top-3 h-4 w-4 text-indigo-300" aria-hidden="true" />}
+                                    <span className="flex min-w-0 flex-col gap-1">
+                                        <span className="font-display text-sm font-semibold text-slate-100">{item.name}</span>
+                                        <span className={`text-xs ${TAG_TONE[item.tag]}`}>{tagLabel(item.tag)}</span>
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                <div id="sph-integration-detail" className="mt-6 min-h-28 border-t border-white/10 pt-6" aria-live="polite" aria-atomic="true">
+                    <AnimatePresence mode="wait" initial={false}>
+                        <motion.div
+                            key={selected.name}
+                            initial={reduce ? false : { opacity: 0, y: 5 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reduce ? {} : { opacity: 0, y: -5 }}
+                            transition={{ duration: reduce ? 0 : 0.16 }}
+                            className="flex items-start gap-3 sm:gap-5"
+                        >
+                            <ArrowRight className="mt-1 h-5 w-5 shrink-0 text-indigo-300" aria-hidden="true" />
+                            <div>
+                                <h3 className="font-display text-base font-semibold text-white">{selected.name}</h3>
+                                <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">
+                                    {isSpanish ? SPANISH_DETAILS[selected.name] || selected.detail : selected.detail}
+                                </p>
+                            </div>
+                        </motion.div>
+                    </AnimatePresence>
+                </div>
             </Container>
         </Section>
     );

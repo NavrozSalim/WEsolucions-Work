@@ -7,6 +7,7 @@ import ProductShowcase from '../../components/landing/ProductShowcase';
 import FAQSection from '../../components/landing/FAQSection';
 import FinalCTA from '../../components/landing/FinalCTA';
 import Footer from '../../components/landing/Footer';
+import '../../components/landing/landing.css';
 
 export default function Landing() {
     useEffect(() => {
@@ -18,7 +19,7 @@ export default function Landing() {
     }, []);
 
     return (
-        <div className="spl-page min-h-screen antialiased">
+        <div className="spl-page sph-home min-h-screen antialiased">
             <Navbar />
             <main>
                 <HeroSection />

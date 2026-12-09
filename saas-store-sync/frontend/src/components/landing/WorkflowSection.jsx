@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import * as Icons from 'lucide-react';
 import { Container, Reveal, Section, SectionHeading } from './primitives';
@@ -13,26 +13,27 @@ function StepButton({ step, index, active, onSelect }) {
             type="button"
             onClick={onSelect}
             aria-pressed={active}
-            className={`relative w-full rounded-2xl border p-5 text-left transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                active ? 'border-sky-400/40 bg-sky-400/10' : 'border-white/10 bg-[#0b1120] hover:border-white/20'
+            className={`sph-workflow-step relative w-full rounded-2xl border p-6 text-left transition-colors motion-reduce:transition-none focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 lg:p-8 ${
+                active ? 'is-active border-sky-400/30 bg-sky-400/5' : 'border-transparent bg-transparent hover:border-white/10'
             }`}
         >
             <div className="flex items-center justify-between">
-                <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-white/3 text-sky-300">
+                <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-white/3 text-sky-300" aria-hidden="true">
                     <Icon className="h-5 w-5" />
                 </span>
-                <span className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-400">
-                    #{index + 1}
+                <span className="font-mono text-sm tracking-wide text-slate-400" aria-hidden="true">
+                    0{index + 1} / 04
                 </span>
             </div>
-            <h3 className="mt-4 font-display text-base font-semibold text-white">{step.title}</h3>
+            <h3 className="mt-6 font-display text-2xl font-semibold tracking-tight text-white">{step.title}</h3>
             <p className="mt-2 text-sm leading-relaxed text-slate-400">{step.body}</p>
         </button>
     );
 }
 
 function StagePanel({ index, margin, onMargin }) {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
+    const isEs = locale === 'es';
     const supplier = 18.4;
     const storePrice = (supplier * (1 + margin / 100)).toFixed(2);
 
@@ -45,8 +46,8 @@ function StagePanel({ index, margin, onMargin }) {
                         <p className="text-xs text-slate-400">bunnings-prod.mirakl.net</p>
                     </div>
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 spl-pulse-dot" />
-                        Connected
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        {isEs ? 'Conectado' : 'Connected'}
                     </span>
                 </div>
             </div>
@@ -112,13 +113,13 @@ function StagePanel({ index, margin, onMargin }) {
                 <div key={label} className="flex items-center justify-between rounded-xl border border-white/10 px-3 py-3 text-sm">
                     <span className="flex items-center gap-2 text-slate-200">
                         {state === 'running' ? (
-                            <Icons.Loader2 className="h-4 w-4 animate-spin text-sky-300" />
+                            <Icons.Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-300 motion-reduce:animate-none" />
                         ) : (
                             <Icons.CheckCircle2 className="h-4 w-4 text-emerald-300" />
                         )}
                         {label}
                     </span>
-                    <span className="text-xs capitalize text-slate-500">{state}</span>
+                    <span className="text-xs capitalize text-slate-400">{isEs ? (state === 'done' ? 'Listo' : 'En curso') : state}</span>
                 </div>
             ))}
         </div>
@@ -126,10 +127,52 @@ function StagePanel({ index, margin, onMargin }) {
 }
 
 export default function WorkflowSection() {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const reduce = useReducedMotion();
     const [active, setActive] = useState(0);
     const [margin, setMargin] = useState(90);
+    const stepRefs = useRef([]);
+    const isEs = locale === 'es';
+
+    useEffect(() => {
+        const desktop = window.matchMedia('(min-width: 1024px)');
+        let frame = 0;
+        const updateStep = () => {
+            frame = 0;
+            if (!desktop.matches) return;
+            const readingLine = window.innerHeight * 0.46;
+            let nearest = 0;
+            let distance = Infinity;
+            stepRefs.current.forEach((element, index) => {
+                if (!element) return;
+                const rect = element.getBoundingClientRect();
+                const nextDistance = Math.abs(rect.top + rect.height / 2 - readingLine);
+                if (nextDistance < distance) {
+                    nearest = index;
+                    distance = nextDistance;
+                }
+            });
+            setActive(nearest);
+        };
+        const scheduleUpdate = () => {
+            if (!frame) frame = window.requestAnimationFrame(updateStep);
+        };
+        updateStep();
+        window.addEventListener('scroll', scheduleUpdate, { passive: true });
+        window.addEventListener('resize', scheduleUpdate);
+        return () => {
+            window.cancelAnimationFrame(frame);
+            window.removeEventListener('scroll', scheduleUpdate);
+            window.removeEventListener('resize', scheduleUpdate);
+        };
+    }, []);
+
+    const selectStep = (index) => {
+        setActive(index);
+        if (window.matchMedia('(min-width: 1024px)').matches) {
+            stepRefs.current[index]?.scrollIntoView({ behavior: reduce ? 'instant' : 'smooth', block: 'center' });
+        }
+    };
 
     const steps = [1, 2, 3, 4].map((n, index) => ({
         icon: STEP_ICONS[index],
@@ -138,43 +181,56 @@ export default function WorkflowSection() {
     }));
 
     return (
-        <Section id="how-it-works">
+        <Section id="how-it-works" className="sph-workflow">
             <Container>
                 <Reveal>
                     <SectionHeading eyebrow={t('landing.workflow.eyebrow')} title={t('landing.workflow.title')} />
                 </Reveal>
 
-                <div className="mt-14 grid items-start gap-6 lg:grid-cols-2">
-                    <div className="grid gap-3">
+                <div className="sph-workflow-layout mt-12 grid items-start gap-8 lg:grid-cols-2 lg:gap-16">
+                    <div>
                         {steps.map((step, index) => (
-                            <StepButton
-                                key={step.title}
-                                step={step}
-                                index={index}
-                                active={active === index}
-                                onSelect={() => setActive(index)}
-                            />
+                            <div
+                                key={index}
+                                ref={(element) => { stepRefs.current[index] = element; }}
+                                className="sph-workflow-chapter py-4 lg:flex lg:min-h-[46vh] lg:flex-col lg:justify-center lg:py-10"
+                            >
+                                <StepButton step={step} index={index} active={active === index} onSelect={() => selectStep(index)} />
+                                <div className="mt-4 rounded-2xl border border-white/10 bg-[#101622] p-5 lg:hidden">
+                                    <p className="mb-4 text-[11px] font-medium uppercase tracking-wider text-slate-400">{isEs ? 'Vista de ejemplo' : 'Sample preview'}</p>
+                                    <StagePanel index={index} margin={margin} onMargin={setMargin} />
+                                </div>
+                            </div>
                         ))}
                     </div>
 
-                    <div className="rounded-2xl border border-white/10 bg-[#0b1120] p-5 sm:p-6">
-                        <p className="text-[11px] font-medium uppercase tracking-wide text-sky-300">
-                            #{active + 1} · {steps[active].title}
-                        </p>
-                        <p className="mt-2 text-sm leading-relaxed text-slate-400">{steps[active].body}</p>
-                        <div className="mt-5">
-                            <AnimatePresence mode="wait">
-                                <motion.div
-                                    key={active}
-                                    initial={reduce ? false : { opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    exit={reduce ? {} : { opacity: 0, y: -8 }}
-                                    transition={{ duration: 0.25 }}
-                                >
-                                    <StagePanel index={active} margin={margin} onMargin={setMargin} />
-                                </motion.div>
-                            </AnimatePresence>
+                    <div className="sph-workflow-preview sticky top-[120px] hidden overflow-hidden rounded-2xl border border-white/10 bg-[#101622] shadow-2xl lg:block">
+                        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
+                            <span className="flex items-center gap-2 text-sm font-medium text-slate-200"><Icons.RefreshCw className="h-4 w-4 text-sky-300" aria-hidden="true" /> SellerPilot Hub</span>
+                            <span className="text-[11px] uppercase tracking-wider text-slate-400">{isEs ? 'Vista de ejemplo' : 'Sample preview'}</span>
                         </div>
+                        <div className="p-8">
+                            <div className="mb-8 flex gap-2" aria-hidden="true">
+                                {steps.map((step, index) => <span key={step.title} className={`h-1 flex-1 rounded-full transition-colors motion-reduce:transition-none ${index <= active ? 'bg-sky-400' : 'bg-white/10'}`} />)}
+                            </div>
+                            <p className="text-[11px] font-semibold uppercase tracking-widest text-sky-300">0{active + 1} / 04</p>
+                            <h3 className="mt-3 font-display text-2xl font-semibold text-white">{steps[active].title}</h3>
+                            <p className="mt-3 text-sm leading-relaxed text-slate-400">{steps[active].body}</p>
+                            <div className="mt-8 min-h-[205px]">
+                                <AnimatePresence mode="wait" initial={false}>
+                                    <motion.div
+                                        key={active}
+                                        initial={reduce ? false : { opacity: 0, y: 10 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        exit={reduce ? {} : { opacity: 0, y: -8 }}
+                                        transition={{ duration: reduce ? 0 : 0.25 }}
+                                    >
+                                        <StagePanel index={active} margin={margin} onMargin={setMargin} />
+                                    </motion.div>
+                                </AnimatePresence>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2 border-t border-white/10 px-8 py-4 text-xs text-slate-400"><Icons.MousePointer2 className="h-3.5 w-3.5" aria-hidden="true" />{isEs ? 'Desplázate para explorar cada paso' : 'Scroll to explore each step'}</div>
                     </div>
                 </div>
             </Container>
