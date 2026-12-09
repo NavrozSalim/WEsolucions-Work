@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Menu, X } from 'lucide-react';
 import { SellerPilotHubLogo } from '../brand';
 import LanguageSwitcher from '../layout/LanguageSwitcher';
@@ -74,8 +74,8 @@ export default function Navbar() {
                         >
                             {t('nav.login')}
                         </Link>
-                        <CTAButton to="/signup/super" className="px-4 py-2">
-                            {t('nav.startFree')}
+                        <CTAButton to="/login/choose" className="px-4 py-2">
+                            {t('nav.login')}
                         </CTAButton>
                     </div>
 
@@ -135,8 +135,8 @@ export default function Navbar() {
                                 <CTAButton variant="secondary" to="/login/choose" onClick={() => setOpen(false)}>
                                     {t('nav.login')}
                                 </CTAButton>
-                                <CTAButton to="/signup/super" onClick={() => setOpen(false)}>
-                                    {t('nav.startFree')}
+                                <CTAButton to="/login/choose" onClick={() => setOpen(false)}>
+                                    {t('nav.login')}
                                 </CTAButton>
                             </div>
                         </motion.div>

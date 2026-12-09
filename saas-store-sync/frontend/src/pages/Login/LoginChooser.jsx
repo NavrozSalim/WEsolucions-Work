@@ -1,13 +1,15 @@
+import '../../components/landing/landing.css';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, Shield, UserRound } from 'lucide-react';
 import LanguageSwitcher from '../../components/layout/LanguageSwitcher';
 import { BrandMark } from '../../components/landing/Navbar';
-import { Container, GridBackground } from '../../components/landing/primitives';
+import { Container } from '../../components/landing/primitives';
 import { useI18n } from '../../context/I18nContext';
 
 export default function LoginChooser() {
     const { t } = useI18n();
+    const reduce = useReducedMotion();
 
     const options = [
         {
@@ -26,9 +28,7 @@ export default function LoginChooser() {
     ];
 
     return (
-        <div className="spl-page min-h-screen">
-            <div className="spl-aurora" aria-hidden />
-            <GridBackground />
+        <div className="spl-page sph-home sph-login min-h-screen">
 
             <header className="relative z-20 border-b border-white/10 bg-[#060910]/70 backdrop-blur-xl">
                 <Container className="flex h-16 items-center justify-between">
@@ -41,7 +41,7 @@ export default function LoginChooser() {
                 <Container className="max-w-5xl py-14 sm:py-16">
                     <motion.h1
                         className="font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl"
-                        initial={{ opacity: 0, y: 12 }}
+                        initial={reduce ? false : { opacity: 0, y: 12 }}
                         animate={{ opacity: 1, y: 0 }}
                     >
                         {t('loginChooser.title')}
@@ -53,13 +53,13 @@ export default function LoginChooser() {
                             return (
                                 <motion.div
                                     key={opt.to}
-                                    initial={{ opacity: 0, y: 14 }}
+                                    initial={reduce ? false : { opacity: 0, y: 14 }}
                                     animate={{ opacity: 1, y: 0 }}
-                                    transition={{ delay: i * 0.08 }}
+                                    transition={{ duration: reduce ? 0 : 0.4, delay: reduce ? 0 : i * 0.08 }}
                                 >
                                     <Link
                                         to={opt.to}
-                                        className="group flex h-full flex-col rounded-2xl border border-white/10 bg-white/2 p-6 transition-colors hover:border-sky-400/40 hover:bg-sky-400/4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400"
+                                        className="sph-login-option group flex h-full flex-col rounded-2xl border border-white/10 bg-white/2 p-6 transition-colors hover:border-sky-400/40 hover:bg-sky-400/4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400"
                                     >
                                         <span className="grid h-11 w-11 place-items-center rounded-xl border border-white/10 bg-sky-400/10 text-sky-300">
                                             <Icon className="h-5 w-5" />

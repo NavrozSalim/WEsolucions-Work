@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
-import { ArrowDown, ArrowRight, Check, LayoutDashboard, Package, Play, RefreshCw, Settings2, Store } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { ArrowDown, ArrowRight, LayoutDashboard, Package, Play, RefreshCw, Settings2, Store } from 'lucide-react';
 import { CTAButton, Container } from './primitives';
 import { DEMO_STORES, DEMO_SUPPLIERS } from './landingContent';
 import DashboardPreview from './DashboardPreview';
@@ -34,10 +34,9 @@ export default function HeroSection() {
                     <h1>{t('landing.modern.title')}<br /><span>{t('landing.modern.titleAccent')}</span></h1>
                     <p className="sph-hero-description">{t('landing.subhead')}</p>
                     <div className="sph-hero-actions">
-                        <CTAButton to="/signup/super">{t('landing.ctaPrimary')}<ArrowRight size={17} /></CTAButton>
+                        <CTAButton to="/login/choose">{t('nav.login')}<ArrowRight size={17} /></CTAButton>
                         <CTAButton variant="secondary" href="#how-it-works"><Play size={15} />{t('landing.modern.explore')}</CTAButton>
                     </div>
-                    <p className="sph-hero-trust"><Check size={14} />{t('landing.trust')}</p>
                 </motion.div>
                 <motion.div className="sph-product-frame" initial={reduce ? false : { opacity: 0, y: 35 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, delay: 0.15 }}>
                     <div className="sph-app-topbar"><span className="sph-app-mark"><RefreshCw size={15} />SellerPilot Hub</span><span>{t('landing.sync.preview')}</span><span className="sph-app-status"><span className="sph-status-dot" />{t('landing.modern.workspace')}</span></div>

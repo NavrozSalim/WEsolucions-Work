@@ -91,3 +91,11 @@
     .sph-home *, .sph-home *::before, .sph-home *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
     .sph-home .sph-cta:hover { transform: none; }
 }
+.sph-login { background: radial-gradient(ellipse at 50% 20%, #202d523d, transparent 60%), #090b10; }
+.sph-login main { padding-block: 65px; }
+.sph-login h1 { max-width: 680px; margin: 0 auto 50px; text-align: center; font-size: clamp(32px,4.5vw,54px); line-height: 1.15; letter-spacing: -2px; }
+.sph-login .sph-login-option { background: #121722; padding: 32px; border-color: #ffffff1c; min-height: 290px; transition: transform .25s, border-color .25s, background .25s; }
+.sph-login .sph-login-option:hover { transform: translateY(-6px); border-color: #a0b4ff88; background: #192033; }
+.sph-login .sph-login-option > span:first-child { background: #9eb3ff15; color: #bdccff; border: 0; width: 52px; height: 52px; }
+.sph-login .sph-login-option > span:last-child { color: #c1ceff; margin-top: 32px; }
+@media(max-width:639px) { .sph-login main { padding-block: 10px; } .sph-login .sph-login-option { min-height: 240px; } }

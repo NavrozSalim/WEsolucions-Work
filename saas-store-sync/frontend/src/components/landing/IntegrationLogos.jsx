@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowRight, Check, Store, Truck } from 'lucide-react';
 import { Container, Reveal, Section, SectionHeading } from './primitives';
 import { INTEGRATIONS } from './landingContent';

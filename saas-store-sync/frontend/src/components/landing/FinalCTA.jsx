@@ -20,8 +20,8 @@ export default function FinalCTA() {
                                 {t('landing.finalCta.body')}
                             </p>
                             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                                <CTAButton to="/signup/super">
-                                    {t('landing.ctaPrimary')} <ArrowRight className="h-4 w-4" />
+                                <CTAButton to="/login/choose">
+                                    {t('nav.login')} <ArrowRight className="h-4 w-4" />
                                 </CTAButton>
                                 <CTAButton variant="secondary" href={SALES_MAILTO}>
                                     <CalendarDays className="h-4 w-4" /> {t('landing.ctaSecondary')}
