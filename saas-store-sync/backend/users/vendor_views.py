@@ -91,7 +91,10 @@ class VendorOrdersView(APIView):
 
     def get(self, request):
         from listings.models import OrderVendorPO
-        from listings.vendor_orders import associated_lines, catalog_index, scan_vendor_pos, vendor_order_payload
+        from listings.vendor_orders import (
+            associated_lines, catalog_index, filter_vendor_pos, scan_vendor_pos,
+            vendor_filter_choices, vendor_order_payload,
+        )
         from rest_framework.pagination import PageNumberPagination
 
         stores = stores_for_user(request.user)
@@ -104,6 +107,8 @@ class VendorOrdersView(APIView):
         ).prefetch_related('order__vendor_pos', 'order__trackings', 'order__shipments').order_by(
             '-order__created_at', '-order__pk',
         )
+        choices = vendor_filter_choices(pos)
+        pos = filter_vendor_pos(pos, request.query_params)
         paginator = PageNumberPagination()
         paginator.page_size = 50
         page = paginator.paginate_queryset(pos, request)
@@ -116,7 +121,9 @@ class VendorOrdersView(APIView):
             details, grouped = associated_lines(order, indexes[order.store_id])
             if request.user.vendor_id in grouped:
                 rows.append(vendor_order_payload(order, request.user.vendor, details, grouped, po))
-        return paginator.get_paginated_response(rows)
+        response = paginator.get_paginated_response(rows)
+        response.data['filter_choices'] = choices
+        return response
 
 
 class VendorOrderDetailView(APIView):

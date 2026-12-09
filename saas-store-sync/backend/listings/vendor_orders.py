@@ -146,6 +146,98 @@ def ensure_vendor_pos(order, grouped=None):
 _SCAN_OVERLAP = timedelta(minutes=2)
 
 
+def _query_date(value):
+    from datetime import date
+
+    text = str(value or '').strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def filter_vendor_pos(pos, params):
+    """Narrow a vendor's PO list. ``params`` is the request query dict."""
+    from django.db.models import Q, TextField
+    from django.db.models.functions import Cast
+    from listings.models import OrderStatus
+
+    query = ' '.join(str(params.get('q') or '').split())
+    if query:
+        pos = pos.annotate(
+            _customer_text=Cast('order__customer_info_json', TextField()),
+            _items_text=Cast('order__line_items_json', TextField()),
+            _raw_text=Cast('order__raw_response_json', TextField()),
+        ).filter(
+            Q(number__icontains=query)
+            | Q(vendor_reference__icontains=query)
+            | Q(tracking_number__icontains=query)
+            | Q(carrier__icontains=query)
+            | Q(order__invoice_number__icontains=query)
+            | Q(order__external_order_key__icontains=query)
+            | Q(order__store__name__icontains=query)
+            | Q(_customer_text__icontains=query)
+            | Q(_items_text__icontains=query)
+            | Q(_raw_text__icontains=query)
+        )
+    status = (params.get('status') or '').strip()
+    if status and status != 'all' and status in OrderStatus.values:
+        pos = pos.filter(order__status=status)
+    shipping = (params.get('shipping') or '').strip()
+    if shipping and shipping != 'all':
+        pos = pos.filter(order__shipping_status=shipping[:30])
+    store_id = (params.get('store') or '').strip()
+    if store_id and store_id != 'all':
+        pos = pos.filter(order__store_id=store_id)
+    date_from = _query_date(params.get('date_from'))
+    date_to = _query_date(params.get('date_to'))
+    if date_from:
+        pos = pos.filter(order__created_at__date__gte=date_from)
+    if date_to:
+        pos = pos.filter(order__created_at__date__lte=date_to)
+    fulfilment = (params.get('fulfilment') or '').strip()
+    if fulfilment == 'needs_ids':
+        pos = pos.filter(vendor_reference='', tracking_number='')
+    elif fulfilment == 'has_tracking':
+        pos = pos.exclude(tracking_number='')
+    elif fulfilment == 'missing_tracking':
+        pos = pos.filter(tracking_number='')
+    elif fulfilment == 'has_order_number':
+        pos = pos.exclude(vendor_reference='')
+    return pos
+
+
+def vendor_filter_choices(pos):
+    """Stores and statuses on this vendor's orders, for the filter menus."""
+    from listings.models import OrderStatus
+
+    labels = dict(OrderStatus.choices)
+    stores = []
+    seen_stores = set()
+    statuses = []
+    seen_status = set()
+    shipping = []
+    seen_shipping = set()
+    for store_id, store_name, status, ship in pos.values_list(
+        'order__store_id', 'order__store__name', 'order__status', 'order__shipping_status',
+    ):
+        if store_id and store_id not in seen_stores:
+            seen_stores.add(store_id)
+            stores.append({'id': str(store_id), 'name': store_name})
+        if status and status not in seen_status:
+            seen_status.add(status)
+            statuses.append({'value': status, 'label': labels.get(status, status.replace('_', ' ').title())})
+        if ship and ship not in seen_shipping:
+            seen_shipping.add(ship)
+            shipping.append({'value': ship, 'label': ship.replace('_', ' ').title()})
+    stores.sort(key=lambda row: row['name'].lower())
+    statuses.sort(key=lambda row: row['label'])
+    shipping.sort(key=lambda row: row['label'])
+    return {'stores': stores, 'statuses': statuses, 'shipping': shipping}
+
+
 def scan_vendor_pos(organization_id, stores, full=False):
     """Give a Vendor PO to orders changed since this organization's last scan (all orders the first time).
 

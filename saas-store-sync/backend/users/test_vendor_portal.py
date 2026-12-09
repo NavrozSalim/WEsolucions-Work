@@ -285,6 +285,35 @@ class VendorPortalTests(TestCase):
         numbers = list(OrderVendorPO.objects.filter(vendor=self.v8).order_by('number').values_list('number', flat=True))
         self.assertEqual(numbers, ['V8-10001', 'V8-10002'])
 
+    def test_vendor_can_filter_orders(self):
+        mapped = self.map_product(self.v8, 'V8-SKU')
+        ProductMapping.objects.create(store=self.stores[1], product=mapped.product, marketplace_child_sku='V8-SKU')
+        amanda = self.order(key='amanda')
+        amanda.status = 'paid'
+        amanda.customer_info_json = {'name': 'Amanda Bryant', 'email': 'amanda@example.com'}
+        amanda.save()
+        julie = self.order(key='julie', store=self.stores[1])
+        julie.status = 'shipping_submitted'
+        julie.shipping_status = 'submitted'
+        julie.customer_info_json = {'name': 'Julie Campbell'}
+        julie.save()
+        OrderVendorPO.objects.filter(order=amanda, vendor=self.v8).update(tracking_number='TRACK-1', vendor_reference='PO-9')
+
+        def listed(**params):
+            response = self.vendor_client.get('/api/v1/vendor-portal/orders/', params)
+            self.assertEqual(response.status_code, 200, response.data)
+            return response.data
+
+        self.assertEqual(listed(q='Amanda')['count'], 1)
+        self.assertEqual(listed(q='WLK')['count'], 0)
+        self.assertEqual(listed(status='paid')['count'], 1)
+        self.assertEqual(listed(shipping='submitted')['count'], 1)
+        self.assertEqual(listed(store=str(self.stores[1].pk))['count'], 1)
+        self.assertEqual(listed(fulfilment='has_tracking')['count'], 1)
+        self.assertEqual(listed(fulfilment='needs_ids')['count'], 1)
+        self.assertIn('Paid', [row['label'] for row in listed()['filter_choices']['statuses']])
+        self.assertEqual(len(listed()['filter_choices']['stores']), 2)
+
     def test_vendor_can_save_order_and_tracking_ids(self):
         self.map_product(self.v8, 'V8-SKU')
         order = self.order()

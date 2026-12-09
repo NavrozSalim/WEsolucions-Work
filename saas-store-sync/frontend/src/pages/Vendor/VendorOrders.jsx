@@ -5,6 +5,17 @@ import api from '../../services/api';
 import PageHeader from '../../components/design/PageHeader';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
+import Select from '../../components/ui/Select';
+
+const EMPTY_FILTERS = {
+    q: '',
+    status: 'all',
+    shipping: 'all',
+    store: 'all',
+    fulfilment: 'all',
+    date_from: '',
+    date_to: '',
+};
 
 function customerLabel(customer) {
     return customer?.name || [customer?.firstName, customer?.lastName].filter(Boolean).join(' ') || '—';
@@ -14,6 +25,36 @@ function addressLines(address) {
     if (!address) return [];
     const cityLine = [address.city, address.state, address.postcode].filter(Boolean).join(' ');
     return [address.company, address.line1, address.line2, cityLine, address.country].filter(Boolean);
+}
+
+function VendorFilters({ search, onSearch, filters, choices, onChange, onClear }) {
+    const stores = choices?.stores || [];
+    const statuses = choices?.statuses || [];
+    const shipping = choices?.shipping || [];
+    const filtering = search || Object.entries(filters).some(([key, value]) => key !== 'q' && value && value !== 'all');
+    return (
+        <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 sm:grid-cols-2 lg:grid-cols-4">
+            <Input className="sm:col-span-2" label="Search" type="search" value={search} onChange={(e) => onSearch(e.target.value)} placeholder="Customer, PO, SKU, store, order number, or tracking" />
+            <Select label="Store" value={filters.store} onChange={(e) => onChange('store', e.target.value)} options={[{ value: 'all', label: 'All stores' }, ...stores.map((store) => ({ value: store.id, label: store.name }))]} />
+            <Select label="Status" value={filters.status} onChange={(e) => onChange('status', e.target.value)} options={[{ value: 'all', label: 'All statuses' }, ...statuses]} />
+            <Select label="Shipping" value={filters.shipping} onChange={(e) => onChange('shipping', e.target.value)} options={[{ value: 'all', label: 'All shipping' }, ...shipping]} />
+            <Select
+                label="Order number / tracking"
+                value={filters.fulfilment}
+                onChange={(e) => onChange('fulfilment', e.target.value)}
+                options={[
+                    { value: 'all', label: 'All orders' },
+                    { value: 'needs_ids', label: 'Missing order number and tracking' },
+                    { value: 'missing_tracking', label: 'Missing tracking' },
+                    { value: 'has_tracking', label: 'Has tracking' },
+                    { value: 'has_order_number', label: 'Has order number' },
+                ]}
+            />
+            <Input label="Ordered from" type="date" value={filters.date_from} onChange={(e) => onChange('date_from', e.target.value)} />
+            <Input label="Ordered to" type="date" value={filters.date_to} onChange={(e) => onChange('date_to', e.target.value)} />
+            {filtering && <div className="flex items-end"><Button type="button" variant="secondary" onClick={onClear}>Clear filters</Button></div>}
+        </div>
+    );
 }
 
 function statusLabel(value) {
@@ -150,15 +191,28 @@ export default function VendorOrders() {
     const { user } = useContext(AuthContext);
     const [data, setData] = useState({ results: [] });
     const [page, setPage] = useState(1);
+    const [filters, setFilters] = useState(EMPTY_FILTERS);
+    const [search, setSearch] = useState('');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const load = useCallback(async () => {
         setLoading(true); setError('');
-        try { setData((await api.get('/vendor-portal/orders/', { params: { page } })).data); }
+        const params = { page };
+        Object.entries(filters).forEach(([key, value]) => {
+            if (value && value !== 'all') params[key] = value;
+        });
+        try { setData((await api.get('/vendor-portal/orders/', { params })).data); }
         catch { setError('Could not load orders. Please retry.'); }
         finally { setLoading(false); }
-    }, [page]);
+    }, [page, filters]);
     useEffect(() => { load(); }, [load]);
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            setFilters((current) => (current.q === search ? current : { ...current, q: search }));
+            setPage(1);
+        }, 300);
+        return () => window.clearTimeout(timer);
+    }, [search]);
     const scroller = useRef(null);
     useEffect(() => {
         const el = scroller.current;
@@ -183,6 +237,24 @@ export default function VendorOrders() {
                 actions={<Button variant="secondary" onClick={load} disabled={loading}>Refresh</Button>}
             />
             {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+            <VendorFilters
+                search={search}
+                onSearch={setSearch}
+                filters={filters}
+                choices={data.filter_choices}
+                onChange={(key, value) => {
+                    setFilters((current) => ({ ...current, [key]: value }));
+                    setPage(1);
+                }}
+                onClear={() => {
+                    setSearch('');
+                    setFilters(EMPTY_FILTERS);
+                    setPage(1);
+                }}
+            />
+            {typeof data.count === 'number' && (
+                <p className="text-sm text-slate-500">{data.count} order{data.count === 1 ? '' : 's'}</p>
+            )}
             <div ref={scroller} className="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
                 <table className="table-base">
                     <thead>
@@ -192,7 +264,7 @@ export default function VendorOrders() {
                     </thead>
                     <tbody>
                         {(data.results || []).map((order) => <OrderRow key={order.id} order={order} onSaved={replaceOrder} />)}
-                        {!data.results?.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">{loading ? 'Loading orders…' : 'No orders for your vendor yet.'}</td></tr>}
+                        {!data.results?.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">{loading ? 'Loading orders…' : 'No orders match these filters.'}</td></tr>}
                     </tbody>
                 </table>
             </div>
