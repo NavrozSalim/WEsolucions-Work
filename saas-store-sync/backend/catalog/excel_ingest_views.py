@@ -85,7 +85,7 @@ def busy_stores() -> set[str]:
     }
 
 
-def _pick_excel_job(vendor: str, token: IngestToken) -> HebScrapeJob | None:
+def _pick_excel_job(vendor: str, token: IngestToken, can_run: set | None = None) -> HebScrapeJob | None:
     """Oldest pending Excel job this laptop may run.
 
     Same tenant rule as ``_pick_pending_desktop_job`` (a token with an owner only
@@ -94,6 +94,9 @@ def _pick_excel_job(vendor: str, token: IngestToken) -> HebScrapeJob | None:
 
     A store with a job already running on any laptop is skipped, so two laptops never
     work the same account at once; its next job waits and other stores' jobs go ahead.
+
+    ``can_run`` is the stores the laptop says it has a profile for (``?stores=IQ,MMS``); ``None`` means
+    it did not say. Other stores' jobs stay pending for a laptop that has them.
     """
     base = HebScrapeJob.objects.select_for_update(skip_locked=True).filter(
         status=HebScrapeJob.Status.PENDING,
@@ -105,10 +108,20 @@ def _pick_excel_job(vendor: str, token: IngestToken) -> HebScrapeJob | None:
         base = base.filter(store_name__in=stores)
     if token.created_by_id:
         base = base.filter(requested_by_id=token.created_by_id)
+    if can_run is not None:
+        base = base.filter(store_name__in=[*can_run, ''])
     busy = busy_stores()
     if busy:
         base = base.exclude(store_name__in=busy)
     return base.order_by('requested_at').first()
+
+
+def _stores_param(request) -> set | None:
+    """Stores the laptop can run, from ``?stores=IQ,MMS``. Missing means it did not say; empty means none."""
+    raw = request.query_params.get('stores')
+    if raw is None:
+        return None
+    return {part.strip().upper() for part in raw.split(',') if part.strip()}
 
 
 def _not_found() -> Response:
@@ -131,7 +144,7 @@ class ExcelIngestNextJobView(_ExcelIngestBase):
     def get(self, request, vendor=None, *args, **kwargs):
         token = self._auth(request, vendor)
         with transaction.atomic():
-            job = _pick_excel_job(vendor, token)
+            job = _pick_excel_job(vendor, token, _stores_param(request))
             if job is not None:
                 job.status = HebScrapeJob.Status.CLAIMED
                 job.claimed_at = timezone.now()

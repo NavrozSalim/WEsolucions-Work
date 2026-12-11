@@ -347,6 +347,16 @@ class AutoBotIngestTests(TestCase):
         self.finish(raw_one, first_iq)
         self.assertEqual(self.laptop(raw_two).get('/api/v1/ingest/etsy/next-job/').json()['job_id'], second_iq)
 
+    def test_laptop_can_say_which_stores_it_has_a_profile_for(self):
+        _, raw = make_token('worker-1', ['reverb', 'etsy'], None)
+        mms = self.queue(self.page, rows=[['MMS', 'S1', '1', '1']], store_name='')
+        iq = self.queue(self.page, rows=[['IQ', 'S2', '1', '1']], store_name='')
+        laptop = self.laptop(raw)
+        self.assertIsNone(laptop.get('/api/v1/ingest/etsy/next-job/?stores=').json()['job_id'])
+        self.assertEqual(laptop.get('/api/v1/ingest/etsy/next-job/?stores=iq,amh').json()['job_id'], iq)
+        self.assertIsNone(laptop.get('/api/v1/ingest/etsy/next-job/?stores=IQ').json()['job_id'])
+        self.assertEqual(laptop.get('/api/v1/ingest/etsy/next-job/').json()['job_id'], mms)
+
     def test_a_dead_laptop_stops_holding_its_store_after_twelve_hours(self):
         _, raw = make_token('worker-1', ['reverb', 'etsy'], None)
         first = self.queue(self.page, rows=[['IQ', 'S1', '1', '1']], store_name='')
