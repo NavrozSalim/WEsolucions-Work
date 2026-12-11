@@ -42,10 +42,8 @@ def _file_vendors_by_kind():
     return found
 
 
-def catalog_index(store):
-    """(exact SKU, lower SKU, lower parent SKU, managed-listing sources)."""
-    indexes = ({}, {}, {}, {})
-    for pm in ProductMapping.objects.filter(store=store).select_related('product__vendor').order_by('-is_active', 'id'):
+def _add_mappings(indexes, mappings):
+    for pm in mappings:
         if not pm.product_id:
             continue
         child, parent = pm.marketplace_child_sku or '', pm.marketplace_parent_sku or ''
@@ -54,14 +52,10 @@ def catalog_index(store):
             indexes[1].setdefault(child.lower(), pm)
         if parent:
             indexes[2].setdefault(parent.lower(), pm)
-    if store is None:
-        return indexes
-    vendors = _file_vendors_by_kind()
-    from listings.models import StoreListing
 
-    listings = StoreListing.objects.filter(store=store).exclude(source_vendor_code='').only(
-        'sku', 'external_variant_key', 'external_product_key', 'vendor_id', 'source_vendor_code',
-    )
+
+def _add_listings(indexes, listings):
+    vendors = _file_vendors_by_kind()
     for listing in listings:
         entry = file_vendor(listing.source_vendor_code)
         vendor = vendors.get(entry.kind) if entry else None
@@ -72,6 +66,72 @@ def catalog_index(store):
             key = _norm_match_key(raw)
             if key:
                 indexes[3].setdefault(key, source)
+
+
+def _store_listings(store):
+    from listings.models import StoreListing
+
+    return StoreListing.objects.filter(store=store).exclude(source_vendor_code='').only(
+        'sku', 'external_variant_key', 'external_product_key', 'vendor_id', 'source_vendor_code',
+    )
+
+
+def catalog_index(store):
+    """(exact SKU, lower SKU, lower parent SKU, managed-listing sources) for the whole store.
+
+    Loads every mapping and listing of the store: use it once for many orders (lists, scans),
+    never once per order. One order uses :func:`order_catalog_index`.
+    """
+    indexes = ({}, {}, {}, {})
+    _add_mappings(indexes, ProductMapping.objects.filter(store=store).select_related('product__vendor')
+                  .order_by('-is_active', 'id'))
+    if store is None:
+        return indexes
+    _add_listings(indexes, _store_listings(store))
+    return indexes
+
+
+def _order_skus(order, details) -> list:
+    from listings.auto_purchase_check import catalog_sku_candidates
+
+    out = []
+    for item in details['lineItems'] or []:
+        if isinstance(item, dict):
+            for sku in catalog_sku_candidates(order.store, str(item.get('sku') or '')):
+                if sku and sku not in out:
+                    out.append(sku)
+    return out
+
+
+def order_catalog_index(order, details=None):
+    """The :func:`catalog_index` entries for this order's SKUs only.
+
+    Gives the same matches as the whole-store index for this order, but reads only the rows
+    whose SKU is on the order. Saving an order runs it, so an orders file of 50 orders no
+    longer reads the whole catalog 50 times.
+    """
+    from django.db.models import Q
+    from django.db.models.functions import Lower, Trim
+
+    indexes = ({}, {}, {}, {})
+    if not order.store_id:
+        return indexes
+    if details is None:
+        details = build_order_details(order.raw_response_json, customer_info=order.customer_info_json,
+                                      line_items=order.line_items_json)
+    skus = _order_skus(order, details)
+    lowered = sorted({s.lower() for s in skus})
+    if not lowered:
+        return indexes
+    _add_mappings(indexes, ProductMapping.objects.filter(store_id=order.store_id).annotate(
+        _child_lc=Lower('marketplace_child_sku'), _parent_lc=Lower('marketplace_parent_sku'),
+    ).filter(Q(_child_lc__in=lowered) | Q(_parent_lc__in=lowered))
+        .select_related('product__vendor').order_by('-is_active', 'id'))
+    keys = sorted({_norm_match_key(s) for s in skus} - {''})
+    _add_listings(indexes, _store_listings(order.store_id).annotate(
+        _sku_k=Lower(Trim('sku')), _variant_k=Lower(Trim('external_variant_key')),
+        _product_k=Lower(Trim('external_product_key')),
+    ).filter(Q(_sku_k__in=keys) | Q(_variant_k__in=keys) | Q(_product_k__in=keys)))
     return indexes
 
 
@@ -86,7 +146,7 @@ def associated_lines(order, indexes=None):
     grouped = defaultdict(list)
     if not order.store_id:
         return details, grouped
-    indexes = indexes if indexes is not None else catalog_index(order.store)
+    indexes = indexes if indexes is not None else order_catalog_index(order, details)
     exact, lower, parent = indexes[0], indexes[1], indexes[2]
     listings = indexes[3] if len(indexes) > 3 else {}
     for item in details['lineItems'] or []:
