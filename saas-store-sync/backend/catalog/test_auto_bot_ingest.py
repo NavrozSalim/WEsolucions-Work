@@ -5,10 +5,12 @@ import hashlib
 import io
 import shutil
 import tempfile
+from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 from rest_framework.test import APIClient
 
@@ -94,7 +96,7 @@ class AutoBotIngestTests(TestCase):
 
     def test_claim_one_job_per_poll_scoped_to_token_owner(self):
         first = self.queue(self.page)
-        second = self.queue(self.page)
+        second = self.queue(self.page, rows=[['AMH', 'S1', '1', '1']], store_name='')
         other_user = self.queue(self.page_b)
 
         resp = self.claim(self.raw_a)
@@ -139,6 +141,10 @@ class AutoBotIngestTests(TestCase):
         if remaining_rows is not None:
             files['remaining_file'] = xlsx('remain-to-update(2026-11-04).xlsx', remaining_rows)
         return self.laptop(raw).post('/api/v1/ingest/etsy/', files, format='multipart')
+
+    def finish(self, raw: str, job_id: str, vendor='etsy'):
+        resp = self.laptop(raw).post(f'/api/v1/ingest/{vendor}/jobs/{job_id}/complete/', {'status': 'done'}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
 
     def test_result_upload_counts_and_complete(self):
         job_id = self.queue(self.page)
@@ -231,9 +237,11 @@ class AutoBotIngestTests(TestCase):
 
         shared = self.laptop(raw_shared)
         self.assertEqual(shared.get('/api/v1/ingest/etsy/next-job/').json()['job_id'], first_b)
+        self.finish(raw_shared, first_b)
         self.assertEqual(shared.get('/api/v1/ingest/etsy/next-job/').json()['job_id'], second_a)
         self.assertEqual(shared.get(f'/api/v1/ingest/etsy/jobs/{second_a}/file/').status_code, 200)
         self.assertEqual(self.post_results(raw_shared, second_a, [['IQ', 'SKU-1', '1', '1']], []).status_code, 200)
+        self.finish(raw_shared, second_a)
         self.assertEqual(shared.get('/api/v1/ingest/etsy/next-job/').json()['job_id'], third_b)
 
     def test_page_lists_shared_laptops_as_free_or_busy(self):
@@ -306,6 +314,9 @@ class AutoBotIngestTests(TestCase):
 
         iq_laptop, amh_laptop = self.laptop(raw_iq), self.laptop(raw_amh)
         self.assertEqual(iq_laptop.get('/api/v1/ingest/etsy/next-job/').json()['job_id'], iq_etsy)
+        # IQ's Etsy job is running, so its Reverb job (same profile and IP) waits until it ends.
+        self.assertIsNone(iq_laptop.get('/api/v1/ingest/reverb/next-job/').json()['job_id'])
+        self.finish(raw_iq, iq_etsy)
         self.assertEqual(iq_laptop.get('/api/v1/ingest/reverb/next-job/').json()['job_id'], iq_reverb)
         self.assertIsNone(iq_laptop.get('/api/v1/ingest/etsy/next-job/').json()['job_id'])
         self.assertEqual(amh_laptop.get('/api/v1/ingest/etsy/next-job/').json()['job_id'], amh)
@@ -318,6 +329,32 @@ class AutoBotIngestTests(TestCase):
 
         laptops = {l['label']: l for l in page_c.get('/api/v1/auto-bot/laptops/').json()['laptops']}
         self.assertEqual(laptops['worker-1']['stores'], ['IQ', 'IQR'])
+
+    def test_a_store_runs_one_job_at_a_time_across_laptops(self):
+        _, raw_one = make_token('worker-1', ['reverb', 'etsy'], None)
+        _, raw_two = make_token('worker-2', ['reverb', 'etsy'], None)
+        first_iq = self.queue(self.page, rows=[['IQ', 'S1', '1', '1']], store_name='')
+        second_iq = self.queue(self.page_b, rows=[['IQ', 'S2', '1', '1']], store_name='')
+        amh = self.queue(self.page, rows=[['AMH', 'S3', '1', '1']], store_name='')
+
+        self.assertEqual(self.laptop(raw_one).get('/api/v1/ingest/etsy/next-job/').json()['job_id'], first_iq)
+        # The other laptop skips IQ (already running) and takes the next store's job.
+        self.assertEqual(self.laptop(raw_two).get('/api/v1/ingest/etsy/next-job/').json()['job_id'], amh)
+        self.assertIsNone(self.laptop(raw_two).get('/api/v1/ingest/etsy/next-job/').json()['job_id'])
+        self.assertEqual(HebScrapeJob.objects.get(id=second_iq).status, HebScrapeJob.Status.PENDING)
+
+        # Once the first IQ job ends, either laptop can take the next one.
+        self.finish(raw_one, first_iq)
+        self.assertEqual(self.laptop(raw_two).get('/api/v1/ingest/etsy/next-job/').json()['job_id'], second_iq)
+
+    def test_a_dead_laptop_stops_holding_its_store_after_twelve_hours(self):
+        _, raw = make_token('worker-1', ['reverb', 'etsy'], None)
+        first = self.queue(self.page, rows=[['IQ', 'S1', '1', '1']], store_name='')
+        second = self.queue(self.page_b, rows=[['IQ', 'S2', '1', '1']], store_name='')
+        self.assertEqual(self.laptop(raw).get('/api/v1/ingest/etsy/next-job/').json()['job_id'], first)
+        self.assertIsNone(self.laptop(raw).get('/api/v1/ingest/etsy/next-job/').json()['job_id'])
+        HebScrapeJob.objects.filter(id=first).update(claimed_at=timezone.now() - timedelta(hours=13))
+        self.assertEqual(self.laptop(raw).get('/api/v1/ingest/etsy/next-job/').json()['job_id'], second)
 
     def test_queue_position_counts_only_the_same_store(self):
         first_iq = self.queue(self.page_b, rows=[['IQ', 'S1', '1', '1']], store_name='')

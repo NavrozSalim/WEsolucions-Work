@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import timedelta
 
 from django.core.files.base import ContentFile
 from django.db import transaction
@@ -68,12 +69,31 @@ def token_stores(token: IngestToken) -> list[str]:
     return [str(s).strip().upper() for s in (token.stores or []) if str(s).strip()]
 
 
+# A store's account is logged in on one laptop, through one VPN IP, at a time. A claim older than
+# this is treated as a laptop that died, so it stops holding the store (cancel it on the page too).
+STORE_CLAIM_HOLD = timedelta(hours=12)
+
+
+def busy_stores() -> set[str]:
+    """Stores with a job running on a laptop now, on Reverb or Etsy (both use the store's one profile and IP)."""
+    return {
+        name for name in HebScrapeJob.objects.filter(
+            status=HebScrapeJob.Status.CLAIMED,
+            job_type__gt='',
+            claimed_at__gte=timezone.now() - STORE_CLAIM_HOLD,
+        ).exclude(store_name='').values_list('store_name', flat=True)
+    }
+
+
 def _pick_excel_job(vendor: str, token: IngestToken) -> HebScrapeJob | None:
     """Oldest pending Excel job this laptop may run.
 
     Same tenant rule as ``_pick_pending_desktop_job`` (a token with an owner only
     sees that owner's jobs), plus the laptop's store list: a laptop assigned to
     IQ never takes an MMS job. No store list means any store.
+
+    A store with a job already running on any laptop is skipped, so two laptops never
+    work the same account at once; its next job waits and other stores' jobs go ahead.
     """
     base = HebScrapeJob.objects.select_for_update(skip_locked=True).filter(
         status=HebScrapeJob.Status.PENDING,
@@ -85,6 +105,9 @@ def _pick_excel_job(vendor: str, token: IngestToken) -> HebScrapeJob | None:
         base = base.filter(store_name__in=stores)
     if token.created_by_id:
         base = base.filter(requested_by_id=token.created_by_id)
+    busy = busy_stores()
+    if busy:
+        base = base.exclude(store_name__in=busy)
     return base.order_by('requested_at').first()
 
 
