@@ -465,6 +465,33 @@ export const downloadMydealTemplates = (storeId, type = 'both', vendor = null) =
     });
 };
 
+const OFS_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** Temporary OFS: the store's current hold file, or has_file false. */
+export const getTemporaryOfs = (storeId) =>
+    api.get(`/stores/${storeId}/mydeal/temporary-ofs/`);
+
+/** Replace the store's Temporary OFS workbook. Add holds the SKU at inventory 0. */
+export const uploadTemporaryOfs = (storeId, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post(`/stores/${storeId}/mydeal/temporary-ofs/`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    });
+};
+
+export const downloadTemporaryOfsTemplate = (storeId) =>
+    apiDownload(api, `/stores/${storeId}/mydeal/temporary-ofs/template/`, {
+        fallbackFilename: 'Temporary-OFS-template.xlsx',
+        mimeType: OFS_XLSX,
+    });
+
+export const downloadTemporaryOfsFile = (storeId, filename) =>
+    apiDownload(api, `/stores/${storeId}/mydeal/temporary-ofs/file/`, {
+        fallbackFilename: filename || 'Temporary-OFS.xlsx',
+        mimeType: OFS_XLSX,
+    });
+
 /**
  * Push scraped/synced listings to marketplace (no vendor scrape).
  * Always Celery when runInline is false — never inline (avoids Gunicorn 120s kill on large catalogs).

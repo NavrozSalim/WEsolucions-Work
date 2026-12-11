@@ -301,6 +301,8 @@ class Command(BaseCommand):
             listing.sale_price_cents = cents
             listing.original_price_cents = cents
             listing.inventory = qty
+            from catalog.temporary_ofs import clamp_listing_stock
+            listing.inventory = clamp_listing_stock(listing, listing.inventory)
             listing.infinite_quantity = False
             listing.inventory_sync_status = InventorySyncStatus.SYNCED
             listing.updated_at = now

@@ -692,7 +692,8 @@ def run_store_sync(self, store_id):
                 )
                 if vendor_price is not None else None
             )
-            new_stock = _apply_inventory(vendor_stock, inventory)
+            from catalog.temporary_ofs import clamp_mapping_stock
+            new_stock = clamp_mapping_stock(pm, _apply_inventory(vendor_stock, inventory))
 
             VendorPrice.objects.create(
                 product=pm.product,

@@ -23,6 +23,7 @@ import {
     Plus,
     Layers,
     SearchCheck,
+    CircleOff,
 } from 'lucide-react';
 import { getMarketplaces, deleteStore } from '../../services/storeService';
 import {
@@ -53,6 +54,7 @@ import {
     getMydealTemplateStatus,
 } from '../../services/catalogService';
 import MydealUploadModal from '../../components/catalog/MydealUploadModal';
+import TemporaryOfsModal from '../../components/catalog/TemporaryOfsModal';
 import MydealMarketplaceUploadModal from '../../components/catalog/MydealMarketplaceUploadModal';
 import ListingFormModal from '../../components/listings/ListingFormModal';
 import VendorFileButton from '../../components/catalog/VendorFileButton';
@@ -1123,6 +1125,7 @@ export default function Catalog() {
     const [marketplaceLookupOpen, setMarketplaceLookupOpen] = useState(false);
     const [createdReloadNonce, setCreatedReloadNonce] = useState(0);
     const [mydealUploadOpen, setMydealUploadOpen] = useState(false);
+    const [temporaryOfsOpen, setTemporaryOfsOpen] = useState(false);
     const [mydealDownloadOpen, setMydealDownloadOpen] = useState(false);
     const [mydealDownloading, setMydealDownloading] = useState(false);
     const [mydealMarketplaceOpen, setMydealMarketplaceOpen] = useState(false);
@@ -2915,6 +2918,15 @@ export default function Catalog() {
                                     >
                                         Upload catalog
                                     </Button>
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => setTemporaryOfsOpen(true)}
+                                        title="Hold SKUs at inventory 0 until a later file removes them"
+                                    >
+                                        <CircleOff className="h-4 w-4 mr-1.5" />
+                                        Temporary OFS
+                                    </Button>
                                     <div className="relative">
                                         <Button
                                             variant="secondary"
@@ -3888,6 +3900,18 @@ export default function Catalog() {
                 onClose={() => setMydealUploadOpen(false)}
                 onComplete={() => {
                     getCatalogStores(selectedMarketplace || null).then((r) => setStoreList(Array.isArray(r.data) ? r.data : []));
+                }}
+            />
+
+            <TemporaryOfsModal
+                open={temporaryOfsOpen && !!selectedStore && isMydealStore}
+                storeId={selectedStore}
+                onClose={() => setTemporaryOfsOpen(false)}
+                onApplied={(msg) => {
+                    setMessage(msg);
+                    setFlowStatus('success');
+                    setCatalogMutationNonce((n) => n + 1);
+                    setCreatedReloadNonce((n) => n + 1);
                 }}
             />
 

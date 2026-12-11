@@ -577,6 +577,9 @@ class _SkuLookup:
         self.by_sku = _listing_data_by_sku(store)
         self.by_key = {_sku_key(sku): data for sku, data in self.by_sku.items()}
         self.removed = _catalog_removed_sku_vendors(store)
+        from catalog.temporary_ofs import ofs_keys
+
+        self.ofs = ofs_keys(store.id)
 
     def data(self, sku: str) -> dict[str, Any]:
         return self.by_sku.get(sku) or self.by_key.get(_sku_key(sku)) or {}
@@ -650,6 +653,10 @@ def _inventory_line(tr: MydealTemplateRow, lookup: _SkuLookup) -> list[str]:
     elif key in lookup.removed:
         stock_str = '0'
         discontinued = 'FALSE'
+    elif key in getattr(lookup, 'ofs', ()):
+        # Temporary OFS keeps this SKU at 0. A blank cell would leave the old quantity.
+        stock_str = '0'
+        discontinued = 'TRUE' if _is_discontinued(tr.discontinued) else (tr.discontinued or 'FALSE')
     else:
         stock = lookup.data(sku).get('stock')
         stock_str = ''

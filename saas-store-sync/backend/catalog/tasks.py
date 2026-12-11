@@ -202,7 +202,8 @@ def _apply_v8_stock(
         stock=int(stock),
     )
     pm.store_price = new_price
-    pm.store_stock = int(_apply_inventory(stock, inventory))
+    from catalog.temporary_ofs import clamp_mapping_stock
+    pm.store_stock = clamp_mapping_stock(pm, int(_apply_inventory(stock, inventory)))
     pm.sync_status = 'scraped'
     pm.failed_sync_count = 0
     pm.last_scrape_time = now
@@ -1429,7 +1430,8 @@ def _process_catalog_upload_scrape_rows(rows, *, upload, store, upload_id, sessi
                             if nora_vendor_pk
                             else _get_inventory_for_vendor_from_cache(product.vendor_id, inv_by_vid, inv_fb)
                         )
-                        pm.store_stock = int(_apply_inventory(vendor_stock, inventory))
+                        from catalog.temporary_ofs import clamp_mapping_stock
+                        pm.store_stock = clamp_mapping_stock(pm, int(_apply_inventory(vendor_stock, inventory)))
                         pm.sync_status = 'scraped'
                         pm.last_scrape_time = now
                         pm.scrape_error = (
@@ -1532,7 +1534,8 @@ def _process_catalog_upload_scrape_rows(rows, *, upload, store, upload_id, sessi
                 )
                 if new_price is None and vendor_price is not None:
                     new_price = Decimal(str(vendor_price))
-                new_stock = _apply_inventory(vendor_stock, inventory)
+                from catalog.temporary_ofs import clamp_mapping_stock
+                new_stock = clamp_mapping_stock(pm, _apply_inventory(vendor_stock, inventory))
 
                 VendorPrice.objects.create(
                     product=product,
@@ -2224,7 +2227,10 @@ def _process_store_wide_scrape_mappings(
             if vendor_price is None:
                 if uses_nora:
                     try:
-                        pm.store_stock = int(_apply_inventory(vendor_stock or 0, inventory))
+                        from catalog.temporary_ofs import clamp_mapping_stock
+                        pm.store_stock = clamp_mapping_stock(
+                            pm, int(_apply_inventory(vendor_stock or 0, inventory)),
+                        )
                         pm.sync_status = 'scraped'
                         pm.last_scrape_time = now
                         pm.scrape_error = (
@@ -2316,7 +2322,8 @@ def _process_store_wide_scrape_mappings(
                 )
                 if new_price is None and vendor_price is not None:
                     new_price = Decimal(str(vendor_price))
-                new_stock = _apply_inventory(vendor_stock, inventory)
+                from catalog.temporary_ofs import clamp_mapping_stock
+                new_stock = clamp_mapping_stock(pm, _apply_inventory(vendor_stock, inventory))
 
                 VendorPrice.objects.create(
                     product=product,
@@ -3553,7 +3560,8 @@ def _run_pending_feed_ingest(
             )
             if new_price is None:
                 new_price = price
-            new_stock = _apply_inventory(stock_val, inventory)
+            from catalog.temporary_ofs import clamp_mapping_stock
+            new_stock = clamp_mapping_stock(pm, _apply_inventory(stock_val, inventory))
         except Exception as apply_err:
             logger.exception(
                 '%s apply failed for SKU %s (store=%s): %s',

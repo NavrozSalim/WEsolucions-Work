@@ -650,3 +650,56 @@ class MydealUploadRun(models.Model):
 
     def __str__(self):
         return f'MyDeal upload {self.id} ({self.status})'
+
+
+class TemporaryOfsUpload(models.Model):
+    """The one Temporary OFS workbook stored for a store. A new upload replaces it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    store = models.OneToOneField(
+        Store,
+        on_delete=models.CASCADE,
+        related_name='temporary_ofs_upload',
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+    )
+    original_filename = models.CharField(max_length=255, blank=True, default='')
+    source_file = models.FileField(upload_to='temporary_ofs/%Y/%m/', max_length=500)
+    uploaded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'catalog_temporaryofsupload'
+
+    def __str__(self):
+        return self.original_filename or f'Temporary OFS {self.store_id}'
+
+
+class TemporaryOfsSku(models.Model):
+    """A marketplace SKU held at inventory 0 until a later Temporary OFS file drops it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    store = models.ForeignKey(
+        Store,
+        on_delete=models.CASCADE,
+        related_name='temporary_ofs_skus',
+    )
+    sku_key = models.CharField(max_length=255)
+    sku = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'catalog_temporaryofssku'
+        constraints = [
+            models.UniqueConstraint(fields=['store', 'sku_key'], name='uq_ofs_store_sku'),
+        ]
+        indexes = [
+            models.Index(fields=['store', 'sku_key'], name='cat_ofs_store_sku'),
+        ]
+
+    def __str__(self):
+        return self.sku

@@ -182,6 +182,8 @@ def apply_runner_result_to_listings(
         listing.sale_price_cents = cents
         listing.original_price_cents = cents
         listing.inventory = int(_apply_inventory(raw_stock, inventory_settings))
+        from catalog.temporary_ofs import clamp_listing_stock
+        listing.inventory = clamp_listing_stock(listing, listing.inventory)
         listing.infinite_quantity = False
         listing.inventory_sync_status = InventorySyncStatus.SCRAPED
         listing.last_scrape_error = ""

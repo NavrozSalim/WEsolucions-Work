@@ -34,6 +34,11 @@ from .mydeal_views import (
     MydealTemplateUploadView,
     MydealTemplateExportView,
 )
+from .temporary_ofs_views import (
+    TemporaryOfsFileView,
+    TemporaryOfsTemplateView,
+    TemporaryOfsView,
+)
 from .ingest_views import (
     HebIngestView,
     HebIngestUrlsView,
@@ -117,6 +122,9 @@ urlpatterns = [
     path('stores/<uuid:store_pk>/mydeal/templates/status/', MydealTemplateStatusView.as_view(), name='mydeal-template-status'),
     path('stores/<uuid:store_pk>/mydeal/templates/upload/', MydealTemplateUploadView.as_view(), name='mydeal-template-upload'),
     path('stores/<uuid:store_pk>/mydeal/templates/export/', MydealTemplateExportView.as_view(), name='mydeal-template-export'),
+    path('stores/<uuid:store_pk>/mydeal/temporary-ofs/', TemporaryOfsView.as_view(), name='mydeal-temporary-ofs'),
+    path('stores/<uuid:store_pk>/mydeal/temporary-ofs/template/', TemporaryOfsTemplateView.as_view(), name='mydeal-temporary-ofs-template'),
+    path('stores/<uuid:store_pk>/mydeal/temporary-ofs/file/', TemporaryOfsFileView.as_view(), name='mydeal-temporary-ofs-file'),
     path('stores/<uuid:store_pk>/mydeal/upload-runs/', mdu.UploadRunsView.as_view(), name='mydeal-upload-runs'),
     path('stores/<uuid:store_pk>/mydeal/upload-runs/<uuid:run_id>/', mdu.UploadRunDetailView.as_view(), name='mydeal-upload-run'),
     path('stores/<uuid:store_pk>/mydeal/upload-runs/<uuid:run_id>/cancel/', mdu.UploadRunCancelView.as_view(), name='mydeal-upload-run-cancel'),

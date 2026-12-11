@@ -134,11 +134,13 @@ def push_product_mapping_to_marketplace(
     if not listing_id:
         return False, 'no_marketplace_child_sku'
 
+    from catalog.temporary_ofs import clamp_mapping_stock
+
     kwargs = adapter_push_kwargs(
         store,
         pm,
         posted,
-        int(pm.store_stock or 0),
+        clamp_mapping_stock(pm, int(pm.store_stock or 0)),
         price_by_vendor_id=price_by_vendor_id,
         price_fallback=price_fallback,
     )

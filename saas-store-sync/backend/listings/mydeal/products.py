@@ -1006,6 +1006,10 @@ def push_inventory(listings: list[StoreListing], store) -> dict:
             price = (Decimal(cents) / Decimal(100)) if cents else Decimal("0")
         qty = int(listing.inventory or 0)
         unlimited = bool(listing.infinite_quantity)
+        from catalog.temporary_ofs import listing_is_held
+        if listing_is_held(listing):
+            qty = 0
+            unlimited = False
         buyable = {
             "ExternalBuyableProductID": buyable_id,
             "SKU": sku,

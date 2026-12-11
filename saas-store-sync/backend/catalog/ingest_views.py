@@ -282,7 +282,8 @@ def _apply_to_mappings(
             )
             if new_price is None and vendor_price is not None:
                 new_price = Decimal(str(vendor_price))
-            new_stock = _apply_inventory(vendor_stock, inventory)
+            from catalog.temporary_ofs import clamp_mapping_stock
+            new_stock = clamp_mapping_stock(pm, _apply_inventory(vendor_stock, inventory))
 
             pm.store_price = new_price
             pm.store_stock = new_stock

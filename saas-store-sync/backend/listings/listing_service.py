@@ -791,6 +791,10 @@ def _apply_fields(listing: StoreListing, data: dict):
         listing.inventory = 0 if listing.infinite_quantity else int(data.get("inventory") or 0)
     except (TypeError, ValueError):
         listing.inventory = 0
+    from catalog.temporary_ofs import listing_is_held
+    if listing_is_held(listing):
+        listing.inventory = 0
+        listing.infinite_quantity = False
     # Reverb/Etsy/Temu use a single Price → store as both original + sale
     if _store_kind(store) in ("reverb", "etsy", "temu"):
         price = data.get("sale_price")
@@ -2908,6 +2912,7 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
         _get_inventory_for_vendor_from_cache,
         _get_pricing_for_vendor_from_cache,
     )
+    from catalog.temporary_ofs import clamp_listing_stock
     from .template_routing import is_nora_like
 
     qs = _scrapeable_listings_qs(user, store, listing_ids)
@@ -3515,7 +3520,9 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                             inventory_settings = _get_inventory_for_vendor_from_cache(
                                 inventory_vendor, inv_by_vid, inv_fb,
                             )
-                            listing.inventory = int(_apply_inventory(raw_stock, inventory_settings))
+                            listing.inventory = clamp_listing_stock(
+                                listing, int(_apply_inventory(raw_stock, inventory_settings)),
+                            )
                             listing.infinite_quantity = False
                             row["inventory"] = listing.inventory
                         row["ok"] = True
@@ -3817,7 +3824,9 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
                         raw_stock = max(0, int(stock))
                     except (TypeError, ValueError):
                         raw_stock = 0
-                    listing.inventory = int(_apply_inventory(raw_stock, inventory_settings))
+                    listing.inventory = clamp_listing_stock(
+                        listing, int(_apply_inventory(raw_stock, inventory_settings)),
+                    )
                     listing.infinite_quantity = False
                     update_fields.extend(["inventory", "infinite_quantity"])
                     row["inventory"] = listing.inventory
