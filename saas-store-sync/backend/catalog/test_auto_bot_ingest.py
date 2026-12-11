@@ -357,6 +357,27 @@ class AutoBotIngestTests(TestCase):
         self.assertIsNone(laptop.get('/api/v1/ingest/etsy/next-job/?stores=IQ').json()['job_id'])
         self.assertEqual(laptop.get('/api/v1/ingest/etsy/next-job/').json()['job_id'], mms)
 
+    def test_page_shows_stores_a_laptop_reported_and_the_store_it_is_running(self):
+        _, raw = make_token('worker-1', ['reverb', 'etsy'], None)
+        IngestToken.objects.exclude(label='worker-1').update(is_active=False)
+        mms = self.queue(self.page, rows=[['MMS', 'S1', '1', '1']], store_name='')
+        iq = self.queue(self.page, rows=[['IQ', 'S2', '1', '1']], store_name='')
+
+        def laptop_row():
+            laptops = self.page.get('/api/v1/auto-bot/laptops/').json()['laptops']
+            return next(l for l in laptops if l['label'] == 'worker-1')
+
+        self.assertIsNone(laptop_row()['can_run'])
+        self.laptop(raw).get('/api/v1/ingest/etsy/next-job/?stores=IQ,AMH')
+        row = laptop_row()
+        self.assertEqual(row['can_run'], ['AMH', 'IQ'])
+        self.assertEqual((row['busy'], row['job_store']), (True, 'IQ'))
+
+        # MMS is on no laptop's list, so the page says no laptop is set up for it.
+        jobs = {j['id']: j for j in self.page.get('/api/v1/auto-bot/jobs/').json()['jobs']}
+        self.assertFalse(jobs[mms]['has_laptop'])
+        self.assertTrue(jobs[iq]['has_laptop'])
+
     def test_a_dead_laptop_stops_holding_its_store_after_twelve_hours(self):
         _, raw = make_token('worker-1', ['reverb', 'etsy'], None)
         first = self.queue(self.page, rows=[['IQ', 'S1', '1', '1']], store_name='')

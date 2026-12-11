@@ -198,7 +198,7 @@ export default function AutoBot() {
                                     className="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
                                 />
                                 <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                                    Leave empty to split the file by store_name: one job per store, each on that store&apos;s laptop.
+                                    Leave empty to split the file by store_name: one job per store, each on a free laptop that has that store set up.
                                 </p>
                             </div>
                         </div>
@@ -256,7 +256,7 @@ export default function AutoBot() {
                     <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
                         <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Laptops</h2>
                         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                            Each laptop runs the Etsy and Reverb jobs for its own stores, oldest first.
+                            Any laptop can run any store it has set up. A store runs one job at a time (Etsy and Reverb together), oldest first.
                         </p>
                     </div>
                     {laptops.length === 0 ? (
@@ -269,8 +269,11 @@ export default function AutoBot() {
                                 const seen = laptop.last_used_at ? Date.parse(laptop.last_used_at) : 0;
                                 const online = seen && now - seen < ONLINE_MS;
                                 let state;
-                                if (online && laptop.busy) state = laptop.job_label ? `Running ${laptop.job_label}` : 'Busy';
-                                else if (online) state = 'Free';
+                                if (online && laptop.busy) {
+                                    state = laptop.job_label
+                                        ? `Running ${laptop.job_label}${laptop.job_store ? ` · ${laptop.job_store}` : ''}`
+                                        : 'Busy';
+                                } else if (online) state = 'Free';
                                 else if (seen) state = `Offline · last seen ${formatTime(laptop.last_used_at)}`;
                                 else state = 'Never connected';
                                 const variant = !online ? 'default' : laptop.busy ? 'warning' : 'success';
@@ -283,7 +286,13 @@ export default function AutoBot() {
                                         <div className="min-w-0 flex-1">
                                             <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{laptop.label}</p>
                                             <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                                                {laptop.stores?.length ? laptop.stores.join(', ') : 'Any store'}
+                                                {laptop.stores?.length
+                                                    ? `Only ${laptop.stores.join(', ')}`
+                                                    : laptop.can_run?.length
+                                                        ? `Any store · set up: ${laptop.can_run.join(', ')}`
+                                                        : laptop.can_run
+                                                            ? 'Any store · none set up yet'
+                                                            : 'Any store'}
                                             </p>
                                         </div>
                                         <Badge variant={variant} className="max-w-[55%] truncate" title={state}>

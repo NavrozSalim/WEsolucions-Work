@@ -19,6 +19,7 @@ import logging
 import uuid
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.http import FileResponse, Http404
@@ -124,6 +125,28 @@ def _stores_param(request) -> set | None:
     return {part.strip().upper() for part in raw.split(',') if part.strip()}
 
 
+_REPORTED_KEY = 'autobot:laptop-stores:{}'
+_REPORTED_TTL = 60 * 60 * 24  # a laptop that stops polling stops being listed with stores after a day
+
+
+def remember_stores(token: IngestToken, stores: set | None) -> None:
+    """Keep what the laptop last said it can run, for the Auto Bot page. Never blocks a poll."""
+    if stores is None:
+        return
+    try:
+        cache.set(_REPORTED_KEY.format(token.id), sorted(stores), _REPORTED_TTL)
+    except Exception:
+        logger.warning('Could not remember the stores of laptop %s', token.label)
+
+
+def reported_stores(token: IngestToken) -> list[str] | None:
+    """Stores the laptop last said it can run, or None when it never said (older runner)."""
+    try:
+        return cache.get(_REPORTED_KEY.format(token.id))
+    except Exception:
+        return None
+
+
 def _not_found() -> Response:
     return Response({'error': 'Job not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -143,8 +166,10 @@ class ExcelIngestNextJobView(_ExcelIngestBase):
 
     def get(self, request, vendor=None, *args, **kwargs):
         token = self._auth(request, vendor)
+        can_run = _stores_param(request)
+        remember_stores(token, can_run)
         with transaction.atomic():
-            job = _pick_excel_job(vendor, token, _stores_param(request))
+            job = _pick_excel_job(vendor, token, can_run)
             if job is not None:
                 job.status = HebScrapeJob.Status.CLAIMED
                 job.claimed_at = timezone.now()

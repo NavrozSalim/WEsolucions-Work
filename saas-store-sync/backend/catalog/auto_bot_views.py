@@ -20,7 +20,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .excel_ingest_views import token_stores
+from .excel_ingest_views import reported_stores, token_stores
 from .excel_jobs import (
     EXCEL_JOB_VENDORS,
     JOB_TYPES,
@@ -77,7 +77,10 @@ def _has_laptop(job: HebScrapeJob, tokens: list[IngestToken]) -> bool:
     for tok in tokens:
         stores = token_stores(tok)
         if job.vendor_code in (tok.scopes or []) and (not stores or job.store_name in stores):
-            return True
+            # A laptop that said which stores it has profiles for only counts for those.
+            can_run = reported_stores(tok)
+            if can_run is None or job.store_name in can_run:
+                return True
     return False
 
 
@@ -223,9 +226,11 @@ class AutoBotLaptopsView(APIView):
                 'label': tok.label,
                 'scopes': scopes,
                 'stores': token_stores(tok),
+                'can_run': reported_stores(tok),
                 'shared': tok.created_by_id is None,
                 'busy': job is not None,
                 'job_label': JOB_TYPES.get(job.job_type, {}).get('label', '') if mine else '',
+                'job_store': job.store_name if mine else '',
                 'last_used_at': tok.last_used_at.isoformat() if tok.last_used_at else None,
             })
         return Response({'laptops': laptops, 'now': timezone.now().isoformat()})
