@@ -7,7 +7,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from catalog.mydeal_templates import store_is_mydeal
 from catalog.temporary_ofs import (
     TemporaryOfsError,
     apply_workbook,
@@ -18,11 +17,8 @@ from catalog.temporary_ofs import (
 from users.org_scope import get_store_for_user
 
 
-def _mydeal_store(request, store_pk):
-    store = get_store_for_user(request.user, store_pk, select_related=('marketplace',))
-    if not store_is_mydeal(store):
-        return None, Response({'error': 'Not a Mydeal store.'}, status=status.HTTP_400_BAD_REQUEST)
-    return store, None
+def _store(request, store_pk):
+    return get_store_for_user(request.user, store_pk, select_related=('marketplace',))
 
 
 class TemporaryOfsView(APIView):
@@ -30,15 +26,10 @@ class TemporaryOfsView(APIView):
     parser_classes = (MultiPartParser, FormParser)
 
     def get(self, request, store_pk):
-        store, error = _mydeal_store(request, store_pk)
-        if error is not None:
-            return error
-        return Response(status_payload(store))
+        return Response(status_payload(_store(request, store_pk)))
 
     def post(self, request, store_pk):
-        store, error = _mydeal_store(request, store_pk)
-        if error is not None:
-            return error
+        store = _store(request, store_pk)
         file_obj = request.data.get('file')
         if not file_obj:
             return Response({'error': 'No file provided.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -53,9 +44,7 @@ class TemporaryOfsTemplateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, store_pk):
-        _store, error = _mydeal_store(request, store_pk)
-        if error is not None:
-            return error
+        _store(request, store_pk)
         return template_response()
 
 
@@ -63,9 +52,7 @@ class TemporaryOfsFileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, store_pk):
-        store, error = _mydeal_store(request, store_pk)
-        if error is not None:
-            return error
+        store = _store(request, store_pk)
         try:
             return last_file_response(store)
         except TemporaryOfsError as exc:

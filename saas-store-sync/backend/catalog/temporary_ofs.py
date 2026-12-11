@@ -1,4 +1,4 @@
-"""Temporary OFS: hold chosen MyDeal SKUs at inventory 0 until a later file drops them.
+"""Temporary OFS: hold chosen SKUs at inventory 0 until a later file drops them.
 
 The store keeps one workbook. Uploading another replaces that file and rebuilds
 the hold list from it. STATUS Add is on the list. STATUS Remove is off the list.
@@ -427,16 +427,20 @@ def _zero_local(hold_keys: set[str], found: dict[str, dict]) -> None:
 
 def _push_marketplace(store, user, hold_keys: set[str], found: dict[str, dict]) -> str:
     if not hold_keys:
-        return 'No SKUs are held, so nothing was sent to MyDeal.'
+        return 'No SKUs are held, so nothing was sent to the marketplace.'
     try:
-        from listings.mydeal.unmapped_delete import uses_api
+        from catalog.mydeal_templates import store_is_mydeal
 
-        if uses_api(store):
-            return _push_api(store, hold_keys)
-        return _queue_upload(store, user, hold_keys, found)
+        if store_is_mydeal(store):
+            from listings.mydeal.unmapped_delete import uses_api
+
+            if uses_api(store):
+                return _push_api(store, hold_keys)
+            return _queue_upload(store, user, hold_keys, found)
+        return _push_store_stock(store, user, hold_keys, found)
     except Exception as exc:
         logger.exception('Temporary OFS marketplace update failed for store %s', store.id)
-        return f'MyDeal: stock was not sent ({exc}). Local stock is 0.'
+        return f'Marketplace: stock was not sent ({exc}). Local stock is 0.'
 
 
 def _push_api(store, hold_keys: set[str]) -> str:
@@ -530,6 +534,59 @@ def _queue_upload(store, user, hold_keys: set[str], found: dict[str, dict]) -> s
         f'MyDeal: inventory upload queued for {names} (run {run.id}). '
         'The file sends stock 0 for held SKUs.'
     )
+
+
+def _held_rows(hold_keys: set[str], found: dict[str, dict]) -> tuple[list, list]:
+    mappings = []
+    listings = []
+    seen_m: set = set()
+    seen_l: set = set()
+    for key in hold_keys:
+        info = found.get(key) or {}
+        for pm in info.get('mappings') or []:
+            if pm.id not in seen_m:
+                seen_m.add(pm.id)
+                pm.store_stock = 0
+                mappings.append(pm)
+        for listing in info.get('listings') or []:
+            if listing.id not in seen_l:
+                seen_l.add(listing.id)
+                listings.append(listing)
+    return mappings, listings
+
+
+def _push_store_stock(store, user, hold_keys: set[str], found: dict[str, dict]) -> str:
+    """Send stock 0 through this store's normal inventory push."""
+    from catalog.marketplace_push import push_product_mapping_to_marketplace
+    from listings.errors import MarketplaceError
+    from listings.listing_service import push_inventory
+
+    mappings, listings = _held_rows(hold_keys, found)
+    sent = 0
+    failed: list[str] = []
+    for pm in mappings:
+        ok, err = push_product_mapping_to_marketplace(pm, store)
+        if ok:
+            sent += 1
+        elif err:
+            failed.append(str(err))
+    if listings:
+        owner = getattr(store, 'user', None) or user
+        try:
+            result = push_inventory(owner, store, [row.id for row in listings], allow_async=False)
+        except MarketplaceError as exc:
+            failed.append(str(exc))
+        else:
+            sent += int(result.get('pushed') or 0)
+            if not result.get('ok') and result.get('message'):
+                failed.append(str(result.get('message')))
+    if not mappings and not listings:
+        return 'Local stock is 0. These SKUs have no marketplace listing to update.'
+    note = f'Marketplace: stock 0 sent for {sent} product(s).'
+    if failed:
+        note += ' Not sent: ' + ' | '.join(failed[:5]) + '.'
+    note += ' Local stock is 0.'
+    return note
 
 
 def _sample(items: list[str]) -> str:

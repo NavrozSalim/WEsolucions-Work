@@ -2899,6 +2899,15 @@ export default function Catalog() {
                                     </Button>
                                 </>
                             )}
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setTemporaryOfsOpen(true)}
+                                title="Hold SKUs at inventory 0 until a later file removes them"
+                            >
+                                <CircleOff className="h-4 w-4 mr-1.5" />
+                                Temporary OFS
+                            </Button>
                             {isMydealStore ? (
                                 <>
                                     <Button
@@ -2917,15 +2926,6 @@ export default function Catalog() {
                                         disabled={uploading}
                                     >
                                         Upload catalog
-                                    </Button>
-                                    <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        onClick={() => setTemporaryOfsOpen(true)}
-                                        title="Hold SKUs at inventory 0 until a later file removes them"
-                                    >
-                                        <CircleOff className="h-4 w-4 mr-1.5" />
-                                        Temporary OFS
                                     </Button>
                                     <div className="relative">
                                         <Button
@@ -3904,7 +3904,7 @@ export default function Catalog() {
             />
 
             <TemporaryOfsModal
-                open={temporaryOfsOpen && !!selectedStore && isMydealStore}
+                open={temporaryOfsOpen && !!selectedStore}
                 storeId={selectedStore}
                 onClose={() => setTemporaryOfsOpen(false)}
                 onApplied={(msg) => {

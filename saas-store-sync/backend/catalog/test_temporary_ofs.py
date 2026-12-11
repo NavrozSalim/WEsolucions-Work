@@ -256,3 +256,30 @@ class TemporaryOfsTests(TestCase):
         ]
         self.assertEqual(quantities, [0])
         self.assertEqual(MydealUploadRun.objects.filter(store=self.store).count(), 0)
+
+    @patch('catalog.marketplace_push.push_product_mapping_to_marketplace', return_value=(True, None))
+    def test_other_marketplace_store_accepts_the_file(self, push):
+        kogan, _ = Marketplace.objects.get_or_create(code='kogan', defaults={'name': 'Kogan'})
+        store = Store.objects.create(
+            user=self.user,
+            name='Kogan OFS',
+            region='AU',
+            api_token='tok-k',
+            marketplace=kogan,
+        )
+        mapping = ProductMapping.objects.create(
+            store=store,
+            product=self.product,
+            marketplace_child_sku='KG-SKU-1',
+            marketplace_id='KG-1',
+            store_price=Decimal('30.00'),
+            store_stock=6,
+            is_active=True,
+        )
+        result = apply_workbook(store, self.user, _xlsx([['SKU', 'STATUS'], ['KG-SKU-1', 'Add']]))
+        mapping.refresh_from_db()
+        self.assertEqual(mapping.store_stock, 0)
+        self.assertEqual(result['sku_count'], 1)
+        self.assertIn('stock 0 sent for 1 product', result['marketplace'])
+        push.assert_called_once()
+        self.assertEqual(push.call_args[0][0].store_stock, 0)
