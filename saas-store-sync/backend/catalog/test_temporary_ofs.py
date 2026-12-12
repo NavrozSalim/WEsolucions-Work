@@ -331,3 +331,21 @@ class HeldSkuWithoutPriceTests(TestCase):
         self.assertFalse(ok)
         self.assertEqual(err, 'no_store_price')
         get_adapter.return_value.update_inventory.assert_not_called()
+
+    def test_every_push_sends_zero_and_resets_a_wrong_row(self):
+        """A scrape worker on old code wrote vendor stock into a held row."""
+        from catalog.marketplace_rrp import adapter_push_kwargs
+
+        ProductMapping.objects.filter(pk=self.held.pk).update(store_stock=25, store_price=Decimal('190.37'))
+        self.held.refresh_from_db()
+        kwargs = adapter_push_kwargs(self.store, self.held, self.held.store_price, self.held.store_stock)
+        self.assertEqual(kwargs['stock'], 0)
+        self.held.refresh_from_db()
+        self.assertEqual(self.held.store_stock, 0)
+
+        ProductMapping.objects.filter(pk=self.free.pk).update(store_stock=25, store_price=Decimal('10.00'))
+        self.free.refresh_from_db()
+        kwargs = adapter_push_kwargs(self.store, self.free, self.free.store_price, self.free.store_stock)
+        self.assertEqual(kwargs['stock'], 25)
+        self.free.refresh_from_db()
+        self.assertEqual(self.free.store_stock, 25)

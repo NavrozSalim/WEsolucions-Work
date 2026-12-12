@@ -99,6 +99,25 @@ def kogan_price_margin_pct_for_pm(
     )
 
 
+def _held_stock(pm, stock: int) -> int:
+    """Stock to send. 0 for a Temporary OFS SKU, whatever the row holds.
+
+    Every marketplace push builds its kwargs here, so the hold reaches the
+    marketplace even when a scrape worker on old code wrote vendor stock into the
+    row. The row is set back to 0 as well, so the Catalog page shows the hold.
+    """
+    if pm is None or stock == 0:
+        return stock
+    from catalog.temporary_ofs import clamp_mapping_stock
+
+    held = clamp_mapping_stock(pm, stock)
+    if held == 0:
+        pm.store_stock = 0
+        if getattr(pm, 'pk', None):
+            type(pm).objects.filter(pk=pm.pk).exclude(store_stock=0).update(store_stock=0)
+    return held
+
+
 def adapter_push_kwargs(
     store,
     pm,
@@ -120,7 +139,7 @@ def adapter_push_kwargs(
     if posted is not None:
         kwargs['price'] = posted
     if stock is not None:
-        kwargs['stock'] = int(stock)
+        kwargs['stock'] = _held_stock(pm, int(stock))
     if store_is_walmart(store) and pm is not None:
         fc = (getattr(pm, 'fulfillment_center_id', None) or '').strip()
         if fc:
