@@ -40,6 +40,14 @@ const LISTING_TARGETS = [
 ];
 
 const LISTING_MARKETPLACES = ['amazon_us', 'ebay_us'];
+// Same values the Etsy listing bot uses when these cells are blank (pounds and inches).
+const ETSY_SIZE_DEFAULTS = { item_weight: '0.5', package_length: '6', package_width: '4', package_height: '2' };
+const ETSY_SIZE_FIELDS = [
+    ['item_weight', 'Weight (lb)'],
+    ['package_length', 'Length (in)'],
+    ['package_width', 'Width (in)'],
+    ['package_height', 'Height (in)'],
+];
 
 function canBuildListings(job) {
     return job.mode === 'product'
@@ -182,9 +190,10 @@ export default function Scraping() {
     const [clearOpen, setClearOpen] = useState(false);
     const [clearing, setClearing] = useState(false);
     const [startingExport, setStartingExport] = useState('');
-    const [reverbJob, setReverbJob] = useState(null);
-    const [reverbStores, setReverbStores] = useState([]);
-    const [reverbStore, setReverbStore] = useState('');
+    const [listingDialog, setListingDialog] = useState(null); // { job, target }
+    const [allStores, setAllStores] = useState(null);
+    const [listingStore, setListingStore] = useState('');
+    const [etsySize, setEtsySize] = useState(ETSY_SIZE_DEFAULTS);
 
     const availableColumns = options?.columns?.[marketplace]?.[mode] || [];
     const defaultColumns = options?.defaults?.[marketplace]?.[mode] || [];
@@ -396,12 +405,12 @@ export default function Scraping() {
         }
     };
 
-    const startExport = async (job, target, storeName = '') => {
+    const startExport = async (job, target, storeName = '', options = {}) => {
         setError('');
         setNotice('');
         setStartingExport(`${job.id}:${target}`);
         try {
-            await createListingExport(job.id, { target, storeName });
+            await createListingExport(job.id, { target, storeName, options });
             setNotice(`${target === 'reverb' ? 'Reverb' : 'Etsy'} file is being built. Images are copied to Bunny first, so this can take a few minutes.`);
             await refreshJobs();
         } catch (err) {
@@ -412,28 +421,28 @@ export default function Scraping() {
     };
 
     const onListings = async (job, target) => {
-        if (target !== 'reverb') {
-            await startExport(job, target);
-            return;
-        }
-        setReverbJob(job);
-        if (reverbStores.length === 0) {
+        setListingDialog({ job, target });
+        setListingStore('');
+        if (allStores === null) {
             try {
                 const res = await getStores();
-                const list = Array.isArray(res.data) ? res.data : res.data?.results || [];
-                setReverbStores(list.filter((store) => (
-                    `${store.marketplace_code || ''} ${store.marketplace_name || ''}`.toLowerCase().includes('reverb')
-                )));
+                setAllStores(Array.isArray(res.data) ? res.data : res.data?.results || []);
             } catch {
-                setReverbStores([]);
+                setAllStores([]);
             }
         }
     };
 
-    const onReverbConfirm = async () => {
-        const job = reverbJob;
-        setReverbJob(null);
-        if (job) await startExport(job, 'reverb', reverbStore);
+    const listingStores = (allStores || []).filter((store) => (
+        `${store.marketplace_code || ''} ${store.marketplace_name || ''}`.toLowerCase().includes(listingDialog?.target || '\u0000')
+    ));
+
+    const onListingConfirm = async () => {
+        const dialog = listingDialog;
+        setListingDialog(null);
+        if (!dialog) return;
+        const options = dialog.target === 'etsy' ? etsySize : {};
+        await startExport(dialog.job, dialog.target, listingStore, options);
     };
 
     if (loading) {
@@ -795,23 +804,53 @@ export default function Scraping() {
                 onClose={() => setDeleteTarget(null)}
                 onConfirm={onDelete}
             />
-            <Modal open={Boolean(reverbJob)} onClose={() => setReverbJob(null)} title="Create Reverb listings">
+            <Modal
+                open={Boolean(listingDialog)}
+                onClose={() => setListingDialog(null)}
+                title={`Create ${listingDialog?.target === 'etsy' ? 'Etsy' : 'Reverb'} listings`}
+            >
                 <div className="space-y-4">
                     <Select
                         label="Store name"
-                        value={reverbStore}
-                        onChange={(e) => setReverbStore(e.target.value)}
+                        value={listingStore}
+                        onChange={(e) => setListingStore(e.target.value)}
                         options={[
                             { value: '', label: 'Leave blank' },
-                            ...reverbStores.map((store) => ({ value: store.name, label: store.name })),
+                            ...listingStores.map((store) => ({ value: store.name, label: store.name })),
                         ]}
                     />
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Products that break the Reverb policy are left out and listed on the Skipped sheet. SKU and UPC stay empty for you to fill. Images are copied to Bunny CDN.
+                        The store name goes in the file's store_name column, which the listing bot and the Auto Bot page need. Leave it blank only if you will type it in yourself.
+                    </p>
+                    {listingDialog?.target === 'etsy' && (
+                        <div>
+                            <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Item weight and package size</span>
+                            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                                {ETSY_SIZE_FIELDS.map(([key, label]) => (
+                                    <label key={key} className="block text-xs text-slate-500 dark:text-slate-400">
+                                        {label}
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            step="0.1"
+                                            value={etsySize[key]}
+                                            onChange={(e) => setEtsySize((prev) => ({ ...prev, [key]: e.target.value }))}
+                                            className="mt-1 block w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-900 outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                                        />
+                                    </label>
+                                ))}
+                            </div>
+                            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                                Used for every product (the scrape has no weight or size). Edit single rows in the file if a product differs.
+                            </p>
+                        </div>
+                    )}
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Products that break the {listingDialog?.target === 'etsy' ? 'Etsy' : 'Reverb'} policy are left out and listed on the Skipped sheet. SKU{listingDialog?.target === 'etsy' ? '' : ' and UPC'} stay empty for you to fill. Images are copied to Bunny CDN.
                     </p>
                     <div className="flex justify-end gap-2">
-                        <Button type="button" variant="secondary" onClick={() => setReverbJob(null)}>Cancel</Button>
-                        <Button type="button" onClick={onReverbConfirm}>
+                        <Button type="button" variant="secondary" onClick={() => setListingDialog(null)}>Cancel</Button>
+                        <Button type="button" onClick={onListingConfirm}>
                             <FileSpreadsheet className="mr-2 h-4 w-4" />
                             Create file
                         </Button>

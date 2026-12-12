@@ -163,8 +163,10 @@ class ListingExportTests(TestCase):
     def tearDown(self):
         self.copy.stop()
 
-    def _export(self, target, store_name=''):
-        export = ListingExport.objects.create(job=self.job, owner=self.user, target=target, store_name=store_name)
+    def _export(self, target, store_name='', options=None):
+        export = ListingExport.objects.create(
+            job=self.job, owner=self.user, target=target, store_name=store_name, options=options or {},
+        )
         run_export(str(export.id))
         export.refresh_from_db()
         return export
@@ -200,17 +202,51 @@ class ListingExportTests(TestCase):
         self.assertIn('Rating', skipped['B000000004'])
 
     def test_etsy_file(self):
-        export = self._export('etsy')
+        export = self._export('etsy', 'AMH')
         self.assertEqual(export.status, 'succeeded', export.error_message)
         ws = load_workbook(io.BytesIO(bytes(export.result_bytes)))['Sheet1']
         self.assertEqual([c.value for c in ws[1]], list(ETSY_COLUMNS))
         row = dict(zip(ETSY_COLUMNS, [c.value for c in ws[2]]))
+        self.assertEqual(row['store_name'], 'AMH')
+        self.assertEqual(
+            (row['item_weight'], row['package_length'], row['package_width'], row['package_height']),
+            ('0.5', '6', '4', '2'),
+        )
         self.assertIsNone(row['sku'])
         self.assertEqual(len(row['tags'].split(', ')), 13)
         self.assertEqual(row['images'].count('; '), 1)
         self.assertEqual(row['when_made'], '2020–2026')
         self.assertEqual(row['category'], 'Heads')
         self.assertNotIn('help@acme.com', row['description'])
+
+    def test_etsy_size_from_the_dialog(self):
+        export = self._export('etsy', 'AMH', {'item_weight': '1.25', 'package_length': '10', 'package_width': 8, 'package_height': 'bad'})
+        ws = load_workbook(io.BytesIO(bytes(export.result_bytes)))['Sheet1']
+        row = dict(zip(ETSY_COLUMNS, [c.value for c in ws[2]]))
+        self.assertEqual(
+            (row['item_weight'], row['package_length'], row['package_width'], row['package_height']),
+            ('1.25', '10', '8', '2'),  # an invalid value falls back to the bot's default
+        )
+
+    def test_api_saves_etsy_store_and_size(self):
+        with patch('discovery.tasks.build_listing_export.delay') as delay:
+            delay.return_value.id = 'task-1'
+            response = self.client.post(
+                f'/api/v1/discovery/jobs/{self.job.id}/listings/',
+                {'target': 'etsy', 'store_name': 'AMH', 'options': {'item_weight': '2', 'package_length': '9'}},
+                format='json',
+            )
+        self.assertEqual(response.status_code, 201, response.data)
+        export = ListingExport.objects.get(pk=response.data['id'])
+        self.assertEqual(export.store_name, 'AMH')
+        self.assertEqual(export.options, {'item_weight': '2', 'package_length': '9'})
+        export.status = 'succeeded'  # a running export would be returned as it is
+        export.save(update_fields=['status'])
+        bad = self.client.post(
+            f'/api/v1/discovery/jobs/{self.job.id}/listings/',
+            {'target': 'etsy', 'options': {'item_weight': '-1'}}, format='json',
+        )
+        self.assertEqual(bad.status_code, 400)
 
     def test_wrong_zip_refused(self):
         self.job.zip_code = '20001'

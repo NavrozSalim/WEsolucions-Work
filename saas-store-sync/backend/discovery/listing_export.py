@@ -1,11 +1,12 @@
 """Turn a finished product-details scrape into a Reverb or Etsy listing workbook.
 
-The column layout matches the two listing bots exactly:
+The column layout matches the two listing bots, plus the store_name column the Auto Bot
+page needs to send each row to the right store:
 - Reverb: Selimum Reverb Listing Automation/create_listing/Create.xlsx
 - Etsy:   Selimum Etsy Listing Automation/data/sample_listings.xlsx
 
-SKU and UPC stay empty for the user to fill. Images are copied to Bunny and
-the CDN links go in the file. Products that fail a policy rule are listed on
+SKU and UPC stay empty for the user to fill. Etsy rows get the item weight and package
+size chosen in the dialog. Images are copied to Bunny and the CDN links go in the file. Products that fail a policy rule are listed on
 the "Skipped" sheet with the reason.
 """
 
@@ -34,7 +35,7 @@ REVERB_COLUMNS = (
     'Category', 'Subcategory', 'sku', 'photos', 'status', 'upc', 'free_shipping', 'amazon_url',
 )
 ETSY_COLUMNS = (
-    'title', 'description', 'images', 'price', 'quantity', 'sku', 'allow_offers', 'category',
+    'store_name', 'title', 'description', 'images', 'price', 'quantity', 'sku', 'allow_offers', 'category',
     'tags', 'shipping_profile', 'item_weight', 'package_length', 'package_width',
     'package_height', 'return_policy', 'who_made_it', 'what_is_it', 'when_made',
     'shop_section', 'featured', 'renewal', 'status',
@@ -49,6 +50,13 @@ ETSY_DEFAULTS = {
     'featured': 'no',
     'renewal': 'Automatic',
     'status': 'Pending',
+}
+# Same values the Etsy bot uses when these cells are blank (pounds and inches).
+ETSY_SIZE_DEFAULTS = {
+    'item_weight': '0.5',
+    'package_length': '6',
+    'package_width': '4',
+    'package_height': '2',
 }
 REVERB_MAX_PHOTOS = 10
 ETSY_MAX_IMAGES = 10
@@ -196,11 +204,21 @@ def etsy_description(item: dict) -> str:
     return '\n\n'.join(blocks)
 
 
-def etsy_row(item: dict, photos: list[str]) -> dict:
+def _size_value(options: dict, key: str) -> str:
+    """The weight or size typed in the dialog, as clean text; the bot's own default when missing or invalid."""
+    number = policy.to_number((options or {}).get(key))
+    if number is None or number <= 0:
+        return ETSY_SIZE_DEFAULTS[key]
+    return f'{number:g}'
+
+
+def etsy_row(item: dict, photos: list[str], store_name: str = '', options: dict | None = None) -> dict:
     leaf = policy.leaf_category(item['category'])
     row = dict.fromkeys(ETSY_COLUMNS, '')
     row.update(ETSY_DEFAULTS)
+    row.update({key: _size_value(options or {}, key) for key in ETSY_SIZE_DEFAULTS})
     row.update({
+        'store_name': store_name,
         'title': _etsy_title(item['title']),
         'description': etsy_description(item),
         'images': '; '.join(photos[:ETSY_MAX_IMAGES]),
@@ -376,7 +394,7 @@ def _build(export: ListingExport) -> None:
         if target == policy.REVERB:
             listings.append(reverb_row(item, photos, export.store_name))
         else:
-            listings.append(etsy_row(item, photos))
+            listings.append(etsy_row(item, photos, export.store_name, export.options))
 
     export.result_bytes = build_workbook(target, listings, skipped)
     export.stats = {

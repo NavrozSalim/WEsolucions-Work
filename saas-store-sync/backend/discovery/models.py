@@ -113,6 +113,8 @@ class ListingExport(models.Model):
     target = models.CharField(max_length=10, choices=Target.choices)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
     store_name = models.CharField(max_length=255, blank=True)
+    # Choices made in the dialog (Etsy: item weight and package size for every row).
+    options = models.JSONField(default=dict, blank=True)
     stats = models.JSONField(default=dict, blank=True)
     error_message = models.TextField(blank=True)
     result_bytes = models.BinaryField(null=True, blank=True)

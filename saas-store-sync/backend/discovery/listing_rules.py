@@ -59,7 +59,7 @@ MANUAL_CHECKS = {
         'Ships from Amazon (optional).',
         'Brand name: check every image.',
         'Edit all images one by one.',
-        'Add the SKU column. Fill item weight and package size.',
+        'Add the SKU column. Item weight and package size are the same for every row (set in the dialog): fix any product that differs.',
         'Final review of every listing before publishing.',
     ),
 }

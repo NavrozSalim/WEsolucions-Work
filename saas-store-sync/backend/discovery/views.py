@@ -29,6 +29,7 @@ from .files import (
 )
 from . import bunny, limits
 from .listing_export import refusal_for
+from . import listing_rules as policy
 from .listing_rules import TARGET_LABELS, TARGETS
 from .models import DiscoveryJob, ListingExport
 from .queue import PENDING_TASK_ID, dispatch_next, positions_for
@@ -701,11 +702,25 @@ class DiscoveryListingExportView(APIView):
         if active is not None:
             return Response(_export_payload(active), status=status.HTTP_200_OK)
         store_name = str(request.data.get('store_name') or '').strip()[:255]
+        options = {}
+        if target == 'etsy':
+            sent = request.data.get('options')
+            sent = sent if isinstance(sent, dict) else {}
+            for key in ('item_weight', 'package_length', 'package_width', 'package_height'):
+                number = policy.to_number(sent.get(key))
+                if sent.get(key) not in (None, '') and (number is None or number <= 0):
+                    return Response(
+                        {'detail': f'{key.replace("_", " ").capitalize()} must be a number above 0.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if number is not None:
+                    options[key] = f'{number:g}'
         export = ListingExport.objects.create(
             job=job,
             owner=request.user,
             target=target,
-            store_name=store_name if target == 'reverb' else '',
+            store_name=store_name,
+            options=options,
         )
         from .tasks import build_listing_export
 

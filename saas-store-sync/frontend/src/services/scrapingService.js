@@ -98,10 +98,11 @@ export async function downloadDiscoveryResult(jobId, format = 'xlsx') {
     });
 }
 
-export async function createListingExport(jobId, { target, storeName = '' }) {
+export async function createListingExport(jobId, { target, storeName = '', options = {} }) {
     const response = await api.post(`/discovery/jobs/${jobId}/listings/`, {
         target,
         store_name: storeName,
+        options,
     });
     return response.data;
 }
