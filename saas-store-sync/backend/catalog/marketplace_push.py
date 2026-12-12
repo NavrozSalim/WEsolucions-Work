@@ -106,6 +106,32 @@ def ensure_sears_rrp_configured(store, kwargs: dict) -> None:
     )
 
 
+def _push_held_stock_only(pm, store) -> tuple[bool, str | None]:
+    """Send stock 0 for a Temporary OFS SKU that has no store price yet.
+
+    The usual push needs a price. A held SKU must still go to 0 on the marketplace,
+    so only the inventory is sent and the price is left as it is there.
+    """
+    from store_adapters import get_adapter
+    from sync.tasks import _resolve_listing_id_for_pm
+
+    adapter = get_adapter(store)
+    listing_id = _resolve_listing_id_for_pm(adapter, pm, store)
+    if not listing_id:
+        return False, 'no_marketplace_child_sku'
+    try:
+        adapter.update_inventory(listing_id, 0)
+        return True, None
+    except Exception as exc:
+        logger.warning(
+            'Marketplace stock-only push failed pm=%s sku=%s: %s',
+            pm.id,
+            getattr(pm, 'marketplace_child_sku', None),
+            exc,
+        )
+        return False, str(exc)[:500]
+
+
 def push_product_mapping_to_marketplace(
     pm,
     store,
@@ -125,16 +151,18 @@ def push_product_mapping_to_marketplace(
     from store_adapters import get_adapter
     from sync.tasks import _resolve_listing_id_for_pm
 
+    from catalog.temporary_ofs import clamp_mapping_stock
+
     posted = quantize_posted_price(pm.store_price)
     if posted is None:
+        if clamp_mapping_stock(pm, 1) == 0:
+            return _push_held_stock_only(pm, store)
         return False, 'no_store_price'
 
     adapter = get_adapter(store)
     listing_id = _resolve_listing_id_for_pm(adapter, pm, store)
     if not listing_id:
         return False, 'no_marketplace_child_sku'
-
-    from catalog.temporary_ofs import clamp_mapping_stock
 
     kwargs = adapter_push_kwargs(
         store,

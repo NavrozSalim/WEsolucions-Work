@@ -283,3 +283,51 @@ class TemporaryOfsTests(TestCase):
         self.assertIn('stock 0 sent for 1 product', result['marketplace'])
         push.assert_called_once()
         self.assertEqual(push.call_args[0][0].store_stock, 0)
+
+
+@override_settings(DEBUG=True, ENCRYPTION_KEY=Fernet.generate_key().decode(), MEDIA_ROOT=_MEDIA)
+class HeldSkuWithoutPriceTests(TestCase):
+    """A held SKU that has no store price yet still goes to 0 on the marketplace."""
+
+    def setUp(self):
+        invalidate_ofs_keys()
+        self.mp, _ = Marketplace.objects.get_or_create(code='kogan', defaults={'name': 'Kogan'})
+        self.vendor = Vendor.objects.get(code='amazonau')
+        self.user = User.objects.create_user(
+            username='ofs_np', email='ofs_np@example.com', password='pass12345',
+        )
+        self.store = Store.objects.create(
+            user=self.user, name='Kogan NP', region='AU', api_token='tok-np', marketplace=self.mp,
+        )
+        product = Product.objects.create(owner=self.user, vendor=self.vendor, vendor_sku='NP-1')
+        self.held = ProductMapping.objects.create(
+            store=self.store, product=product, marketplace_child_sku='NP-HELD',
+            marketplace_id='NP-HELD', store_price=None, store_stock=5, is_active=True,
+        )
+        other = Product.objects.create(owner=self.user, vendor=self.vendor, vendor_sku='NP-2')
+        self.free = ProductMapping.objects.create(
+            store=self.store, product=other, marketplace_child_sku='NP-FREE',
+            marketplace_id='NP-FREE', store_price=None, store_stock=5, is_active=True,
+        )
+        TemporaryOfsSku.objects.create(store=self.store, sku_key='np-held', sku='NP-HELD')
+        invalidate_ofs_keys()
+
+    @patch('store_adapters.get_adapter')
+    def test_held_sku_without_price_sends_stock_zero_only(self, get_adapter):
+        from catalog.marketplace_push import push_product_mapping_to_marketplace
+
+        adapter = get_adapter.return_value
+        ok, err = push_product_mapping_to_marketplace(self.held, self.store)
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        adapter.update_inventory.assert_called_once_with('NP-HELD', 0)
+        adapter.update_product.assert_not_called()
+
+    @patch('store_adapters.get_adapter')
+    def test_sku_not_held_and_without_price_is_still_refused(self, get_adapter):
+        from catalog.marketplace_push import push_product_mapping_to_marketplace
+
+        ok, err = push_product_mapping_to_marketplace(self.free, self.store)
+        self.assertFalse(ok)
+        self.assertEqual(err, 'no_store_price')
+        get_adapter.return_value.update_inventory.assert_not_called()
