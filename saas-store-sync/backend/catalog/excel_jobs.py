@@ -35,6 +35,61 @@ JOB_TYPES: dict[str, dict] = {
 
 MAX_EXCEL_BYTES = 20 * 1024 * 1024
 
+# Sample sheets users can download from the Auto Bot page. The headers are the ones the
+# bots read; the example row shows the format of each value (replace it with real rows).
+_STOCK_TEMPLATE = (
+    ['store_name', 'sku', 'price', 'quantity'],
+    ['IQ', 'IQ-EXAMPLE-001', '24.99', '5'],
+)
+_SKU_TEMPLATE = (
+    ['store_name', 'sku', 'new_sku', 'upc'],
+    ['IQ', 'IQ-EXAMPLE-001', 'IQ-EXAMPLE-001-1', ''],
+)
+_REVERB_CREATE_TEMPLATE = (
+    ['store_name', 'title', 'description', 'remove_branding', 'price', 'quantity', 'Category',
+     'Subcategory', 'sku', 'photos', 'status', 'upc', 'free_shipping'],
+    ['IQ', 'Example 38in Beginner Acoustic Guitar Kit', 'Short description of the item.', 'BRANDNAME',
+     '137.98', '2', 'Acoustic Guitar Kits', '', 'IQ-EXAMPLE-001', 'https://example.com/photo-1.jpg',
+     'draft', '', 'True'],
+)
+_ETSY_CREATE_TEMPLATE = (
+    ['store_name', 'title', 'description', 'photos', 'price', 'quantity', 'sku', 'allow_offers',
+     'category', 'tags', 'shipping_profile', 'item_weight', 'package_length', 'package_width',
+     'package_height', 'return_policy', 'who_made_it', 'what_is_it', 'when_made', 'shop_section',
+     'featured', 'renewal', 'status'],
+    ['AMH', 'Example Burgundy Velvet Ribbon 25mm', 'Short description of the item.',
+     'https://example.com/photo-1.jpg', '18.50', '50', 'AMH-EXAMPLE-001', 'no', 'Ribbons', '',
+     'Standard Ground', '0.6', '8', '6', '3', '30 days', 'Another company', 'A supply or tool',
+     '2020–2026', 'Holiday Ribbons', 'yes', 'Automatic', 'Pending'],
+)
+SAMPLE_TEMPLATES: dict[str, tuple[list[str], list[str]]] = {
+    'reverb-create': _REVERB_CREATE_TEMPLATE,
+    'reverb-stock': _STOCK_TEMPLATE,
+    'reverb-sku': _SKU_TEMPLATE,
+    'etsy-create': _ETSY_CREATE_TEMPLATE,
+    'etsy-stock': _STOCK_TEMPLATE,
+    'etsy-sku': _SKU_TEMPLATE,
+}
+
+
+def sample_template(job_type: str) -> bytes | None:
+    """An .xlsx with the header row and one example row for ``job_type`` (None for an unknown type)."""
+    sample = SAMPLE_TEMPLATES.get(job_type)
+    if sample is None:
+        return None
+    header, example = sample
+    book = Workbook()
+    sheet = book.active
+    sheet.title = 'input'
+    sheet.append(header)
+    sheet.append(example)
+    for column in sheet.columns:
+        width = max(len(str(cell.value or '')) for cell in column)
+        sheet.column_dimensions[column[0].column_letter].width = min(max(width + 2, 12), 40)
+    buf = io.BytesIO()
+    book.save(buf)
+    return buf.getvalue()
+
 # Same header spellings the bots accept for the store column.
 _STORE_ALIASES = {'store_name', 'store name', 'storename', 'store'}
 

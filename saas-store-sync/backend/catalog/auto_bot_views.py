@@ -6,8 +6,11 @@
   POST   /api/v1/auto-bot/jobs/<id>/cancel/
   GET    /api/v1/auto-bot/jobs/<id>/download/<input|done|remaining>/
   GET    /api/v1/auto-bot/laptops/
+  GET    /api/v1/auto-bot/templates/<job_type>/     (sample .xlsx)
 """
 from __future__ import annotations
+
+import io
 
 from django.core.files.base import ContentFile
 from django.db import transaction
@@ -26,6 +29,7 @@ from .excel_jobs import (
     JOB_TYPES,
     ExcelJobError,
     delete_job_files,
+    sample_template,
     split_by_store,
     validate_upload,
 )
@@ -201,6 +205,21 @@ class AutoBotJobDownloadView(APIView):
         stem = (job.input_name or 'jobs.xlsx').rsplit('.', 1)[0]
         name = job.input_name if kind == 'input' else f'{stem} - {kind}.xlsx'
         return FileResponse(field.open('rb'), as_attachment=True, filename=name)
+
+
+class AutoBotTemplateView(APIView):
+    """A sample Excel (header row plus one example row) for a job type."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, job_type):
+        content = sample_template(job_type)
+        if content is None:
+            return Response({'error': 'Unknown job type.'}, status=status.HTTP_404_NOT_FOUND)
+        return FileResponse(
+            io.BytesIO(content), as_attachment=True, filename=f'{job_type}-sample.xlsx',
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
 
 
 class AutoBotLaptopsView(APIView):

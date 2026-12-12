@@ -29,6 +29,13 @@ export async function getAutoBotLaptops() {
     return response.data;
 }
 
+/** A sample .xlsx (header row plus one example row) for a job type. */
+export function downloadAutoBotTemplate(jobType) {
+    return apiDownload(api, `/auto-bot/templates/${jobType}/`, {
+        fallbackFilename: `${jobType}-sample.xlsx`,
+    });
+}
+
 /** kind is 'input', 'done' or 'remaining'. */
 export function downloadAutoBotFile(jobId, kind) {
     return apiDownload(api, `/auto-bot/jobs/${jobId}/download/${kind}/`, {

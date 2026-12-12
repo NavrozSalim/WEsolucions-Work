@@ -11,6 +11,7 @@ import {
     createAutoBotJob,
     deleteAutoBotJob,
     downloadAutoBotFile,
+    downloadAutoBotTemplate,
     getAutoBotJobs,
     getAutoBotLaptops,
 } from '../../services/autoBotService';
@@ -146,6 +147,10 @@ export default function AutoBot() {
         }
     };
 
+    const onDownloadTemplate = () => {
+        downloadAutoBotTemplate(jobType).catch((err) => setError(errorText(err, 'Could not download the sample.')));
+    };
+
     const onDownload = (job, kind) => {
         downloadAutoBotFile(job.id, kind).catch((err) => setError(errorText(err, 'Download failed.')));
     };
@@ -185,6 +190,14 @@ export default function AutoBot() {
                                 {hintFor(jobType) && (
                                     <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{hintFor(jobType)}</p>
                                 )}
+                                <button
+                                    type="button"
+                                    onClick={onDownloadTemplate}
+                                    className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-accent-600 hover:text-accent-700 hover:underline dark:text-accent-400 dark:hover:text-accent-300"
+                                >
+                                    <Download className="h-3.5 w-3.5" />
+                                    Download sample template
+                                </button>
                             </div>
                             <div>
                                 <label htmlFor="autobot-store" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">

@@ -70,6 +70,23 @@ class AutoBotIngestTests(TestCase):
         self.page_b = APIClient()
         self.page_b.force_authenticate(self.user_b)
 
+    # --- sample templates
+
+    def test_every_job_type_has_a_sample_that_passes_validation(self):
+        from catalog.excel_jobs import JOB_TYPES, validate_upload
+
+        for job_type in JOB_TYPES:
+            resp = self.page.get(f'/api/v1/auto-bot/templates/{job_type}/')
+            self.assertEqual(resp.status_code, 200, job_type)
+            self.assertIn(f'{job_type}-sample.xlsx', resp['Content-Disposition'])
+            content = b''.join(resp.streaming_content)
+            upload = SimpleUploadedFile('sample.xlsx', content)
+            self.assertEqual(validate_upload(job_type, upload), 1, job_type)
+
+    def test_sample_download_needs_login_and_a_known_job_type(self):
+        self.assertEqual(self.page.get('/api/v1/auto-bot/templates/nope/').status_code, 404)
+        self.assertIn(APIClient().get('/api/v1/auto-bot/templates/etsy-stock/').status_code, (401, 403))
+
     # --- helpers
 
     def laptop(self, raw: str) -> APIClient:

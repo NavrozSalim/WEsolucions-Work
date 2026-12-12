@@ -64,6 +64,7 @@ from .auto_bot_views import (
     AutoBotJobDownloadView,
     AutoBotJobListCreateView,
     AutoBotLaptopsView,
+    AutoBotTemplateView,
 )
 
 
@@ -174,6 +175,7 @@ urlpatterns = [
         name='auto-bot-job-download',
     ),
     path('auto-bot/laptops/', AutoBotLaptopsView.as_view(), name='auto-bot-laptops'),
+    path('auto-bot/templates/<str:job_type>/', AutoBotTemplateView.as_view(), name='auto-bot-template'),
     path('ingest/<str:vendor>/', VendorIngestView.as_view(), name='ingest-vendor'),
     path(
         'ingest/<str:vendor>/urls/',
