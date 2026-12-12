@@ -23,7 +23,6 @@ import {
     getDiscoveryJobs,
     getDiscoveryOptions,
 } from '../../services/scrapingService';
-import { getStores } from '../../services/storeService';
 
 const EMPTY_CLAUSE = { op: '', value: '', min: '', max: '' };
 
@@ -191,7 +190,6 @@ export default function Scraping() {
     const [clearing, setClearing] = useState(false);
     const [startingExport, setStartingExport] = useState('');
     const [listingDialog, setListingDialog] = useState(null); // { job, target }
-    const [allStores, setAllStores] = useState(null);
     const [listingStore, setListingStore] = useState('');
     const [etsySize, setEtsySize] = useState(ETSY_SIZE_DEFAULTS);
 
@@ -420,29 +418,17 @@ export default function Scraping() {
         }
     };
 
-    const onListings = async (job, target) => {
+    const onListings = (job, target) => {
         setListingDialog({ job, target });
         setListingStore('');
-        if (allStores === null) {
-            try {
-                const res = await getStores();
-                setAllStores(Array.isArray(res.data) ? res.data : res.data?.results || []);
-            } catch {
-                setAllStores([]);
-            }
-        }
     };
-
-    const listingStores = (allStores || []).filter((store) => (
-        `${store.marketplace_code || ''} ${store.marketplace_name || ''}`.toLowerCase().includes(listingDialog?.target || '\u0000')
-    ));
 
     const onListingConfirm = async () => {
         const dialog = listingDialog;
         setListingDialog(null);
         if (!dialog) return;
         const options = dialog.target === 'etsy' ? etsySize : {};
-        await startExport(dialog.job, dialog.target, listingStore, options);
+        await startExport(dialog.job, dialog.target, listingStore.trim(), options);
     };
 
     if (loading) {
@@ -810,18 +796,23 @@ export default function Scraping() {
                 title={`Create ${listingDialog?.target === 'etsy' ? 'Etsy' : 'Reverb'} listings`}
             >
                 <div className="space-y-4">
-                    <Select
-                        label="Store name"
-                        value={listingStore}
-                        onChange={(e) => setListingStore(e.target.value)}
-                        options={[
-                            { value: '', label: 'Leave blank' },
-                            ...listingStores.map((store) => ({ value: store.name, label: store.name })),
-                        ]}
-                    />
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                        The store name goes in the file's store_name column, which the listing bot and the Auto Bot page need. Leave it blank only if you will type it in yourself.
-                    </p>
+                    <div>
+                        <label htmlFor="listing-store" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                            Store name
+                        </label>
+                        <input
+                            id="listing-store"
+                            type="text"
+                            value={listingStore}
+                            onChange={(e) => setListingStore(e.target.value)}
+                            placeholder="e.g. IQ"
+                            autoComplete="off"
+                            className="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                        />
+                        <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                            Type the store exactly as it is named on the laptop (for example IQ or AMH). It goes in the file's store_name column, which the listing bot and the Auto Bot page need. Leave it empty only if you will type it in the file yourself.
+                        </p>
+                    </div>
                     {listingDialog?.target === 'etsy' && (
                         <div>
                             <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Item weight and package size</span>
