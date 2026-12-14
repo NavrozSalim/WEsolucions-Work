@@ -65,6 +65,49 @@ layer(base);
     .font-display {
         font-family: 'Syne', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
     }
+
+    /* Every scrollbar follows the theme: thin, rounded, no white track.
+       Firefox and new Chrome use scrollbar-color; Safari and older Chrome use ::-webkit-scrollbar. */
+    html {
+        color-scheme: light;
+    }
+    html.dark {
+        color-scheme: dark;
+    }
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: rgb(203 213 225) transparent;
+    }
+    .dark * {
+        scrollbar-color: rgb(51 65 85) transparent;
+    }
+    .landing-root,
+    .landing-root * {
+        scrollbar-color: rgb(203 213 225) transparent;
+    }
+    ::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+    }
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+        background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+        background-color: rgb(203 213 225);
+        background-clip: padding-box;
+        border: 2px solid transparent;
+        border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+        background-color: rgb(148 163 184);
+    }
+    .dark ::-webkit-scrollbar-thumb {
+        background-color: rgb(51 65 85);
+    }
+    .dark ::-webkit-scrollbar-thumb:hover {
+        background-color: rgb(71 85 105);
+    }
 }
 
 @layer utilities {
