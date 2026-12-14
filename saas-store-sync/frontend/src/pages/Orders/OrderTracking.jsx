@@ -254,7 +254,7 @@ export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, upl
     }
 
     return (
-        <div className="min-w-[9rem] max-w-[15rem] space-y-1.5">
+        <div className="min-w-[9rem] max-w-[18rem] space-y-1.5">
             {current.map((row) => (
                 <div key={row.id}>
                     <div className="flex items-center gap-1">
@@ -270,7 +270,8 @@ export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, upl
                             </IconButton>
                         )}
                     </div>
-                    <p className="mt-0.5 flex items-center gap-1 pl-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <p className="flex items-center gap-1 pl-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                         <span>{row.carrier || 'Carrier not shown'}</span>
                         {row.source === 'user' && <span className="rounded bg-slate-100 px-1 text-[10px] dark:bg-slate-800">you</span>}
                         {replaced.length > 0 && row.source === 'user' && (
@@ -290,6 +291,7 @@ export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, upl
                         onMarkUploaded={onMarkUploaded ? (v) => onMarkUploaded(order, row, v) : null}
                         marking={markingUploadedId === row.id}
                     />
+                    </div>
                 </div>
             ))}
             {t.status === 'partly' && (

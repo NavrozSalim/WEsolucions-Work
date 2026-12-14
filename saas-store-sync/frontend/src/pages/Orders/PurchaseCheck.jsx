@@ -121,6 +121,80 @@ export function PurchaseCheckBadge({ check }) {
     );
 }
 
+const PILL = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium';
+const PILL_TONE = {
+    green: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
+    blue: 'bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300',
+    red: 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300',
+    grey: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
+};
+
+/** Orders table: one pill for where the order is (ready, purchased, failed…) and one plain line with the
+ *  marketplace status and the detail (vendor order number, earning, delivery day). */
+export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey', extra = null }) {
+    const closed = statusTone === 'red';
+    let pill;
+    let tone = 'grey';
+    let title;
+    const detail = [];
+    let late = false;
+    if (!check) {
+        pill = statusLabel;
+        tone = statusTone;
+    } else if (check.purchase_status === 'queued' || check.purchase_status === 'purchasing') {
+        pill = <><Loader2 className="h-3 w-3 animate-spin" />{check.purchase_status === 'queued' ? 'Waiting to buy' : 'Buying'}</>;
+        tone = 'blue';
+    } else if (check.purchase_status === 'purchased') {
+        pill = `Purchased${check.purchase_error ? ' (!)' : ''}`;
+        tone = 'green';
+        title = check.purchase_error || undefined;
+        if (check.vendor_order_number) detail.push(check.vendor_order_number);
+        if (check.purchased_manually) detail.push('by you');
+        if (check.delivery?.date) {
+            detail.push(`Arrives ${deliveryDay(check.delivery.date)}`);
+            late = !!check.delivery.late;
+        }
+    } else if (check.purchase_status === 'failed') {
+        pill = 'Purchase failed';
+        tone = 'red';
+        title = check.purchase_error || undefined;
+        if (check.status === 'buyable') detail.push('can retry');
+    } else if (check.status === 'checking') {
+        pill = <><Loader2 className="h-3 w-3 animate-spin" />Checking</>;
+        tone = 'blue';
+    } else if (check.status === 'buyable') {
+        pill = 'Ready to buy';
+        tone = 'green';
+        detail.push(`earns ${money(check.earning_cents)}`);
+    } else if (check.status === 'not_checked' || !check.status) {
+        pill = 'Not checked';
+    } else {
+        const reasons = check.reasons || [];
+        pill = (reasons[0] || 'Blocked').split(':')[0];
+        tone = 'red';
+        title = reasons.join('\n') || undefined;
+        if (reasons.length > 1) detail.push(`+${reasons.length - 1} more`);
+    }
+    return (
+        <div className="min-w-0 space-y-1">
+            <span title={title} className={`${PILL} max-w-full ${PILL_TONE[tone]}`}>
+                <span className="truncate">{pill}</span>
+            </span>
+            {(check || extra) && (
+                <p className="text-xs leading-snug text-slate-500 dark:text-slate-400">
+                    {check && <span className={closed ? 'font-medium text-rose-600 dark:text-rose-400' : ''}>{statusLabel}</span>}
+                    {detail.map((d, i) => (
+                        <span key={i} className={late && i === detail.length - 1 ? 'text-amber-600 dark:text-amber-400' : ''}>
+                            {(check || i > 0) ? ' · ' : ''}{d}
+                        </span>
+                    ))}
+                    {extra}
+                </p>
+            )}
+        </div>
+    );
+}
+
 function SumRow({ label, value, strong, tone }) {
     return (
         <div className="flex items-baseline justify-between gap-4">

@@ -57,7 +57,7 @@ import {
     submitOrderShipping,
 } from '../../services/listingService';
 import ConfirmModal from '../../components/ui/ConfirmModal';
-import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, purchaseLocked } from './PurchaseCheck';
+import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSummary, purchaseLocked } from './PurchaseCheck';
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
@@ -1955,6 +1955,8 @@ export default function Orders() {
     const vendorFiltered = showVendorFilter && vendorFilter !== 'all';
     // Process all follows the vendor filter: only the ready orders of the vendor shown.
     const readyShown = vendorFiltered ? readyToBuy.filter((o) => vendorKey(o) === vendorFilter) : readyToBuy;
+    // Orders whose last purchase failed but are still in profit: Process all tries them again.
+    const retryShown = readyShown.filter((o) => o.purchase_check?.purchase_status === 'failed').length;
     const readyByVendor = readyToBuy.reduce((acc, o) => {
         const v = orderVendor(o);
         if (v) acc[v] = (acc[v] || 0) + 1;
@@ -2207,7 +2209,7 @@ export default function Orders() {
     };
 
     return (
-        <div className="mx-auto w-full max-w-[1480px] space-y-4">
+        <div className="w-full min-w-0 space-y-4">
             <PageHeader
                 title="Orders"
                 description="Managed marketplace orders. Expand a row for customer, address and shipping details."
@@ -2401,12 +2403,15 @@ export default function Orders() {
                                         className="flex-1 justify-center rounded-r-none !bg-emerald-600 hover:!bg-emerald-700 sm:flex-none"
                                         onClick={() => askProcessAll(vendorFiltered && !VENDOR_SPECIAL[vendorFilter] ? vendorFilter : '')}
                                         disabled={processingAll || readyShown.length === 0}
-                                        title={vendorFiltered
-                                            ? `Buy every ${autoBuyVendorLabel(vendorFilter) || 'shown'} order that is in profit with no errors, one at a time on the worker laptop`
-                                            : 'Buy every order that is in profit with no errors, one at a time on the worker laptop'}
+                                        title={`Buy every ${vendorFiltered ? `${autoBuyVendorLabel(vendorFilter) || 'shown'} ` : ''}order that is in profit with no errors, one at a time on the worker laptop. `
+                                            + `No selection needed. ${readyShown.length - retryShown} ready to buy`
+                                            + (retryShown ? ` + ${retryShown} whose last purchase failed (tried again).` : '.')}
                                     >
                                         <ShoppingCart className="mr-1.5 h-4 w-4" />
-                                        {processingAll ? 'Sending…' : `Process all${readyShown.length ? ` (${readyShown.length})` : ''}`}
+                                        {processingAll ? 'Sending…' : 'Process all ready'}
+                                        {!processingAll && readyShown.length > 0 && (
+                                            <span className="ml-2 rounded-full bg-white/20 px-1.5 text-xs font-semibold tabular-nums">{readyShown.length}</span>
+                                        )}
                                     </Button>
                                     <Button
                                         variant="primary"
@@ -2423,7 +2428,13 @@ export default function Orders() {
                                     {processAllMenu && (
                                         <>
                                             <div className="fixed inset-0 z-30" onClick={() => setProcessAllMenu(false)} />
-                                            <div className="absolute right-0 top-full z-40 mt-1 w-60 overflow-hidden text-sm rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
+                                            <div className="absolute left-0 top-full z-40 mt-1 w-72 overflow-hidden text-sm rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
+                                                <p className="px-3 pb-2 pt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                                                    {readyToBuy.length} order{readyToBuy.length === 1 ? '' : 's'} can be bought now
+                                                    {readyToBuy.some((o) => o.purchase_check?.purchase_status === 'failed')
+                                                        ? ` (includes ${readyToBuy.filter((o) => o.purchase_check?.purchase_status === 'failed').length} whose last purchase failed)` : ''}.
+                                                    {' '}Tick orders in the table to buy only those.
+                                                </p>
                                                 <button
                                                     type="button"
                                                     className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -2513,7 +2524,7 @@ export default function Orders() {
                     </div>
                 )}
                 {statusTabs.length > 1 && (
-                    <div className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3 dark:border-slate-800" role="tablist" aria-label="Order status">
+                    <div className="flex flex-wrap gap-x-1 border-t border-slate-100 px-3 dark:border-slate-800" role="tablist" aria-label="Order status">
                         {statusTabs.map((t) => {
                             const on = statusFilter === t.value;
                             return (
@@ -2523,7 +2534,7 @@ export default function Orders() {
                                     role="tab"
                                     aria-selected={on}
                                     onClick={() => setStatusFilter(t.value)}
-                                    className={`-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-sm font-medium whitespace-nowrap transition ${
+                                    className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-sm font-medium whitespace-nowrap transition focus:outline-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-accent-500 ${
                                         on
                                             ? 'border-accent-500 text-slate-900 dark:text-slate-100'
                                             : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -2889,17 +2900,14 @@ export default function Orders() {
                                                             {money(o.details?.totals?.totalCents ?? o.total_amount_cents, currency)}
                                                         </td>
                                                         <td className="px-3 py-3.5">
-                                                            <div className="flex flex-col items-start gap-1 [&>*]:!mt-0">
-                                                            <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[o.status] || STATUS_STYLES.new}`}>
-                                                                {STATUS_LABELS[o.status] || o.status}
-                                                            </span>
-                                                            {o.purchase_check && <PurchaseCheckBadge check={o.purchase_check} />}
-                                                            {Number(o.refunded_amount_cents) > 0 && (
-                                                                <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                                                                    {money(o.refunded_amount_cents, currency)} refunded
-                                                                </p>
-                                                            )}
-                                                            </div>
+                                                            <PurchaseStatusSummary
+                                                                check={o.purchase_check}
+                                                                statusLabel={STATUS_LABELS[o.status] || o.status}
+                                                                statusTone={['cancelled', 'refunded'].includes(o.status) ? 'red' : o.status === 'shipping_complete' ? 'green' : 'grey'}
+                                                                extra={Number(o.refunded_amount_cents) > 0 ? (
+                                                                    <span className="text-amber-700 dark:text-amber-300"> · {money(o.refunded_amount_cents, currency)} refunded</span>
+                                                                ) : null}
+                                                            />
                                                         </td>
                                                         {showTracking && (
                                                             <td className="px-3 py-3.5">
