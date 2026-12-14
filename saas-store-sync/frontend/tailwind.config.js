@@ -11,21 +11,21 @@ export default {
             colors: {
                 // Single accent: blue, restrained
                 accent: {
-                    50: '#eef2ff',
-                    100: '#e0e7ff',
-                    200: '#c7d2fe',
-                    300: '#a5b4fc',
-                    400: '#7c8df0',
-                    500: '#5970d9',
-                    600: '#3451d1',
-                    700: '#2b43b0',
-                    800: '#243892',
-                    900: '#1e2d73',
+                    50: '#eff6ff',
+                    100: '#dbeafe',
+                    200: '#bfdbfe',
+                    300: '#93c5fd',
+                    400: '#60a5fa',
+                    500: '#3b82f6',
+                    600: '#2563eb',
+                    700: '#1d4ed8',
+                    800: '#1e40af',
+                    900: '#1e3a8a',
                 },
                 // Surface tokens for consistent cards
                 surface: {
                     light: '#ffffff',
-                    dark: '#141821',
+                    dark: '#0f172a',
                 },
             },
             fontFamily: {

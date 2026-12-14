@@ -151,7 +151,7 @@ function DashboardLayoutInner() {
             {/* Sidebar — desktop: always visible, collapsible. Mobile: off-canvas drawer */}
             <aside
                 className={`fixed top-0 left-0 z-50 h-full flex flex-col border-r transition-[width,transform] duration-200 ease-in-out
-                    ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}
+                    ${dark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'}
                     lg:translate-x-0
                     ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
                     ${desktopCollapsed ? 'lg:w-20' : 'lg:w-64'}
@@ -161,7 +161,7 @@ function DashboardLayoutInner() {
                 {/* Sidebar header — logo + close/toggle */}
                 <div
                     className={`flex h-16 shrink-0 items-center justify-between border-b px-4 ${
-                        dark ? 'border-slate-800' : 'border-slate-100'
+                        dark ? 'border-slate-800' : 'border-slate-200'
                     } ${desktopCollapsed ? 'lg:justify-center lg:px-0' : ''}`}
                 >
                     <Link
@@ -209,8 +209,8 @@ function DashboardLayoutInner() {
                                                 desktopCollapsed ? 'lg:justify-center lg:px-0' : 'px-3'
                                             } py-2 ${
                                                 isActive
-                                                    ? 'bg-accent-50 text-accent-700 dark:bg-accent-500/20 dark:text-accent-200'
-                                                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                                                    ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
+                                                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/50 dark:hover:text-slate-200'
                                             }`}
                                             onClick={closeMobileSidebar}
                                         >
@@ -237,7 +237,7 @@ function DashboardLayoutInner() {
                 <header
                     className={`sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b px-4 lg:px-8 ${
                         dark
-                            ? 'border-slate-800 bg-slate-900/95 backdrop-blur-sm'
+                            ? 'border-slate-800 bg-slate-950/95 backdrop-blur-sm'
                             : 'border-slate-200 bg-white/95 backdrop-blur-sm'
                     }`}
                 >
@@ -275,7 +275,7 @@ function DashboardLayoutInner() {
                                 aria-expanded={userMenuOpen}
                                 onClick={() => setUserMenuOpen((o) => !o)}
                             >
-                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent-50 text-xs font-semibold text-accent-700 dark:bg-accent-500/20 dark:text-accent-200">
+                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                     {initialsOf(user)}
                                 </div>
                                 <span
@@ -292,7 +292,7 @@ function DashboardLayoutInner() {
                                     <div
                                         className={`absolute right-0 mt-2 w-60 z-20 rounded-xl border p-1.5 shadow-dropdown ${
                                             dark
-                                                ? 'border-slate-700 bg-slate-800'
+                                                ? 'border-slate-700 bg-slate-900'
                                                 : 'border-slate-200 bg-white'
                                         }`}
                                     >
@@ -318,7 +318,7 @@ function DashboardLayoutInner() {
                                         </div>
                                         <button
                                             type="button"
-                                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-600 dark:text-rose-300 hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-colors`}
+                                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-600 dark:text-rose-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors`}
                                             onClick={() => {
                                                 setUserMenuOpen(false);
                                                 logout();

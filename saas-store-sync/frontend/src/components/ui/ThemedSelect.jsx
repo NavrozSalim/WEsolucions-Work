@@ -207,9 +207,9 @@ export default function ThemedSelect({
                                         : 'cursor-pointer'
                                 } ${
                                     selected
-                                        ? 'bg-accent-50 font-medium text-accent-700 dark:bg-accent-500/20 dark:text-accent-200'
+                                        ? 'bg-accent-50 font-medium text-accent-700 dark:bg-accent-900/30 dark:text-accent-400'
                                         : isActive
-                                          ? 'bg-slate-100 text-slate-900 dark:bg-slate-700/70 dark:text-slate-100'
+                                          ? 'bg-slate-100 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
                                           : 'text-slate-700 dark:text-slate-200'
                                 }`}
                             >

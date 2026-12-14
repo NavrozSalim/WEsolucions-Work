@@ -13,7 +13,7 @@ export default function Toggle({ checked, onChange, disabled = false }) {
                 'relative inline-flex h-[22px] w-[42px] shrink-0 items-center rounded-full transition-colors duration-200',
                 checked
                     ? 'bg-accent-600 dark:bg-accent-500'
-                    : 'bg-slate-300 dark:bg-slate-700',
+                    : 'bg-slate-200 dark:bg-slate-700',
                 disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
             ].join(' ')}
         >

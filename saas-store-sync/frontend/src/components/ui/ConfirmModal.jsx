@@ -22,7 +22,7 @@ export default function ConfirmModal({ open, onClose, onCancel, onConfirm, title
                             value={typed}
                             onChange={(e) => setTyped(e.target.value)}
                             autoFocus
-                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
                         />
                     </label>
                 )}
