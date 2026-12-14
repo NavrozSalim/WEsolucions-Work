@@ -9,6 +9,7 @@ import {
     ExternalLink,
     FileDown,
     FlaskConical,
+    MoreHorizontal,
     Mail,
     MapPin,
     MessageSquare,
@@ -59,6 +60,7 @@ import ConfirmModal from '../../components/ui/ConfirmModal';
 import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, purchaseLocked } from './PurchaseCheck';
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
+import DropdownMenu from '../../components/ui/DropdownMenu';
 
 const STATUS_STYLES = {
     new: 'bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300',
@@ -2111,7 +2113,7 @@ export default function Orders() {
     // Desktop table: optional columns only show when an order on screen uses them.
     const showVendorPo = filteredOrders.some((o) => (o.vendor_pos || []).length > 0);
     const showTicketCol = filteredOrders.some((o) => Array.isArray(o.related_tickets) && o.related_tickets.length > 0);
-    const desktopColCount = 7 + (canSelect ? 1 : 0) + (showVendorPo ? 1 : 0) + (showTracking ? 1 : 0) + (showTicketCol ? 1 : 0);
+    const desktopColCount = 6 + (canSelect ? 1 : 0) + (showVendorPo ? 1 : 0) + (showTracking ? 1 : 0) + (showTicketCol ? 1 : 0);
 
     // Select all: every order the filter shows.
     const visibleIds = filteredOrders.map((o) => o.id);
@@ -2149,6 +2151,38 @@ export default function Orders() {
         return opts;
     }, [orders, statusFilter, selectedStoreData?.auto_buy_vendor]);
 
+    // Quick status tabs above the table (the Status dropdown keeps every filter).
+    // Counts follow the vendor filter and the search box, so a tab's number matches the rows it shows.
+    const statusTabs = useMemo(() => {
+        const query = customerSearch.trim();
+        const base = orders.filter((o) => (!vendorFiltered || vendorKey(o) === vendorFilter)
+            && (!query || orderMatchesCustomerSearch(o, query)));
+        const count = (fn) => base.filter(fn).length;
+        if (selectedStoreData?.auto_buy_vendor) {
+            const tabs = [{ value: 'all', label: 'All', count: base.length }];
+            [
+                ['buy:buyable', 'Ready to buy', true],
+                ['buy:purchased', 'Purchased', true],
+                ['up:not', 'Tracking not uploaded', false],
+                ['buy:blocked', 'Needs attention', false],
+                ['buy:failed', 'Purchase failed', false],
+            ].forEach(([value, label, always]) => {
+                const n = count(BOT_FILTERS[value].match);
+                if (always || n > 0 || statusFilter === value) tabs.push({ value, label, count: n });
+            });
+            return tabs;
+        }
+        const tabs = [
+            { value: 'all', label: 'All', count: base.length },
+            { value: 'open', label: 'Open', count: count((o) => o.status === 'new' || o.status === 'paid') },
+        ];
+        Object.keys(STATUS_LABELS).forEach((key) => {
+            const n = count((o) => o.status === key);
+            if (n > 0 || statusFilter === key) tabs.push({ value: key, label: STATUS_LABELS[key], count: n });
+        });
+        return tabs;
+    }, [orders, statusFilter, selectedStoreData?.auto_buy_vendor, vendorFiltered, vendorFilter, customerSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+
     const handleExportExcel = () => {
         if (!selectedStore || exporting) return;
         setExporting(true);
@@ -2173,10 +2207,32 @@ export default function Orders() {
     };
 
     return (
-        <div className="space-y-4">
+        <div className="mx-auto w-full max-w-[1480px] space-y-4">
             <PageHeader
                 title="Orders"
-                description="Managed marketplace orders — expand for customer, address, and shipping details."
+                description="Managed marketplace orders. Expand a row for customer, address and shipping details."
+                actions={(
+                    <div className="w-full sm:w-80">
+                        <Select
+                            label="Managed store"
+                            value={selectedStore}
+                            onChange={(e) => {
+                                setSelectedStore(e.target.value);
+                                setStatusFilter('all');
+                                setCustomerSearch('');
+                            }}
+                            options={[
+                                { value: '', label: storesLoading ? 'Loading stores…' : 'Select a store' },
+                                ...stores.map((s) => ({
+                                    value: s.id,
+                                    label: `${s.name}${s.marketplace_name ? ` (${s.marketplace_name})` : ''}${
+                                        s.auto_buy_vendor ? ' · Auto buy' : ''
+                                    }`,
+                                })),
+                            ]}
+                        />
+                    </div>
+                )}
             />
 
             {message && (
@@ -2193,29 +2249,31 @@ export default function Orders() {
                 </div>
             )}
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-                <div className="w-full sm:max-w-xs">
-                    <Select
-                        label="Managed store"
-                        value={selectedStore}
-                        onChange={(e) => {
-                            setSelectedStore(e.target.value);
-                            setStatusFilter('all');
-                            setCustomerSearch('');
-                        }}
-                        options={[
-                            { value: '', label: storesLoading ? 'Loading stores…' : 'Select a store' },
-                            ...stores.map((s) => ({
-                                value: s.id,
-                                label: `${s.name}${s.marketplace_name ? ` (${s.marketplace_name})` : ''}${
-                                    s.auto_buy_vendor ? ' · Auto buy' : ''
-                                }`,
-                            })),
-                        ]}
-                    />
-                </div>
+            {selectedStore && isAutoBuyStore && (fetchJob || bots || trackingRun) && (
+                <BotStatusLine
+                    bots={bots}
+                    trackingRun={trackingRun}
+                    fetchFailed={fetchJob?.status === 'failed'}
+                    fetchWhen={fetchJob?.finished_at ? new Date(fetchJob.finished_at).toLocaleString() : ''}
+                    fetchDetail={fetchJob ? (fetchJob.message || fetchJob.error || '') : ''}
+                    fetchText={fetchJob ? [
+                        fetchJob.status === 'pending' ? 'waiting for the laptop'
+                            : fetchJob.status === 'running' ? `running${fetchJob.laptop ? ` on ${fetchJob.laptop}` : ''}`
+                                : fetchJob.status,
+                        fetchJob.finished_at ? new Date(fetchJob.finished_at).toLocaleString() : '',
+                        fetchJob.status !== 'finished' && !fetchActive ? (fetchJob.message || fetchJob.error || '') : '',
+                    ].filter(Boolean).join(' · ') : ''}
+                />
+            )}
+            {selectedStore && isAutoPurchaseOnly && fetchActive && fetchJob?.attention && (
+                <AttentionNote text={fetchJob.attention} />
+            )}
+
+            {selectedStore && (
+            <div className="rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+            <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_13rem_15rem]">
                 {selectedStore && (
-                    <div className="w-full sm:min-w-[16rem] sm:max-w-md sm:flex-1">
+                    <div className="min-w-0 sm:col-span-2 lg:col-span-1">
                         <Input
                             label="Search"
                             type="search"
@@ -2226,7 +2284,7 @@ export default function Orders() {
                     </div>
                 )}
                 {selectedStore && showVendorFilter && (
-                    <div className="w-full sm:max-w-52">
+                    <div className="min-w-0">
                         <Select
                             label="Vendor"
                             value={vendorFilter}
@@ -2236,7 +2294,7 @@ export default function Orders() {
                     </div>
                 )}
                 {selectedStore && (
-                    <div className="w-full sm:max-w-56">
+                    <div className="min-w-0">
                         <Select
                             label="Status"
                             value={statusFilter}
@@ -2245,8 +2303,9 @@ export default function Orders() {
                         />
                     </div>
                 )}
+            </div>
                 {selectedStore && (
-                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:pb-0.5">
+                    <div className="grid grid-cols-2 gap-2 border-t border-slate-100 px-4 py-3 sm:flex sm:flex-wrap sm:items-center dark:border-slate-800">
                         {isAutoPurchaseOnly ? (
                             <Button
                                 variant="primary"
@@ -2334,6 +2393,7 @@ export default function Orders() {
                         )}
                         {selectedStoreData?.auto_buy_vendor && (
                             <>
+                                <span aria-hidden="true" className="hidden h-6 w-px bg-slate-200 sm:block dark:bg-slate-700" />
                                 <div className="relative flex w-full sm:w-auto">
                                     <Button
                                         variant="primary"
@@ -2395,7 +2455,7 @@ export default function Orders() {
                                 <Button
                                     variant="secondary"
                                     size="sm"
-                                    className="w-full justify-center sm:w-auto"
+                                    className="w-full justify-center sm:ml-auto sm:w-auto"
                                     onClick={() => handleRecheck(null)}
                                     disabled={recheckingId === 'all' || orders.length === 0}
                                     title="Find catalog mappings again and re-read vendor price and stock for every open order"
@@ -2431,7 +2491,7 @@ export default function Orders() {
                         <Button
                             variant="secondary"
                             size="sm"
-                            className="w-full justify-center sm:w-auto"
+                            className={`w-full justify-center sm:w-auto ${selectedStoreData?.auto_buy_vendor ? '' : 'sm:ml-auto'}`}
                             onClick={handleExportExcel}
                             disabled={exporting || loading || filteredOrders.length === 0}
                         >
@@ -2452,23 +2512,33 @@ export default function Orders() {
                         )}
                     </div>
                 )}
+                {statusTabs.length > 1 && (
+                    <div className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3 dark:border-slate-800" role="tablist" aria-label="Order status">
+                        {statusTabs.map((t) => {
+                            const on = statusFilter === t.value;
+                            return (
+                                <button
+                                    key={t.value}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={on}
+                                    onClick={() => setStatusFilter(t.value)}
+                                    className={`-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-sm font-medium whitespace-nowrap transition ${
+                                        on
+                                            ? 'border-accent-500 text-slate-900 dark:text-slate-100'
+                                            : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                                    }`}
+                                >
+                                    {t.label}
+                                    <span className={`rounded-full px-1.5 text-[11px] tabular-nums ${on ? 'bg-accent-50 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                                        {t.count}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
-
-            {selectedStore && isAutoBuyStore && (fetchJob || bots || trackingRun) && (
-                <BotStatusLine
-                    bots={bots}
-                    trackingRun={trackingRun}
-                    fetchText={fetchJob ? [
-                        fetchJob.status === 'pending' ? 'waiting for the laptop'
-                            : fetchJob.status === 'running' ? `running${fetchJob.laptop ? ` on ${fetchJob.laptop}` : ''}`
-                                : fetchJob.status,
-                        fetchJob.finished_at ? new Date(fetchJob.finished_at).toLocaleString() : '',
-                        fetchJob.status !== 'finished' && !fetchActive ? (fetchJob.message || fetchJob.error || '') : '',
-                    ].filter(Boolean).join(' · ') : ''}
-                />
-            )}
-            {selectedStore && isAutoPurchaseOnly && fetchActive && fetchJob?.attention && (
-                <AttentionNote text={fetchJob.attention} />
             )}
 
             <ConfirmModal
@@ -2531,8 +2601,8 @@ export default function Orders() {
             )}
 
             {selectedStore && canSelect && selectedIds.length > 0 && (
-                <div className="sticky top-0 z-20 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3 py-2 text-sm dark:border-accent-800 dark:bg-slate-800">
-                    <span className="font-medium text-slate-800 dark:text-slate-100">
+                <div className="fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
+                    <span className="mr-1 font-medium text-slate-800 dark:text-slate-100">
                         {selectedIds.length} selected
                     </span>
                     <Button
@@ -2569,7 +2639,7 @@ export default function Orders() {
                     <button
                         type="button"
                         onClick={() => setSelectedIds([])}
-                        className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+                        className="ml-1 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                     >
                         <X className="h-3.5 w-3.5" /> Clear selection
                     </button>
@@ -2577,7 +2647,7 @@ export default function Orders() {
             )}
 
             {selectedStore && (
-                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
                     {loading ? (
                         <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">Loading orders…</p>
                     ) : filteredOrders.length === 0 ? (
@@ -2752,7 +2822,6 @@ export default function Orders() {
                                                     />
                                                 </th>
                                             )}
-                                            <th className="px-3 py-2.5 font-medium">Ordered</th>
                                             <th className="px-3 py-2.5 font-medium">{orderIdLabel}</th>
                                             {showVendorPo && <th className="px-3 py-2.5 font-medium">Vendor PO</th>}
                                             <th className="px-3 py-2.5 font-medium">Customer</th>
@@ -2784,12 +2853,12 @@ export default function Orders() {
                                                                 />
                                                             </td>
                                                         )}
-                                                        <td className="whitespace-nowrap px-3 py-3.5 text-xs text-slate-600 dark:text-slate-300">
-                                                            {formatDate(orderedAt, orderDateTz)}
-                                                            {o.is_history && <span className="mt-1 block w-fit rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">History</span>}
-                                                        </td>
-                                                        <td className="whitespace-nowrap px-3 py-3.5 font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                                                        <td className="whitespace-nowrap px-3 py-3.5 font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                                                             {o.invoice_number || o.external_order_key || '—'}
+                                                            <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
+                                                                {formatDate(orderedAt, orderDateTz)}
+                                                            </span>
+                                                            {o.is_history && <span className="mt-1 block w-fit rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">History</span>}
                                                             {o.environment && o.environment !== 'production' && (
                                                                 <span className="mt-1 block w-fit rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-medium capitalize text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">{o.environment}</span>
                                                             )}
@@ -2858,53 +2927,50 @@ export default function Orders() {
                                                             )}
                                                         </td>}
                                                         <td className="sticky right-0 z-10 bg-white px-3 py-3 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-900">
-                                                            <div className="flex items-center justify-end gap-1">
-                                                                {!isFileOrder(o) && (<>
-                                                                <button
-                                                                    type="button"
-                                                                    title="Submit shipping / tracking"
-                                                                    className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-                                                                    onClick={() => setShippingOrder(o)}
-                                                                    disabled={['cancelled', 'refunded', 'shipping_complete'].includes(o.status)}
-                                                                >
-                                                                    <Truck className="h-4 w-4" />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    title="Mark shipping complete (delivered)"
-                                                                    className="rounded-md p-1.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 disabled:opacity-40"
-                                                                    onClick={() => handleComplete(o)}
-                                                                    disabled={completingId === o.id || o.shipping_status !== 'submitted'}
-                                                                >
-                                                                    <CheckCircle2 className="h-4 w-4" />
-                                                                </button>
-                                                                {canPartialRefund && (
-                                                                    <button
-                                                                        type="button"
-                                                                        title="Refund order"
-                                                                        className="rounded-md p-1.5 text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-900/20 disabled:opacity-40"
-                                                                        onClick={() => setRefundOrderRow(o)}
-                                                                        disabled={['cancelled', 'refunded'].includes(o.status)}
-                                                                    >
-                                                                        <BadgePercent className="h-4 w-4" />
-                                                                    </button>
+                                                            <div className="flex items-center justify-end gap-0.5">
+                                                                {!isFileOrder(o) && (
+                                                                    <DropdownMenu
+                                                                        title="Order actions"
+                                                                        aria-label="Order actions"
+                                                                        minWidth={230}
+                                                                        triggerClassName="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                                                        trigger={<MoreHorizontal className="h-4 w-4" />}
+                                                                        items={[
+                                                                            {
+                                                                                label: 'Submit shipping / tracking',
+                                                                                icon: <Truck className="h-4 w-4" />,
+                                                                                disabled: ['cancelled', 'refunded', 'shipping_complete'].includes(o.status),
+                                                                                onClick: () => setShippingOrder(o),
+                                                                            },
+                                                                            {
+                                                                                label: 'Mark shipping complete',
+                                                                                icon: <CheckCircle2 className="h-4 w-4" />,
+                                                                                title: 'Only after shipping was submitted',
+                                                                                disabled: completingId === o.id || o.shipping_status !== 'submitted',
+                                                                                onClick: () => handleComplete(o),
+                                                                            },
+                                                                            (canPartialRefund || canCancel) && { divider: true },
+                                                                            canPartialRefund && {
+                                                                                label: 'Refund…',
+                                                                                icon: <BadgePercent className="h-4 w-4" />,
+                                                                                disabled: ['cancelled', 'refunded'].includes(o.status),
+                                                                                onClick: () => setRefundOrderRow(o),
+                                                                            },
+                                                                            canCancel && {
+                                                                                label: 'Cancel order…',
+                                                                                icon: <Ban className="h-4 w-4" />,
+                                                                                danger: true,
+                                                                                disabled: ['cancelled', 'refunded', 'shipping_complete'].includes(o.status),
+                                                                                onClick: () => setCancelOrderRow(o),
+                                                                            },
+                                                                        ]}
+                                                                    />
                                                                 )}
-                                                                {canCancel && (
-                                                                    <button
-                                                                        type="button"
-                                                                        title="Cancel order"
-                                                                        className="rounded-md p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-40"
-                                                                        onClick={() => setCancelOrderRow(o)}
-                                                                        disabled={['cancelled', 'refunded', 'shipping_complete'].includes(o.status)}
-                                                                    >
-                                                                        <Ban className="h-4 w-4" />
-                                                                    </button>
-                                                                )}
-                                                                </>)}
                                                                 <button
                                                                     type="button"
-                                                                    title="Show full order details"
-                                                                    className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                                                    title={expandedId === o.id ? 'Hide order details' : 'Show full order details'}
+                                                                    aria-expanded={expandedId === o.id}
+                                                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                                                                     onClick={() => setExpandedId(expandedId === o.id ? null : o.id)}
                                                                 >
                                                                     {expandedId === o.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}

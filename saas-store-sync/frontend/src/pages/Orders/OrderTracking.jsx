@@ -88,12 +88,19 @@ function UploadedTick({ row, onMarkUploaded, marking }) {
         >
             <input
                 type="checkbox"
-                className="h-3.5 w-3.5 rounded border-slate-300 accent-emerald-600"
+                role="switch"
+                className="peer sr-only"
                 checked={manual}
                 disabled={marking}
                 onChange={(e) => onMarkUploaded(e.target.checked)}
             />
-            {marking ? 'Saving…' : 'Uploaded on marketplace'}
+            <span
+                aria-hidden="true"
+                className={`relative inline-block h-3.5 w-6 shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-accent-500 ${manual ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'} ${marking ? 'opacity-50' : ''}`}
+            >
+                <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white shadow transition-all ${manual ? 'left-3' : 'left-0.5'}`} />
+            </span>
+            {marking ? 'Saving…' : 'Uploaded'}
         </label>
     );
 }
@@ -398,26 +405,54 @@ function trackingRunText(run) {
     return `${run.status}${run.error ? `: ${run.error}` : ''}${when ? ` · ${when}` : ''}`;
 }
 
-export function BotStatusLine({ bots, fetchText, trackingRun }) {
+export function BotStatusLine({ bots, fetchText, trackingRun, fetchFailed = false, fetchWhen = '', fetchDetail = '' }) {
+    const [showFetchError, setShowFetchError] = useState(false);
     return (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-            {bots && BOTS.map(([key, label]) => {
-                const b = bots[key] || {};
-                const seen = shortTime(b.seen_at);
-                const title = b.online
-                    ? `${label} online${b.laptop ? ` (${b.laptop})` : ''}`
-                    : seen ? `${label} offline · last seen ${seen}${b.laptop ? ` (${b.laptop})` : ''}` : `${label} not seen yet`;
-                return (
-                    <span key={key} className="inline-flex items-center gap-1.5" title={title}>
-                        <span className={`inline-block h-2 w-2 rounded-full ${b.online ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'}`} />
-                        <span className="text-slate-700 dark:text-slate-300">{label}</span>
-                        <span>{b.online ? 'online' : 'offline'}</span>
-                    </span>
-                );
-            })}
-            {(fetchText || trackingRun) && <span className="hidden h-3 w-px bg-slate-300 sm:inline-block dark:bg-slate-700" />}
-            {fetchText && <span>Last fetch: {fetchText}</span>}
-            {trackingRun && <span>Last tracking: {trackingRunText(trackingRun)}</span>}
+        <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                {bots && BOTS.map(([key, label]) => {
+                    const b = bots[key] || {};
+                    const seen = shortTime(b.seen_at);
+                    const title = b.online
+                        ? `${label} online${b.laptop ? ` (${b.laptop})` : ''}`
+                        : seen ? `${label} offline · last seen ${seen}${b.laptop ? ` (${b.laptop})` : ''}` : `${label} not seen yet`;
+                    return (
+                        <span
+                            key={key}
+                            title={title}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                            <span className={`inline-block h-2 w-2 rounded-full ${b.online ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'}`} />
+                            <span className="font-medium text-slate-700 dark:text-slate-300">{label}</span>
+                            <span>{b.online ? 'online' : 'offline'}</span>
+                        </span>
+                    );
+                })}
+                {fetchFailed ? (
+                    <button
+                        type="button"
+                        aria-expanded={showFetchError}
+                        onClick={() => setShowFetchError((v) => !v)}
+                        title={showFetchError ? 'Hide the error' : 'Show why the last fetch failed'}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 font-medium text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300 dark:hover:bg-amber-900/40"
+                    >
+                        <AlertTriangle className="h-3 w-3" />
+                        Last fetch failed{fetchWhen ? ` · ${fetchWhen}` : ''}
+                    </button>
+                ) : fetchText ? (
+                    <span className="px-1">Last fetch: {fetchText}</span>
+                ) : null}
+                {trackingRun && <span className="px-1">Last tracking: {trackingRunText(trackingRun)}</span>}
+            </div>
+            {fetchFailed && showFetchError && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 break-words">{fetchDetail || 'The fetch failed. No details were saved.'}</span>
+                    <button type="button" onClick={() => setShowFetchError(false)} className="shrink-0 font-medium hover:underline">
+                        Hide
+                    </button>
+                </div>
+            )}
         </div>
     );
 }

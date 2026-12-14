@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, FileSpreadsheet, Loader2, Play, ScanSearch, Square, Table2, Trash2 } from 'lucide-react';
+import { ChevronDown, Download, FileSpreadsheet, Loader2, Play, ScanSearch, Square, Table2, Trash2 } from 'lucide-react';
+import DropdownMenu from '../../components/ui/DropdownMenu';
 import Button from '../../components/ui/Button';
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import Modal from '../../components/ui/Modal';
@@ -48,6 +49,9 @@ const ETSY_SIZE_FIELDS = [
     ['package_width', 'Width (in)'],
     ['package_height', 'Height (in)'],
 ];
+
+const MENU_BTN = 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-card transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:shadow-none dark:hover:bg-slate-700';
+const PRIMARY_BTN = 'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent-600 px-2.5 py-1.5 text-xs font-medium text-white shadow-card transition hover:bg-accent-700 disabled:opacity-50';
 
 function canBuildListings(job) {
     return job.mode === 'product'
@@ -108,15 +112,14 @@ function rulesPayload(form) {
     };
 }
 
+const RULE_INPUT = 'w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900 outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100';
+
 function RuleRow({ label, hint, value, onChange }) {
     return (
-        <div className="grid gap-2">
-            <div>
-                <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{label}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{hint}</p>
-            </div>
+        <div className="grid grid-cols-[4.25rem_minmax(0,1fr)_6.5rem] items-center gap-2">
+            <span className="text-sm text-slate-700 dark:text-slate-300" title={hint}>{label}</span>
             <Select
-                label="Comparison"
+                aria-label={`${label} rule`}
                 value={value.op}
                 onChange={(e) => onChange({ ...value, op: e.target.value })}
                 options={[
@@ -127,40 +130,15 @@ function RuleRow({ label, hint, value, onChange }) {
                 ]}
             />
             {value.op === 'between' ? (
-                <div className="grid grid-cols-2 gap-2">
-                    <label className="block text-sm text-slate-700 dark:text-slate-300">
-                        Min
-                        <input
-                            type="number"
-                            step="any"
-                            value={value.min}
-                            onChange={(e) => onChange({ ...value, min: e.target.value })}
-                            className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-                        />
-                    </label>
-                    <label className="block text-sm text-slate-700 dark:text-slate-300">
-                        Max
-                        <input
-                            type="number"
-                            step="any"
-                            value={value.max}
-                            onChange={(e) => onChange({ ...value, max: e.target.value })}
-                            className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-                        />
-                    </label>
+                <div className="grid grid-cols-2 gap-1">
+                    <input type="number" step="any" placeholder="Min" aria-label={`${label} min`} value={value.min}
+                        onChange={(e) => onChange({ ...value, min: e.target.value })} className={RULE_INPUT} />
+                    <input type="number" step="any" placeholder="Max" aria-label={`${label} max`} value={value.max}
+                        onChange={(e) => onChange({ ...value, max: e.target.value })} className={RULE_INPUT} />
                 </div>
             ) : (
-                <label className="block text-sm text-slate-700 dark:text-slate-300">
-                    Value
-                    <input
-                        type="number"
-                        step="any"
-                        disabled={!value.op}
-                        value={value.value}
-                        onChange={(e) => onChange({ ...value, value: e.target.value })}
-                        className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-                    />
-                </label>
+                <input type="number" step="any" placeholder={value.op ? 'Value' : '—'} aria-label={`${label} value`} disabled={!value.op}
+                    value={value.value} onChange={(e) => onChange({ ...value, value: e.target.value })} className={RULE_INPUT} />
             )}
         </div>
     );
@@ -193,6 +171,13 @@ export default function Scraping() {
     const [listingDialog, setListingDialog] = useState(null); // { job, target }
     const [listingStore, setListingStore] = useState('');
     const [etsySize, setEtsySize] = useState(ETSY_SIZE_DEFAULTS);
+    const [jobTab, setJobTab] = useState('all');
+    const [openErrors, setOpenErrors] = useState(() => new Set());
+    const toggleError = (id) => setOpenErrors((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
 
     const availableColumns = options?.columns?.[marketplace]?.[mode] || [];
     const defaultColumns = options?.defaults?.[marketplace]?.[mode] || [];
@@ -442,48 +427,105 @@ export default function Scraping() {
         return <div className="p-8 text-slate-600 dark:text-slate-400">Loading scraping…</div>;
     }
 
+    const jobCounts = {
+        all: jobs.length,
+        running: jobs.filter((j) => j.status === 'running' || j.status === 'queued').length,
+        done: jobs.filter((j) => j.status === 'succeeded').length,
+        failed: jobs.filter((j) => j.status === 'failed' || j.status === 'cancelled').length,
+    };
+    const shownJobs = sortedJobs.filter((j) => (
+        jobTab === 'all'
+        || (jobTab === 'running' && (j.status === 'running' || j.status === 'queued'))
+        || (jobTab === 'done' && j.status === 'succeeded')
+        || (jobTab === 'failed' && (j.status === 'failed' || j.status === 'cancelled'))
+    ));
+    const sectionTitle = (n, text, right = null) => (
+        <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-200">{n}</span>
+                {text}
+            </h3>
+            {right}
+        </div>
+    );
+    const rulesOn = [rating, reviews, price].filter((r) => r.op).length + (wantCategories.trim() ? 1 : 0);
+    const linkBtn = 'text-xs font-medium text-accent-600 hover:underline dark:text-accent-400';
+
     return (
-        <div className="flex w-full min-w-0 flex-col gap-6">
+        <div className="mx-auto flex w-full min-w-0 max-w-[1480px] flex-col gap-6">
             <PageHeader
                 title="Scraping"
-                description="Upload category or product links for Amazon and eBay. Rules and duplicate removal run before the result file is written. US and AU jobs use separate workers."
+                description="Upload category or product links for Amazon and eBay. Rules and duplicate removal run before the result file is written."
+                actions={jobs.length > 0 ? (
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setClearOpen(true)}>
+                        New data
+                    </Button>
+                ) : null}
             />
 
-            <form onSubmit={onSubmit} className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-700 dark:bg-slate-900">
-                <div className="grid gap-4 md:grid-cols-3">
-                    <Select
-                        label="Marketplace"
-                        value={marketplace}
-                        onChange={(e) => setMarketplace(e.target.value)}
-                        options={marketplaceOptions}
-                    />
-                    <Select
-                        label="What to scrape"
-                        value={mode}
-                        onChange={(e) => setMode(e.target.value)}
-                        options={[
-                            { value: 'category', label: 'Category' },
-                            { value: 'product', label: 'Product details' },
-                        ]}
-                    />
-                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-                        Delivery zip / postcode
-                        <input
-                            value={zipCode}
-                            onChange={(e) => setZipCode(e.target.value)}
-                            placeholder={marketplace.endsWith('_au') ? '2000' : '10001'}
-                            maxLength={10}
-                            className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-                        />
-                    </label>
-                </div>
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                    Amazon uses this as the delivery location before it reads prices. eBay uses it as the buyer location.
-                </p>
+            <div className="grid items-start gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
+                <form onSubmit={onSubmit} className="rounded-xl border border-slate-200 bg-white shadow-card xl:sticky xl:top-20 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
+                        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">New scrape</h2>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">US and AU use separate workers</span>
+                    </div>
 
-                <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <div className="block flex-1">
-                        <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Upload file</span>
+                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                        {sectionTitle(1, 'What to scrape')}
+                        <div className="space-y-3">
+                            <Select
+                                label="Marketplace"
+                                value={marketplace}
+                                onChange={(e) => setMarketplace(e.target.value)}
+                                options={marketplaceOptions}
+                            />
+                            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800" role="radiogroup" aria-label="What to scrape">
+                                {[['category', 'Category'], ['product', 'Product details']].map(([value, label]) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={mode === value}
+                                        onClick={() => setMode(value)}
+                                        className={`rounded-md py-1.5 text-sm font-medium transition ${
+                                            mode === value
+                                                ? 'bg-white text-slate-900 shadow-card dark:bg-slate-700 dark:text-slate-100'
+                                                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                                        }`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                                Delivery zip / postcode
+                                <input
+                                    value={zipCode}
+                                    onChange={(e) => setZipCode(e.target.value)}
+                                    placeholder={marketplace.endsWith('_au') ? '2000' : '10001'}
+                                    maxLength={10}
+                                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                                />
+                                <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">
+                                    Amazon uses this as the delivery location. eBay uses it as the buyer location.
+                                </span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                        {sectionTitle(2, 'File', (
+                            <button
+                                type="button"
+                                className={linkBtn}
+                                onClick={() => downloadDiscoveryTemplate(marketplace, mode).catch((err) => {
+                                    setError(err.response?.data?.detail || 'Could not download the template.');
+                                })}
+                            >
+                                <Download className="mr-1 inline h-3.5 w-3.5 -translate-y-px" />
+                                Template
+                            </button>
+                        ))}
                         <FileDropzone
                             key={fileKey}
                             accept=".csv,.xlsx,.xls"
@@ -491,295 +533,279 @@ export default function Scraping() {
                             onChange={(e) => setFiles(Array.from(e.target.files || []))}
                             prompt="Drag files here, or click to browse"
                         />
-                    </div>
-                    <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => downloadDiscoveryTemplate(marketplace, mode).catch((err) => {
-                            setError(err.response?.data?.detail || 'Could not download the template.');
-                        })}
-                    >
-                        <Download className="mr-2 h-4 w-4" />
-                        Template
-                    </Button>
-                </div>
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                    {mode === 'category'
-                        ? `Category file: one url column, up to ${(options?.limits?.category || 200).toLocaleString()} links.`
-                        : `Product file: a url column, or asin / item_id, up to ${(options?.limits?.product || 100000).toLocaleString()} rows. The same id is scraped once.`}
-                    {' '}You can choose more than one file. They run one at a time, in the order you selected.
-                    {files.length > 0 ? ` Selected ${files.map((item) => item.name).join(', ')}.` : ''}
-                </p>
-
-                {/* Developer-only switch: hidden on the live site. */}
-                {import.meta.env.DEV && (
-                    <label className="mt-4 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
-                        <input
-                            type="checkbox"
-                            className="mt-1"
-                            checked={useSample}
-                            onChange={(e) => setUseSample(e.target.checked)}
-                        />
-                        <span>
-                            Use local sample pages. Leave this off. When it is on, the file URLs are ignored and the table shows the fake list (B0SAMPLE01, Steel Cookware Set), not Amazon.
-                        </span>
-                    </label>
-                )}
-
-                <div className="mt-6 space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
-                    <div>
-                        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Rules</h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                            Applied to category cards and to product details. A product must pass every rule. Duplicates are always removed.
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                            {mode === 'category'
+                                ? `Category file: one url column, up to ${(options?.limits?.category || 200).toLocaleString()} links.`
+                                : `Product file: a url column, or asin / item_id, up to ${(options?.limits?.product || 100000).toLocaleString()} rows. The same id is scraped once.`}
+                            {' '}More than one file runs one at a time, in the order you selected.
                         </p>
                     </div>
-                    <div className="grid gap-4 lg:grid-cols-3">
-                        <RuleRow label="Rating" hint="Example: under 3.5" value={rating} onChange={setRating} />
-                        <RuleRow label="Reviews" hint="Example: under 10" value={reviews} onChange={setReviews} />
-                        <RuleRow label="Price" hint="Highest price is “over”" value={price} onChange={setPrice} />
-                    </div>
-                    <label className="block text-sm font-medium text-slate-800 dark:text-slate-100">
-                        Want This Category
-                        <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
-                            Optional. Leave this empty to keep every category.
-                        </span>
-                        <textarea
-                            value={wantCategories}
-                            onChange={(e) => setWantCategories(e.target.value)}
-                            rows={2}
-                            placeholder="Kitchen, Home"
-                            className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-                        />
-                    </label>
-                </div>
 
-                <div className="mt-6 border-t border-slate-100 pt-4 dark:border-slate-800">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Columns</h2>
-                        <div className="flex gap-2">
-                            <Button type="button" size="sm" variant="secondary" onClick={() => setColumns(defaultColumns)}>
-                                Essentials
-                            </Button>
-                            <Button type="button" size="sm" variant="secondary" onClick={() => setColumns(availableColumns)}>
-                                All columns
-                            </Button>
+                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                        {sectionTitle(3, 'Rules', <Badge variant={rulesOn ? 'accent' : 'default'}>{rulesOn ? `${rulesOn} on` : 'Off'}</Badge>)}
+                        <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
+                            A product must pass every rule. Duplicates are always removed.
+                        </p>
+                        <div className="space-y-2">
+                            <RuleRow label="Rating" hint="Example: under 3.5" value={rating} onChange={setRating} />
+                            <RuleRow label="Reviews" hint="Example: under 10" value={reviews} onChange={setReviews} />
+                            <RuleRow label="Price" hint="Highest price is “over”" value={price} onChange={setPrice} />
                         </div>
+                        <label className="mt-3 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                            Want this category <span className="font-normal text-slate-400">(optional)</span>
+                            <input
+                                value={wantCategories}
+                                onChange={(e) => setWantCategories(e.target.value)}
+                                placeholder="Kitchen, Home"
+                                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-900 outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                            />
+                            <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">Leave empty to keep every category. Separate names with commas.</span>
+                        </label>
                     </div>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        The product id and URL are always in the file. Other columns are the ones you tick.
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                        {availableColumns.map((column) => {
-                            const on = columns.includes(column);
-                            return (
+
+                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                        {sectionTitle(4, 'Columns', (
+                            <span className="text-xs text-slate-400">
+                                <button type="button" className={linkBtn} onClick={() => setColumns(defaultColumns)}>Essentials</button>
+                                {' · '}
+                                <button type="button" className={linkBtn} onClick={() => setColumns(availableColumns)}>All</button>
+                            </span>
+                        ))}
+                        <div className="flex flex-wrap gap-1.5">
+                            {availableColumns.map((column) => {
+                                const on = columns.includes(column);
+                                return (
+                                    <button
+                                        key={column}
+                                        type="button"
+                                        aria-pressed={on}
+                                        onClick={() => toggleColumn(column)}
+                                        className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                                            on
+                                                ? 'border-accent-500 bg-accent-50 text-accent-700 dark:bg-accent-900/30 dark:text-accent-300'
+                                                : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-slate-600 dark:text-slate-300'
+                                        }`}
+                                    >
+                                        {columnLabel(column)}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">The product id and URL are always in the file.</p>
+                    </div>
+
+                    <div className="px-5 py-4">
+                        {/* Developer-only switch: hidden on the live site. */}
+                        {import.meta.env.DEV && (
+                            <label className="mb-3 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
+                                <input
+                                    type="checkbox"
+                                    className="mt-1"
+                                    checked={useSample}
+                                    onChange={(e) => setUseSample(e.target.checked)}
+                                />
+                                <span>Use local sample pages (fake list, not Amazon).</span>
+                            </label>
+                        )}
+                        {error && <p className="mb-3 text-sm text-rose-600 dark:text-rose-400">{error}</p>}
+                        {notice && <p className="mb-3 text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
+                        <Button type="submit" disabled={submitting} className="w-full justify-center">
+                            {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
+                            Start scraping
+                        </Button>
+                    </div>
+                </form>
+
+                <section className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
+                        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter jobs">
+                            {[['all', 'All'], ['running', 'Running'], ['done', 'Done'], ['failed', 'Failed or stopped']].map(([key, label]) => (
                                 <button
-                                    key={column}
+                                    key={key}
                                     type="button"
-                                    onClick={() => toggleColumn(column)}
-                                    className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                                        on
-                                            ? 'border-accent-500 bg-accent-50 text-accent-800 dark:bg-accent-900/40 dark:text-accent-200'
-                                            : 'border-slate-200 text-slate-600 dark:border-slate-600 dark:text-slate-300'
+                                    role="tab"
+                                    aria-selected={jobTab === key}
+                                    onClick={() => setJobTab(key)}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
+                                        jobTab === key
+                                            ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
+                                            : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                                     }`}
                                 >
-                                    {columnLabel(column)}
+                                    {label}
+                                    <span className="rounded-full bg-slate-100 px-1.5 text-[11px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">{jobCounts[key]}</span>
                                 </button>
-                            );
-                        })}
+                            ))}
+                        </div>
+                        <span className="text-xs text-slate-400">Running first, then newest</span>
                     </div>
-                </div>
-
-                {error && <p className="mt-4 text-sm text-rose-600 dark:text-rose-400">{error}</p>}
-                {notice && <p className="mt-4 text-sm text-emerald-700 dark:text-emerald-400">{notice}</p>}
-
-                <div className="mt-5">
-                    <Button type="submit" disabled={submitting}>
-                        {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-                        Start scraping
-                    </Button>
-                </div>
-            </form>
-
-            <section className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
-                <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Jobs</h2>
-                    {jobs.length > 0 && (
-                        <Button type="button" size="sm" variant="secondary" onClick={() => setClearOpen(true)}>
-                            New data
-                        </Button>
-                    )}
-                </div>
-                {jobs.length === 0 ? (
-                    <EmptyState
-                        icon={ScanSearch}
-                        title="No scrapes yet"
-                        description="Upload a template, set rules, and start. The result file lists only the products that passed."
-                    />
-                ) : (
-                    <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {sortedJobs.map((job) => {
-                            const stats = job.stats || {};
-                            const hasResults = job.status === 'succeeded' || job.status === 'cancelled' || Number(stats.kept) > 0;
-                            const categoryDone = job.mode === 'category' && job.status === 'succeeded';
-                            const statItems = [
-                                ['Uploaded', stats.input_rows],
-                                ['Duplicates', stats.duplicates_removed],
-                                ['Removed by rules', stats.removed_by_rules],
-                                ['In the file', stats.kept],
-                                ...(Number(stats.missed) > 0 ? [['Not returned', stats.missed]] : []),
-                            ].filter(([, v]) => v != null);
-                            const listingButtons = canBuildListings(job) ? LISTING_TARGETS.map(({ value, label }) => {
-                                const item = job.listing_exports?.[value];
-                                return { value, label, item, running: exportActive(item), starting: startingExport === `${job.id}:${value}` };
-                            }) : [];
-                            const downloads = [
-                                hasResults && (
-                                    <Button key="xlsx" type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
-                                        onClick={() => downloadDiscoveryResult(job.id, 'xlsx').catch((err) => setError(err.message || 'Could not download the Excel file.'))}>
-                                        <Download className="mr-1.5 h-4 w-4" />
-                                        Excel
-                                    </Button>
-                                ),
-                                hasResults && (
-                                    <Button key="csv" type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
-                                        onClick={() => downloadDiscoveryResult(job.id, 'csv').catch((err) => setError(err.message || 'Could not download the CSV file.'))}>
-                                        <Download className="mr-1.5 h-4 w-4" />
-                                        CSV
-                                    </Button>
-                                ),
-                                categoryDone && (
-                                    <Button key="ids" type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
-                                        onClick={() => downloadDiscoveryIds(job.id).catch(() => setError('Could not download the product ids.'))}>
-                                        <Download className="mr-1.5 h-4 w-4" />
-                                        {String(job.marketplace || '').startsWith('ebay_') ? 'Item ids' : 'ASINs'}
-                                    </Button>
-                                ),
-                                ...listingButtons.filter((b) => b.item?.status === 'succeeded').map((b) => (
-                                    <Button key={`file-${b.value}`} type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
-                                        onClick={() => downloadListingExport(b.item.id, b.value).catch((err) => setError(err.message || `Could not download the ${b.label} file.`))}>
-                                        <Download className="mr-1.5 h-4 w-4" />
-                                        {b.label} file
-                                    </Button>
-                                )),
-                            ].filter(Boolean);
-                            const nextSteps = [
-                                categoryDone && (
-                                    <Button key="details" type="button" size="sm" className="shrink-0 whitespace-nowrap" disabled={submitting} onClick={() => onContinue(job)}>
-                                        <Play className="mr-1.5 h-4 w-4" />
-                                        Product details
-                                    </Button>
-                                ),
-                                ...listingButtons.map((b) => (
-                                    <Button key={`make-${b.value}`} type="button" size="sm" className="shrink-0 whitespace-nowrap"
-                                        disabled={b.running || b.starting} onClick={() => onListings(job, b.value)}>
-                                        {b.running || b.starting
-                                            ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                                            : <FileSpreadsheet className="mr-1.5 h-4 w-4" />}
-                                        {b.running ? `${b.label} · ${exportProgress(b.item)}` : `Create ${b.label} listings`}
-                                    </Button>
-                                )),
-                            ].filter(Boolean);
-                            const divider = <span className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block dark:bg-slate-700" aria-hidden />;
-                            return (
-                                <li key={job.id} className="px-5 py-4">
-                                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:gap-8">
-                                        <div className="min-w-0 flex-1">
-                                            <div className="flex flex-wrap items-center gap-2">
-                                                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                                    {job.marketplace_label} · {job.mode_label}
-                                                </p>
-                                                <Badge variant={STATUS_VARIANT[job.status] || 'default'}>{job.status}</Badge>
-                                                {job.status === 'queued' && job.queue_position > 0 && (
-                                                    <Badge>
-                                                        {job.queue_position === 1
-                                                            ? 'Waiting · next'
-                                                            : `Waiting · ${job.queue_position - 1} ahead`}
-                                                    </Badge>
-                                                )}
-                                                {job.use_sample && <Badge>Sample pages</Badge>}
-                                                {job.queue_name && <Badge>{job.queue_name}</Badge>}
-                                            </div>
-                                            <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400" title={job.original_filename || ''}>
-                                                <FileSpreadsheet className="mr-1 inline h-3.5 w-3.5 -translate-y-px" aria-hidden />
-                                                {job.original_filename || 'Upload'}
-                                                {job.zip_code ? ` · zip ${job.zip_code}` : ''}
-                                            </p>
-                                        </div>
-                                        {statItems.length > 0 && (
-                                            <dl className="grid shrink-0 grid-cols-3 gap-x-6 gap-y-2 sm:grid-cols-5 lg:w-[30rem]">
-                                                {statItems.map(([label, value]) => (
-                                                    <div key={label} className="min-w-0">
-                                                        <dt className="truncate text-[11px] text-slate-500 dark:text-slate-400">{label}</dt>
-                                                        <dd className={`text-sm font-semibold tabular-nums ${label === 'Not returned' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'}`}>
-                                                            {Number(value).toLocaleString()}
-                                                        </dd>
+                    {shownJobs.length === 0 ? (
+                        <EmptyState
+                            icon={ScanSearch}
+                            title={jobs.length === 0 ? 'No scrapes yet' : 'No jobs in this tab'}
+                            description={jobs.length === 0 ? 'Upload a template, set rules, and start. The result file lists only the products that passed.' : 'Choose another tab to see the other jobs.'}
+                        />
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full min-w-[760px] table-fixed text-left text-sm">
+                                <colgroup>
+                                    <col />
+                                    <col className="w-28" />
+                                    <col className="w-44" />
+                                    <col className="w-[22rem]" />
+                                </colgroup>
+                                <thead className="bg-slate-50 text-xs font-medium text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                                    <tr>
+                                        <th className="px-4 py-2.5 font-medium">Job</th>
+                                        <th className="px-3 py-2.5 font-medium">Status</th>
+                                        <th className="px-3 py-2.5 font-medium">Results</th>
+                                        <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {shownJobs.map((job) => {
+                                        const stats = job.stats || {};
+                                        const hasResults = job.status === 'succeeded' || job.status === 'cancelled' || Number(stats.kept) > 0;
+                                        const categoryDone = job.mode === 'category' && job.status === 'succeeded';
+                                        const listingItems = canBuildListings(job) ? LISTING_TARGETS.map(({ value, label }) => {
+                                            const item = job.listing_exports?.[value];
+                                            return { value, label, item, busy: exportActive(item) || startingExport === `${job.id}:${value}` };
+                                        }) : [];
+                                        const downloads = [
+                                            hasResults && { label: 'Excel', icon: <Download className="h-4 w-4" />, onClick: () => downloadDiscoveryResult(job.id, 'xlsx').catch((err) => setError(err.message || 'Could not download the Excel file.')) },
+                                            hasResults && { label: 'CSV', icon: <Download className="h-4 w-4" />, onClick: () => downloadDiscoveryResult(job.id, 'csv').catch((err) => setError(err.message || 'Could not download the CSV file.')) },
+                                            categoryDone && { label: String(job.marketplace || '').startsWith('ebay_') ? 'Item ids' : 'ASINs', icon: <Download className="h-4 w-4" />, onClick: () => downloadDiscoveryIds(job.id).catch(() => setError('Could not download the product ids.')) },
+                                            ...listingItems.filter((b) => b.item?.status === 'succeeded').map((b) => ({
+                                                label: `${b.label} file`,
+                                                icon: <FileSpreadsheet className="h-4 w-4" />,
+                                                onClick: () => downloadListingExport(b.item.id, b.value).catch((err) => setError(err.message || `Could not download the ${b.label} file.`)),
+                                            })),
+                                        ].filter(Boolean);
+                                        const nextSteps = [
+                                            job.status === 'cancelled' && { label: 'Continue', icon: <Play className="h-4 w-4" />, disabled: submitting, onClick: () => onResume(job) },
+                                            categoryDone && { label: 'Product details', icon: <Play className="h-4 w-4" />, disabled: submitting, onClick: () => onContinue(job) },
+                                            ...listingItems.map((b) => ({
+                                                label: b.busy ? `${b.label} · ${exportProgress(b.item)}` : `Create ${b.label} listings`,
+                                                icon: b.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />,
+                                                disabled: b.busy,
+                                                onClick: () => onListings(job, b.value),
+                                            })),
+                                        ].filter(Boolean);
+                                        const live = job.status === 'queued' || job.status === 'running';
+                                        const notes = LISTING_TARGETS.map(({ value, label }) => {
+                                            const item = job.listing_exports?.[value];
+                                            if (item?.status === 'failed') return { key: value, bad: true, text: `${label} file: ${item.error_message || 'failed.'}` };
+                                            const summary = exportSummary(label, item);
+                                            return summary ? { key: value, text: summary } : null;
+                                        }).filter(Boolean);
+                                        const errOpen = openErrors.has(job.id);
+                                        return (
+                                            <tr key={job.id} className="border-t border-slate-100 align-top transition-colors hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-800/30">
+                                                <td className="px-4 py-3">
+                                                    <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{job.marketplace_label} · {job.mode_label}</p>
+                                                    <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400" title={job.original_filename || ''}>
+                                                        {job.original_filename || 'Upload'}
+                                                        {job.zip_code ? ` · zip ${job.zip_code}` : ''}
+                                                        {job.queue_name ? ` · ${job.queue_name}` : ''}
+                                                        {job.use_sample ? ' · sample pages' : ''}
+                                                    </p>
+                                                    {job.error_message && (
+                                                        <div className="mt-2 flex items-baseline gap-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700 dark:bg-rose-900/20 dark:text-rose-300">
+                                                            <span className={`min-w-0 flex-1 ${errOpen ? 'break-all' : 'truncate'}`} title={errOpen ? undefined : job.error_message}>{job.error_message}</span>
+                                                            {job.error_message.length > 70 && (
+                                                                <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => toggleError(job.id)}>
+                                                                    {errOpen ? 'Hide' : 'Show'}
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                    {stats.warning && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{stats.warning}</p>}
+                                                    {notes.map((n) => (
+                                                        <p key={n.key} className={`mt-1.5 text-xs ${n.bad ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>{n.text}</p>
+                                                    ))}
+                                                </td>
+                                                <td className="px-3 py-3">
+                                                    <Badge variant={STATUS_VARIANT[job.status] || 'default'}>{job.status}</Badge>
+                                                    {job.status === 'queued' && job.queue_position > 0 && (
+                                                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                                            {job.queue_position === 1 ? 'Next in line' : `${job.queue_position - 1} ahead`}
+                                                        </p>
+                                                    )}
+                                                </td>
+                                                <td className="px-3 py-3 tabular-nums">
+                                                    {stats.kept == null && stats.input_rows == null ? (
+                                                        <span className="text-slate-400">—</span>
+                                                    ) : (
+                                                        <>
+                                                            <p>
+                                                                <span className="text-[15px] font-semibold text-slate-900 dark:text-slate-100">{Number(stats.kept ?? 0).toLocaleString()}</span>
+                                                                <span className="ml-1 text-xs text-slate-500 dark:text-slate-400">in the file</span>
+                                                            </p>
+                                                            <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                                                                {Number(stats.input_rows ?? 0).toLocaleString()} uploaded
+                                                                {' · '}{Number(stats.duplicates_removed ?? 0).toLocaleString()} duplicates
+                                                                {' · '}{Number(stats.removed_by_rules ?? 0).toLocaleString()} removed
+                                                            </p>
+                                                            {Number(stats.missed) > 0 && (
+                                                                <p className="text-xs text-amber-600 dark:text-amber-400">{Number(stats.missed).toLocaleString()} not returned</p>
+                                                            )}
+                                                        </>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-3">
+                                                    <div className="flex items-center justify-end gap-1.5">
+                                                        <Link
+                                                            to={`/scraping/${job.id}`}
+                                                            className={MENU_BTN}
+                                                        >
+                                                            <Table2 className="h-3.5 w-3.5" />
+                                                            View products
+                                                        </Link>
+                                                        {downloads.length > 0 && (
+                                                            <DropdownMenu
+                                                                items={downloads}
+                                                                minWidth={170}
+                                                                triggerClassName={MENU_BTN}
+                                                                trigger={<><Download className="h-3.5 w-3.5" />Download<ChevronDown className="h-3.5 w-3.5 opacity-70" /></>}
+                                                            />
+                                                        )}
+                                                        {live ? (
+                                                            <button type="button" className={MENU_BTN} disabled={stoppingId === job.id} onClick={() => onStop(job)}>
+                                                                {stoppingId === job.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
+                                                                Stop
+                                                            </button>
+                                                        ) : nextSteps.length === 1 ? (
+                                                            <button type="button" className={PRIMARY_BTN} disabled={nextSteps[0].disabled} onClick={nextSteps[0].onClick}>
+                                                                {nextSteps[0].label}
+                                                            </button>
+                                                        ) : nextSteps.length > 1 ? (
+                                                            <DropdownMenu
+                                                                items={nextSteps}
+                                                                minWidth={220}
+                                                                triggerClassName={PRIMARY_BTN}
+                                                                trigger={<>Next step<ChevronDown className="h-3.5 w-3.5 opacity-80" /></>}
+                                                            />
+                                                        ) : null}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setDeleteTarget(job)}
+                                                            title="Delete scrape"
+                                                            aria-label="Delete scrape"
+                                                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-900/30 dark:hover:text-rose-400"
+                                                        >
+                                                            <Trash2 className="h-4 w-4" />
+                                                        </button>
                                                     </div>
-                                                ))}
-                                            </dl>
-                                        )}
-                                    </div>
-                                    {job.error_message && (
-                                        <p className="mt-3 line-clamp-2 break-all rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-900/20 dark:text-rose-300" title={job.error_message}>
-                                            {job.error_message}
-                                        </p>
-                                    )}
-                                    {stats.warning && (
-                                        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">{stats.warning}</p>
-                                    )}
-                                    {LISTING_TARGETS.map(({ value, label }) => {
-                                        const item = job.listing_exports?.[value];
-                                        if (item?.status === 'failed') {
-                                            return (
-                                                <p key={value} className="mt-2 text-xs text-rose-600 dark:text-rose-400">
-                                                    {label} file: {item.error_message || 'failed.'}
-                                                </p>
-                                            );
-                                        }
-                                        const summary = exportSummary(label, item);
-                                        return summary ? (
-                                            <p key={value} className="mt-2 text-xs text-slate-500 dark:text-slate-400">{summary}</p>
-                                        ) : null;
+                                                </td>
+                                            </tr>
+                                        );
                                     })}
-                                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                                        <Link
-                                            to={`/scraping/${job.id}`}
-                                            className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 shadow-card hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:shadow-none dark:hover:bg-slate-700"
-                                        >
-                                            <Table2 className="mr-1.5 h-4 w-4" />
-                                            View products
-                                        </Link>
-                                        {(job.status === 'queued' || job.status === 'running') && (
-                                            <Button type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap" disabled={stoppingId === job.id} onClick={() => onStop(job)}>
-                                                {stoppingId === job.id
-                                                    ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                                                    : <Square className="mr-1.5 h-4 w-4" />}
-                                                Stop
-                                            </Button>
-                                        )}
-                                        {job.status === 'cancelled' && (
-                                            <Button type="button" size="sm" className="shrink-0 whitespace-nowrap" disabled={submitting} onClick={() => onResume(job)}>
-                                                <Play className="mr-1.5 h-4 w-4" />
-                                                Continue
-                                            </Button>
-                                        )}
-                                        {downloads.length > 0 && <>{divider}{downloads}</>}
-                                        {nextSteps.length > 0 && <>{divider}{nextSteps}</>}
-                                        <button
-                                            type="button"
-                                            onClick={() => setDeleteTarget(job)}
-                                            title="Delete scrape"
-                                            aria-label="Delete scrape"
-                                            className="ml-auto rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-900/30 dark:hover:text-rose-400"
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </button>
-                                    </div>
-                                </li>
-                            );
-                        })}
-                    </ul>
-                )}
-            </section>
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
+            </div>
 
             <ConfirmModal
                 open={Boolean(deleteTarget)}
