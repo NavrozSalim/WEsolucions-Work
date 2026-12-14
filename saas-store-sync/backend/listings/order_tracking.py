@@ -53,6 +53,9 @@ def _customer_name(order) -> str:
     name = cust.get('name') if isinstance(cust, dict) else ''
     if not name and isinstance(order.customer_info_json, dict):
         name = order.customer_info_json.get('name') or ''
+    edit = (order.edits_json or {}).get('name') if isinstance(order.edits_json, dict) else None
+    if isinstance(edit, dict) and edit.get('value'):
+        name = edit['value']
     return ' '.join(str(name or '').split())
 
 

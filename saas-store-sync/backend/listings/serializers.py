@@ -400,6 +400,7 @@ class MarketplaceOrderSerializer(serializers.ModelSerializer):
     shopify_admin_url = serializers.SerializerMethodField()
     purchase_check = serializers.SerializerMethodField()
     tracking = serializers.SerializerMethodField()
+    edits = serializers.JSONField(source='edits_json', read_only=True)
 
     class Meta:
         model = MarketplaceOrder
@@ -412,7 +413,7 @@ class MarketplaceOrderSerializer(serializers.ModelSerializer):
             'details', 'related_tickets', 'created_at', 'updated_at',
             'shopify_order_id', 'shopify_order_name', 'shopify_synced_at',
             'shopify_sync_error', 'shopify_admin_url',
-            'purchase_check', 'is_history', 'tracking', 'vendor_pos',
+            'purchase_check', 'is_history', 'tracking', 'vendor_pos', 'edits',
         ]
 
     def _list_orders(self, store_id):
@@ -488,7 +489,10 @@ class MarketplaceOrderSerializer(serializers.ModelSerializer):
         caches = self.context.setdefault('listing_lookup_by_store', {})
         if obj.store_id not in caches:
             caches[obj.store_id] = listing_lookup_cache(obj.store, orders=self._list_orders(obj.store_id))
-        return enrich_order_line_items(details, obj.store, indexes=caches[obj.store_id])
+        from .order_sheet import apply_order_edits
+
+        details = enrich_order_line_items(details, obj.store, indexes=caches[obj.store_id])
+        return apply_order_edits(details, obj.edits_json)
 
     def get_shopify_admin_url(self, obj):
         from .shopify.orders import admin_order_url

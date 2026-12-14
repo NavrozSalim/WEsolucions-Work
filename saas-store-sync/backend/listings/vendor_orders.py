@@ -173,8 +173,9 @@ def _listing_source(listings, sku):
 
 def associated_lines(order, indexes=None):
     from listings.auto_purchase_check import catalog_sku_candidates
-    details = build_order_details(order.raw_response_json, customer_info=order.customer_info_json,
-                                  line_items=order.line_items_json)
+    from listings.order_sheet import apply_order_edits
+    details = apply_order_edits(build_order_details(order.raw_response_json, customer_info=order.customer_info_json,
+                                                    line_items=order.line_items_json), order.edits_json)
     grouped = defaultdict(list)
     if not order.store_id:
         return details, grouped

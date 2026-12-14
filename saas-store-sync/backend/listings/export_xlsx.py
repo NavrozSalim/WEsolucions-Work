@@ -7,6 +7,7 @@ from datetime import datetime
 from openpyxl import Workbook
 
 from .order_service import build_order_details, enrich_order_line_items, listing_lookup_cache
+from .order_sheet import apply_order_edits
 
 
 def _workbook_response_bytes(wb: Workbook) -> bytes:
@@ -246,6 +247,7 @@ def build_orders_xlsx(orders, store) -> bytes:
             details = enrich_order_line_items(details, store, indexes=listing_indexes)
         except Exception:
             pass
+        details = apply_order_edits(details, order.edits_json)
 
         rev = _reverb_raw(order)
         totals = details.get("totals") if isinstance(details.get("totals"), dict) else {}

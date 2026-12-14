@@ -193,6 +193,9 @@ def write_order_file(order, marketplace: str, path: Path, skus: list | None = No
     if not cust.get('name'):
         cust = {**cust, 'name': ' '.join(p for p in (cust.get('firstName'), cust.get('lastName')) if p)}
     addr = cust.get('shippingAddress') or {}
+    from .order_sheet import edited_contact
+
+    cust, addr = edited_contact(cust, addr, order.edits_json)  # the user's Sheet edits win
     items = []
     for i, it in enumerate(it for it in (order.line_items_json or []) if isinstance(it, dict)):
         if not (it.get('sku') or '').strip() and skus and i < len(skus) and skus[i]:

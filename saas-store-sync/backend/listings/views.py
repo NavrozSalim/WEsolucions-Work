@@ -1962,6 +1962,37 @@ class StoreOrdersView(APIView):
         })
 
 
+class StoreOrdersSheetView(APIView):
+    """Orders Sheet: save typed, pasted, cleared or undone cells.
+
+    Body ``{"changes": [{"order_id", "field", "value"}]}``; ``value: null`` puts a customer or address
+    cell back to what the marketplace sent. Returns the changed orders' details, edits, tracking and
+    purchase check, and an error per cell that did not save.
+    """
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
+
+    def post(self, request, store_pk):
+        from .order_sheet import SheetError, apply_sheet_changes
+
+        store = _get_store(request, store_pk)
+        try:
+            result = apply_sheet_changes(store, request.user, request.data.get('changes'))
+        except SheetError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        orders = list(
+            MarketplaceOrder.objects.filter(store=store, id__in=result['touched'])
+            .select_related('purchase_check', 'store__marketplace')
+            .prefetch_related('shipments', 'trackings', 'vendor_pos')
+        )
+        data = MarketplaceOrderSerializer(orders, many=True, context={'slim_raw': True}).data
+        keep = ('id', 'details', 'edits', 'tracking', 'purchase_check', 'updated_at')
+        return Response({
+            'saved': result['saved'],
+            'errors': result['errors'],
+            'orders': [{k: row[k] for k in keep} for row in data],
+        })
+
+
 class StoreOrdersExportView(APIView):
     """Download store orders as an Excel (.xlsx) file.
 

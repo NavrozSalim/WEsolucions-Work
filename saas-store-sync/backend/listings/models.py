@@ -228,6 +228,8 @@ class MarketplaceOrder(models.Model):
                                        help_text='When the store this order belonged to was deleted.')
     detached_store_name = models.CharField(max_length=255, blank=True, default='')
     detached_store_marketplace = models.CharField(max_length=100, blank=True, default='')
+    # Orders Sheet edits (customer, address, notes) laid over the marketplace data; Fetch never writes it.
+    edits_json = models.JSONField(blank=True, default=dict)
     # Old orders uploaded on the store wizard: shown for the record, never checked or bought.
     is_history = models.BooleanField(default=False, db_index=True)
 

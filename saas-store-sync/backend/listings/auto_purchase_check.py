@@ -420,6 +420,9 @@ def order_postcode(order) -> str:
     """Postcode of the order's shipping address ('' when the file has none)."""
     cust = order.customer_info_json if isinstance(order.customer_info_json, dict) else {}
     addr = cust.get('shippingAddress') if isinstance(cust.get('shippingAddress'), dict) else {}
+    from .order_sheet import edited_contact
+
+    _, addr = edited_contact(cust, addr, order.edits_json)
     return str(addr.get('postcode') or '').strip()
 
 

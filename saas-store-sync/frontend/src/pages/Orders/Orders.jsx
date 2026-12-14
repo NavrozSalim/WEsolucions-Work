@@ -11,6 +11,7 @@ import {
     ExternalLink,
     FileDown,
     FlaskConical,
+    List as ListIcon,
     MoreHorizontal,
     Mail,
     MapPin,
@@ -19,6 +20,7 @@ import {
     RefreshCw,
     Store as StoreIcon,
     Truck,
+    Sheet as SheetIcon,
     ShoppingCart,
     Upload,
     UploadCloud,
@@ -55,6 +57,7 @@ import {
     markOrderPurchased,
     markTrackingUploaded,
     saveOrderTracking,
+    saveOrdersSheet,
     startOrdersFetch,
     submitOrderShipping,
 } from '../../services/listingService';
@@ -63,6 +66,7 @@ import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSu
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
+import OrdersSheet from './OrdersSheet';
 
 // Last orders list of each store, kept while the app is open: coming back to Orders shows it
 // at once and refreshes it quietly, instead of an empty page behind "Loading orders…".
@@ -159,6 +163,15 @@ function uploadState(o) {
     return 'not';
 }
 const live = (o) => !o.is_history;
+const VIEW_KEY = 'ordersView';
+/** Status text in the Sheet view: what the bots did, else the marketplace status. */
+function sheetStatus(o) {
+    if (o.purchase_check) {
+        const s = buyingState(o);
+        return BOT_FILTERS[`buy:${s}`]?.label.replace(/ \(.*\)$/, '') || s;
+    }
+    return STATUS_LABELS[o.status] || o.status || '';
+}
 const BOT_FILTERS = {
     'buy:not_checked': { group: 'Buying', label: 'Not checked', match: (o) => live(o) && buyingState(o) === 'not_checked' },
     'buy:checking': { group: 'Buying', label: 'Checking', match: (o) => live(o) && buyingState(o) === 'checking' },
@@ -1329,6 +1342,14 @@ export default function Orders() {
     const listStoreRef = useRef('');
     const [updating, setUpdating] = useState(false);
     const [page, setPage] = useState(1);
+    // Table (cards with actions) or Sheet (spreadsheet you type and paste into); remembered.
+    const [view, setView] = useState(() => {
+        try { return localStorage.getItem(VIEW_KEY) === 'sheet' ? 'sheet' : 'table'; } catch { return 'table'; }
+    });
+    const chooseView = (v) => {
+        setView(v);
+        try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ }
+    };
     const [pageSize, setPageSize] = useState(() => {
         try {
             const saved = Number(window.localStorage.getItem(PAGE_SIZE_KEY));
@@ -1612,6 +1633,16 @@ export default function Orders() {
 
     // Vendor order number typed by the user (the bot could not read it: UNREAD).
     const [savingVendorNumberId, setSavingVendorNumberId] = useState(null);
+    // Orders Sheet: save typed / pasted cells, then show the server's copy of the changed orders.
+    const saveSheet = useCallback((changes) => saveOrdersSheet(selectedStore, changes).then((res) => {
+        const rows = res.data?.orders || [];
+        if (rows.length) {
+            const byId = new Map(rows.map((r) => [r.id, r]));
+            setOrders((prev) => prev.map((o) => (byId.has(o.id) ? { ...o, ...byId.get(o.id) } : o)));
+        }
+        return res.data;
+    }), [selectedStore]);
+
     const saveVendorNumber = (order, number) => {
         if (!selectedStore) return false;
         setSavingVendorNumberId(order.id);
@@ -2573,8 +2604,10 @@ export default function Orders() {
                         </div>
                     </div>
                 )}
-                {statusTabs.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 px-3 py-2 dark:border-slate-800" role="tablist" aria-label="Order status">
+                {(statusTabs.length > 1 || orders.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-3 py-2 dark:border-slate-800">
+                    {statusTabs.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Order status">
                         {statusTabs.map((t) => {
                             const on = statusFilter === t.value;
                             return (
@@ -2597,6 +2630,27 @@ export default function Orders() {
                                 </button>
                             );
                         })}
+                    </div>
+                    )}
+                    <div className="ml-auto inline-flex shrink-0 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800" role="group" aria-label="View">
+                        {[['table', 'Table', ListIcon, 'Orders with their actions'], ['sheet', 'Sheet', SheetIcon, 'Edit orders like a spreadsheet: type or paste, changes save at once']].map(([v, label, Icon, tip]) => (
+                            <button
+                                key={v}
+                                type="button"
+                                aria-pressed={view === v}
+                                title={tip}
+                                onClick={() => chooseView(v)}
+                                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium transition outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
+                                    view === v
+                                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
+                                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                                }`}
+                            >
+                                <Icon className="h-4 w-4" />
+                                {label}
+                            </button>
+                        ))}
+                    </div>
                     </div>
                 )}
             </div>
@@ -2747,6 +2801,9 @@ export default function Orders() {
                         </p>
                     ) : (
                         <>
+                            {view === 'sheet' ? (
+                                <OrdersSheet orders={pagedOrders} onSave={saveSheet} statusText={sheetStatus} rowOffset={pageStart} />
+                            ) : (<>
                             {/* Mobile cards */}
                             <ul className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
                                 {pagedOrders.map((o) => {
@@ -3089,6 +3146,7 @@ export default function Orders() {
                                     </tbody>
                                 </table>
                             </div>
+                            </>)}
                             <div className="flex flex-col gap-3 border-t border-slate-100 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
                                 <p className="text-slate-500 dark:text-slate-400">
                                     Showing <span className="font-medium tabular-nums text-slate-800 dark:text-slate-200">{pageStart + 1}–{pageStart + pagedOrders.length}</span>

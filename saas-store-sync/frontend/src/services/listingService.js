@@ -325,6 +325,8 @@ export const deleteListingUpload = (storeId, uploadId, { deleteSystem = false, d
 export const getOrders = (storeId, { refresh = false } = {}) =>
     api.get(`/stores/${storeId}/orders/`, { params: refresh ? { refresh: 1 } : {} });
 export const createTestOrder = (storeId) => api.post(`/stores/${storeId}/orders/test/`);
+/** Orders Sheet: save typed/pasted cells [{ order_id, field, value }] (value null = back to the marketplace value). */
+export const saveOrdersSheet = (storeId, changes) => api.post(`/stores/${storeId}/orders/sheet/`, { changes });
 /** Auto Purchasing: ask the worker laptop to download the marketplace orders file (Fetch). */
 export const startOrdersFetch = (storeId) => api.post(`/stores/${storeId}/orders/fetch-file/`);
 /** Auto Purchasing: latest Fetch job and whether a laptop is online. */
