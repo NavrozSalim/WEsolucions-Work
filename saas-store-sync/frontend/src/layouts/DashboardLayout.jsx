@@ -12,7 +12,6 @@ import {
     Menu,
     X,
     ChevronDown,
-    User,
     Store,
     Sun,
     Moon,
@@ -26,18 +25,26 @@ import SidebarActivityPanel from '../components/layout/SidebarActivityPanel';
 import { hasPermission, getDefaultAppPath } from '../services/authService';
 import { useI18n } from '../context/I18nContext';
 
+// `group` is the small section heading above a run of links in the sidebar.
 const navItems = [
-    { path: '/vendor/inventory', label: 'Inventory management', icon: Package, permission: 'vendor_inventory' },
-    { path: '/vendor/orders', label: 'Order management', icon: ShoppingCart, permission: 'vendor_orders' },
-    { path: '/app', labelKey: 'navApp.dashboard', icon: LayoutDashboard, permission: 'dashboard' },
-    { path: '/store-settings', labelKey: 'navApp.stores', icon: Store, permission: 'stores' },
-    { path: '/catalog', labelKey: 'navApp.catalog', icon: Package, permission: 'catalog' },
-    { path: '/auto-bot', labelKey: 'navApp.autoBot', icon: Bot, permission: 'catalog' },
-    { path: '/scraping', labelKey: 'navApp.scraping', icon: ScanSearch, permission: 'scraping' },
-    { path: '/orders', labelKey: 'navApp.orders', icon: ShoppingCart, permission: 'orders' },
-    { path: '/tickets', labelKey: 'navApp.tickets', icon: MessageSquare, permission: 'tickets' },
-    { path: '/team', labelKey: 'navApp.team', icon: Users, permission: 'team' },
+    { path: '/vendor/inventory', label: 'Inventory management', icon: Package, permission: 'vendor_inventory', group: 'Vendor' },
+    { path: '/vendor/orders', label: 'Order management', icon: ShoppingCart, permission: 'vendor_orders', group: 'Vendor' },
+    { path: '/app', labelKey: 'navApp.dashboard', icon: LayoutDashboard, permission: 'dashboard', group: 'Overview' },
+    { path: '/store-settings', labelKey: 'navApp.stores', icon: Store, permission: 'stores', group: 'Catalog' },
+    { path: '/catalog', labelKey: 'navApp.catalog', icon: Package, permission: 'catalog', group: 'Catalog' },
+    { path: '/auto-bot', labelKey: 'navApp.autoBot', icon: Bot, permission: 'catalog', group: 'Catalog' },
+    { path: '/scraping', labelKey: 'navApp.scraping', icon: ScanSearch, permission: 'scraping', group: 'Catalog' },
+    { path: '/orders', labelKey: 'navApp.orders', icon: ShoppingCart, permission: 'orders', group: 'Sales' },
+    { path: '/tickets', labelKey: 'navApp.tickets', icon: MessageSquare, permission: 'tickets', group: 'Sales' },
+    { path: '/team', labelKey: 'navApp.team', icon: Users, permission: 'team', group: 'Admin' },
 ];
+
+function initialsOf(user) {
+    const src = String(user?.login_id || user?.email || '?').split('@')[0];
+    const parts = src.split(/[\s._-]+/).filter(Boolean);
+    const letters = (parts.length > 1 ? parts[0][0] + parts[1][0] : src.slice(0, 2)) || '?';
+    return letters.toUpperCase();
+}
 
 function DashboardLayoutInner() {
     const { user, logout } = useContext(AuthContext);
@@ -46,6 +53,13 @@ function DashboardLayoutInner() {
     const location = useLocation();
     const { activities } = useSidebarActivity();
     const visibleNav = navItems.filter((item) => hasPermission(user, item.permission));
+    // Keep the order above, but gather links under their section heading.
+    const navGroups = visibleNav.reduce((out, item) => {
+        const last = out[out.length - 1];
+        if (last && last.group === item.group) last.items.push(item);
+        else out.push({ group: item.group, items: [item] });
+        return out;
+    }, []);
 
     // Mobile: drawer open/closed. Desktop: sidebar always visible, but can collapse.
     const [mobileOpen, setMobileOpen] = useState(false);
@@ -137,7 +151,7 @@ function DashboardLayoutInner() {
             {/* Sidebar — desktop: always visible, collapsible. Mobile: off-canvas drawer */}
             <aside
                 className={`fixed top-0 left-0 z-50 h-full flex flex-col border-r transition-[width,transform] duration-200 ease-in-out
-                    ${dark ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-white'}
+                    ${dark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}
                     lg:translate-x-0
                     ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
                     ${desktopCollapsed ? 'lg:w-20' : 'lg:w-64'}
@@ -146,8 +160,8 @@ function DashboardLayoutInner() {
             >
                 {/* Sidebar header — logo + close/toggle */}
                 <div
-                    className={`flex h-14 shrink-0 items-center justify-between border-b px-3 ${
-                        dark ? 'border-slate-800' : 'border-slate-200'
+                    className={`flex h-16 shrink-0 items-center justify-between border-b px-4 ${
+                        dark ? 'border-slate-800' : 'border-slate-100'
                     } ${desktopCollapsed ? 'lg:justify-center lg:px-0' : ''}`}
                 >
                     <Link
@@ -172,35 +186,41 @@ function DashboardLayoutInner() {
                 </div>
 
                 <nav className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-4">
-                    <div className="shrink-0 space-y-0.5 overflow-x-hidden overflow-y-auto">
-                        {visibleNav.map(({ path, label: fixedLabel, labelKey, icon: Icon }) => {
-                            const label = fixedLabel || t(labelKey);
-                            const isActive =
-                                location.pathname === path ||
-                                (path !== '/app' && location.pathname.startsWith(path));
-                            return (
-                                <Link
-                                    key={path}
-                                    to={path}
-                                    title={desktopCollapsed ? label : undefined}
-                                    className={`flex items-center gap-3 rounded-md text-sm font-medium transition-colors ${
-                                        desktopCollapsed ? 'lg:justify-center lg:px-0' : 'px-3 py-2'
-                                    } py-2 ${
-                                        isActive
-                                            ? dark
-                                                ? 'bg-slate-800 text-slate-100'
-                                                : 'bg-slate-100 text-slate-900'
-                                            : dark
-                                              ? 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
-                                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                                    }`}
-                                    onClick={closeMobileSidebar}
-                                >
-                                    <Icon className="h-5 w-5 shrink-0 opacity-80" />
-                                    {!desktopCollapsed && <span>{label}</span>}
-                                </Link>
-                            );
-                        })}
+                    <div className="shrink-0 space-y-4 overflow-x-hidden overflow-y-auto">
+                        {navGroups.map(({ group, items }) => (
+                            <div key={group} className="space-y-0.5">
+                                {!desktopCollapsed && (
+                                    <p className="px-3 pb-1 text-xs font-medium tracking-wide text-slate-500 dark:text-slate-500">
+                                        {group}
+                                    </p>
+                                )}
+                                {items.map(({ path, label: fixedLabel, labelKey, icon: Icon }) => {
+                                    const label = fixedLabel || t(labelKey);
+                                    const isActive =
+                                        location.pathname === path ||
+                                        (path !== '/app' && location.pathname.startsWith(path));
+                                    return (
+                                        <Link
+                                            key={path}
+                                            to={path}
+                                            title={desktopCollapsed ? label : undefined}
+                                            aria-current={isActive ? 'page' : undefined}
+                                            className={`flex items-center gap-3 rounded-lg text-sm font-medium transition-colors ${
+                                                desktopCollapsed ? 'lg:justify-center lg:px-0' : 'px-3'
+                                            } py-2 ${
+                                                isActive
+                                                    ? 'bg-accent-50 text-accent-700 dark:bg-accent-500/20 dark:text-accent-200'
+                                                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                                            }`}
+                                            onClick={closeMobileSidebar}
+                                        >
+                                            <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} />
+                                            {!desktopCollapsed && <span>{label}</span>}
+                                        </Link>
+                                    );
+                                })}
+                            </div>
+                        ))}
                     </div>
                     {user?.account_type !== 'vendor' && <SidebarActivityPanel activities={activities} desktopCollapsed={desktopCollapsed} />}
                 </nav>
@@ -215,9 +235,9 @@ function DashboardLayoutInner() {
             >
                 {/* Navbar */}
                 <header
-                    className={`sticky top-0 z-30 flex h-14 shrink-0 items-center gap-4 border-b px-4 lg:px-6 ${
+                    className={`sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b px-4 lg:px-8 ${
                         dark
-                            ? 'border-slate-800 bg-slate-950/95 backdrop-blur-sm'
+                            ? 'border-slate-800 bg-slate-900/95 backdrop-blur-sm'
                             : 'border-slate-200 bg-white/95 backdrop-blur-sm'
                     }`}
                 >
@@ -248,17 +268,15 @@ function DashboardLayoutInner() {
                     <div className="relative" ref={userMenuRef}>
                             <button
                                 type="button"
-                                className={`flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors ${
-                                    dark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                                className={`flex items-center gap-2 rounded-lg border py-1 pl-1 pr-2 transition-colors ${
+                                    dark ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-200 bg-white hover:bg-slate-50'
                                 }`}
+                                aria-haspopup="menu"
+                                aria-expanded={userMenuOpen}
                                 onClick={() => setUserMenuOpen((o) => !o)}
                             >
-                                <div
-                                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${
-                                        dark ? 'bg-slate-800' : 'bg-slate-100'
-                                    }`}
-                                >
-                                    <User className="h-4 w-4 text-slate-500" />
+                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent-50 text-xs font-semibold text-accent-700 dark:bg-accent-500/20 dark:text-accent-200">
+                                    {initialsOf(user)}
                                 </div>
                                 <span
                                     className={`hidden sm:block text-sm font-medium truncate max-w-[140px] ${
@@ -272,9 +290,9 @@ function DashboardLayoutInner() {
                             {userMenuOpen && (
                                 <>
                                     <div
-                                        className={`absolute right-0 mt-1 w-56 z-20 rounded-lg border py-1 shadow-dropdown ${
+                                        className={`absolute right-0 mt-2 w-60 z-20 rounded-xl border p-1.5 shadow-dropdown ${
                                             dark
-                                                ? 'border-slate-700 bg-slate-900'
+                                                ? 'border-slate-700 bg-slate-800'
                                                 : 'border-slate-200 bg-white'
                                         }`}
                                     >
@@ -300,7 +318,7 @@ function DashboardLayoutInner() {
                                         </div>
                                         <button
                                             type="button"
-                                            className={`flex w-full items-center gap-2 px-4 py-2 text-sm text-rose-600 dark:text-rose-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors`}
+                                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-600 dark:text-rose-300 hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-colors`}
                                             onClick={() => {
                                                 setUserMenuOpen(false);
                                                 logout();
@@ -316,7 +334,7 @@ function DashboardLayoutInner() {
                     </div>
                 </header>
 
-                <main className="overflow-x-hidden p-3 sm:p-4 lg:p-6">
+                <main className="overflow-x-hidden p-3 sm:p-5 lg:p-8">
                     <Outlet />
                 </main>
             </div>

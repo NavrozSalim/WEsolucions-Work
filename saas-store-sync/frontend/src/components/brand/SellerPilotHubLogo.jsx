@@ -5,8 +5,8 @@ import { ThemeContext } from '../../context/ThemeContext';
  * SellerPilot Hub mark — sync arcs + centered hub (store sync / pilot).
  */
 function LogoMark({ className = 'h-9 w-9', dark }) {
-    const stroke = dark ? '#e2e8f0' : '#0f172a';
-    const accent = dark ? '#38bdf8' : '#0369a1';
+    const stroke = '#ffffff';
+    const accent = '#c7d2fe';
     return (
         <svg
             viewBox="0 0 32 32"
@@ -15,7 +15,7 @@ function LogoMark({ className = 'h-9 w-9', dark }) {
             className={className}
             aria-hidden="true"
         >
-            <rect x="2" y="2" width="28" height="28" rx="8" fill={dark ? '#0f172a' : '#f1f5f9'} />
+            <rect x="2" y="2" width="28" height="28" rx="8" fill="#3451d1" />
             <path
                 d="M10 16c0-3.3 2.7-6 6-6 1.8 0 3.4.8 4.5 2"
                 stroke={accent}

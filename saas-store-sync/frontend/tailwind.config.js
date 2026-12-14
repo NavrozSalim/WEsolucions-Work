@@ -11,25 +11,25 @@ export default {
             colors: {
                 // Single accent: blue, restrained
                 accent: {
-                    50: '#eff6ff',
-                    100: '#dbeafe',
-                    200: '#bfdbfe',
-                    300: '#93c5fd',
-                    400: '#60a5fa',
-                    500: '#3b82f6',
-                    600: '#2563eb',
-                    700: '#1d4ed8',
-                    800: '#1e40af',
-                    900: '#1e3a8a',
+                    50: '#eef2ff',
+                    100: '#e0e7ff',
+                    200: '#c7d2fe',
+                    300: '#a5b4fc',
+                    400: '#7c8df0',
+                    500: '#5970d9',
+                    600: '#3451d1',
+                    700: '#2b43b0',
+                    800: '#243892',
+                    900: '#1e2d73',
                 },
                 // Surface tokens for consistent cards
                 surface: {
                     light: '#ffffff',
-                    dark: '#0f172a',
+                    dark: '#141821',
                 },
             },
             fontFamily: {
-                sans: ['Plus Jakarta Sans', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+                sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
                 display: ['Syne', 'Plus Jakarta Sans', 'ui-sans-serif', 'system-ui', 'sans-serif'],
             },
             fontSize: {
@@ -44,10 +44,10 @@ export default {
                 'xl': '16px',
             },
             boxShadow: {
-                'card': '0 1px 3px 0 rgb(0 0 0 / 0.05), 0 1px 2px -1px rgb(0 0 0 / 0.05)',
+                'card': '0 1px 2px 0 rgb(16 24 40 / 0.05)',
                 'card-dark': '0 1px 3px 0 rgb(0 0 0 / 0.2)',
-                'dropdown': '0 4px 6px -1px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.04)',
-                'modal': '0 10px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.05)',
+                'dropdown': '0 14px 28px -6px rgb(16 24 40 / 0.18), 0 2px 6px rgb(16 24 40 / 0.08)',
+                'modal': '0 24px 48px -12px rgb(16 24 40 / 0.28)',
             },
             spacing: {
                 '18': '4.5rem',

@@ -1,21 +1,21 @@
 export function Table({ children, className = '' }) {
     return (
-        <div className={`overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 ${className}`}>
-            <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">{children}</table>
+        <div className={`overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 ${className}`}>
+            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">{children}</table>
         </div>
     );
 }
 
 export function TableHead({ children }) {
     return (
-        <thead className="bg-gray-50 dark:bg-gray-800">
+        <thead className="bg-slate-50 dark:bg-slate-900">
             <tr>{children}</tr>
         </thead>
     );
 }
 
 export function TableBody({ children }) {
-    return <tbody className="divide-y divide-gray-200 dark:divide-gray-700 bg-white dark:bg-gray-800">{children}</tbody>;
+    return <tbody className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">{children}</tbody>;
 }
 
 export function Th({ children, className = '' }) {
