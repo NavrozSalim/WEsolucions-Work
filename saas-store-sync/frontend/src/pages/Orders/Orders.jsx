@@ -310,24 +310,32 @@ function SourceLinkCell({ order }) {
     if (links.length === 0) {
         return <span className="text-slate-400">—</span>;
     }
-    const visible = links.slice(0, order.purchase_check?.lines?.length ? 3 : 1);
+    // Every link gets its own line with the vendor name; the same vendor twice is numbered (AmazonAU 2).
+    const visible = links.slice(0, 3);
+    const seen = {};
+    const rows = visible.map((url) => {
+        const name = sourceLabel(order, url);
+        seen[name] = (seen[name] || 0) + 1;
+        const line = (order?.purchase_check?.lines || []).find((l) => (l?.vendor_url || '').trim() === url);
+        return { url, name, n: seen[name], sku: line?.sku || '' };
+    });
+    const repeated = new Set(rows.filter((r) => r.n > 1).map((r) => r.name));
     return (
-        <div className="min-w-0">
-            <a href={links[0]} target="_blank" rel="noreferrer" title={`${sourceLabel(order, links[0])} · ${links[0]}`}
-                className="flex items-center gap-1 text-accent-600 hover:underline dark:text-accent-400">
-                <ExternalLink className="hidden h-3.5 w-3.5 shrink-0 @min-[73rem]/orders:block" />
-                <span className="truncate">{sourceLabel(order, links[0])}</span>
-            </a>
-            {links.length > 1 && (
-                <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                    {visible.slice(1).map((url, i) => (
-                        <a key={url} href={url} target="_blank" rel="noreferrer" title={url}
-                            aria-label={`${sourceLabel(order, url)} ${i + 2}`} className="text-accent-600 dark:text-accent-400">
-                            <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                    ))}
-                    {links.length > visible.length && <span title={`${links.length - visible.length} more`}>+{links.length - visible.length}</span>}
-                </div>
+        <div className="min-w-0 space-y-0.5">
+            {rows.map(({ url, name, n, sku }) => {
+                const label = repeated.has(name) ? `${name} ${n}` : name;
+                return (
+                    <a key={url} href={url} target="_blank" rel="noreferrer" title={[label, sku, url].filter(Boolean).join(' · ')}
+                        className="flex items-center gap-1 text-accent-600 hover:underline dark:text-accent-400">
+                        <ExternalLink className="hidden h-3.5 w-3.5 shrink-0 @min-[73rem]/orders:block" />
+                        <span className="truncate">{label}</span>
+                    </a>
+                );
+            })}
+            {links.length > visible.length && (
+                <p className="text-xs text-slate-500 dark:text-slate-400" title={links.slice(visible.length).join('\n')}>
+                    +{links.length - visible.length} more
+                </p>
             )}
         </div>
     );
