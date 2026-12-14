@@ -24,6 +24,7 @@ import { SidebarActivityProvider, useSidebarActivity } from '../context/SidebarA
 import SidebarActivityPanel from '../components/layout/SidebarActivityPanel';
 import { hasPermission, getDefaultAppPath } from '../services/authService';
 import { useI18n } from '../context/I18nContext';
+import AppErrorBoundary from '../components/layout/AppErrorBoundary';
 
 // `group` is the small section heading above a run of links in the sidebar.
 const navItems = [
@@ -292,7 +293,7 @@ function DashboardLayoutInner() {
                                     <div
                                         className={`absolute right-0 mt-2 w-60 z-20 rounded-xl border p-1.5 shadow-dropdown ${
                                             dark
-                                                ? 'border-slate-700 bg-slate-900'
+                                                ? 'border-slate-700 bg-slate-800'
                                                 : 'border-slate-200 bg-white'
                                         }`}
                                     >
@@ -318,7 +319,7 @@ function DashboardLayoutInner() {
                                         </div>
                                         <button
                                             type="button"
-                                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-600 dark:text-rose-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors`}
+                                            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-600 dark:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors`}
                                             onClick={() => {
                                                 setUserMenuOpen(false);
                                                 logout();
@@ -335,7 +336,9 @@ function DashboardLayoutInner() {
                 </header>
 
                 <main className="overflow-x-hidden p-3 sm:p-5 lg:p-8">
-                    <Outlet />
+                    <AppErrorBoundary key={location.pathname}>
+                        <Outlet />
+                    </AppErrorBoundary>
                 </main>
             </div>
         </div>

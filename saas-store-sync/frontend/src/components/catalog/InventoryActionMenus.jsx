@@ -72,7 +72,7 @@ function ActionMenu({ open, menuPos, menuRef, children }) {
             ref={menuRef}
             role="menu"
             style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 99999 }}
-            className="min-w-60 rounded-xl border border-slate-200/90 bg-white py-1.5 shadow-xl shadow-slate-900/10 dark:border-slate-600 dark:bg-slate-900 dark:shadow-black/40"
+            className="min-w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800"
         >
             {children}
         </div>,
@@ -161,7 +161,7 @@ export function CriticalActionDropdown({ disabled, loading, options = CRITICAL_A
                             setOpen(false);
                             onSelectAction(opt);
                         }}
-                        className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/90"
+                        className="flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm text-slate-700 transition-colors hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/90"
                     >
                         <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                         <span>{opt.label}</span>
@@ -204,7 +204,7 @@ export function ResetPendingDropdown({ disabled, loading, options = RESET_PENDIN
                             setOpen(false);
                             onSelectScope(opt);
                         }}
-                        className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/90"
+                        className="flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm text-slate-700 transition-colors hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/90"
                     >
                         <RotateCcw className="h-4 w-4 shrink-0" />
                         <span>{opt.label}</span>

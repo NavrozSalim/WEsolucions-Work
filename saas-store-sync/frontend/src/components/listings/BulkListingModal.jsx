@@ -4,6 +4,7 @@ import Button from '../ui/Button';
 import Select from '../ui/Select';
 import { bulkUploadListings, downloadListingTemplate } from '../../services/listingService';
 import { BunningsCategoryMultiSelect } from './BunningsCatalogSelects';
+import FileDropzone from '../ui/FileDropzone';
 
 const ACTION_OPTIONS = [
     { value: 'create', label: 'Create — new listings' },
@@ -287,12 +288,12 @@ export default function BulkListingModal({ open, onClose, onImported, storeId, m
                                 ? 'Preparing file…'
                                 : (action === 'update' ? 'Download products to update' : 'Download template')}
                         </Button>
-                        <input
+                        <FileDropzone
                             ref={fileRef}
-                            type="file"
                             accept=".csv,.xlsx"
                             onChange={(e) => setFile(e.target.files?.[0] || null)}
-                            className="min-w-0 text-sm text-slate-600 dark:text-slate-400 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 dark:file:bg-slate-800 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 dark:file:text-slate-300"
+                            fileName={file?.name ?? null}
+                            className="min-w-0 flex-1 basis-72"
                         />
                     </div>
                     <div className="flex shrink-0 items-center justify-end gap-2">

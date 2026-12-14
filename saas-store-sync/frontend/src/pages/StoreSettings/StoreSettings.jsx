@@ -121,11 +121,11 @@ function ActionsDropdown({ store, conn, validatingId, updatingId, stoppingId, on
                 right: menuPos.right,
                 zIndex: 99999,
             }}
-            className="min-w-54 rounded-xl border border-slate-200/90 bg-white py-1.5 shadow-xl shadow-slate-900/10 dark:border-slate-600 dark:bg-slate-900 dark:shadow-black/40 overflow-visible"
+            className="min-w-54 rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800 overflow-visible"
         >
             {items.map((item, i) =>
                 item.divider ? (
-                    <div key={i} className="my-1.5 border-t border-slate-100 dark:border-slate-700/80" role="separator" />
+                    <div key={i} className="my-1 border-t border-slate-100 dark:border-slate-700" role="separator" />
                 ) : (
                     <button
                         key={i}
@@ -133,7 +133,7 @@ function ActionsDropdown({ store, conn, validatingId, updatingId, stoppingId, on
                         role="menuitem"
                         disabled={item.disabled}
                         onClick={() => { setOpen(false); item.onClick(); }}
-                        className={`flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left text-sm font-medium transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/90 disabled:cursor-not-allowed disabled:opacity-40 ${item.className}`}
+                        className={`flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-slate-100 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 ${item.className}`}
                     >
                         {item.icon}
                         <span>{item.label}</span>

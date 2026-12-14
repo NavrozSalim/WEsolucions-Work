@@ -24,6 +24,7 @@ import ShopifyConnectFields, {
     shopifyFieldsFromStore,
     validateShopifyFields,
 } from './ShopifyConnectFields';
+import FileDropzone from '../ui/FileDropzone';
 
 const LASOO_DEFAULT_STAGING_URL = 'https://stage.api.lasoo.com.au';
 const LASOO_DEFAULT_PRODUCTION_URL = 'https://api.lasoo.com.au';
@@ -763,14 +764,14 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
                                                 required
                                             />
                                             <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3 space-y-2">
-                                                <div className="flex items-center justify-between gap-3">
+                                                <div className="space-y-2">
                                                     <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
                                                         Service Account JSON
                                                     </div>
-                                                    <input
-                                                        type="file"
-                                                        accept="application/json"
-                                                        onChange={(e) => {
+                                                        <FileDropzone
+                                                            accept=".json,application/json"
+                                                            prompt="Drag the service account JSON here, or click to browse"
+                                                            onChange={(e) => {
                                                             const file = e.target.files?.[0];
                                                             if (!file) return;
                                                             const reader = new FileReader();
@@ -780,9 +781,8 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
                                                             };
                                                             reader.readAsText(file);
                                                         }}
-                                                        className="block text-xs text-slate-600 dark:text-slate-300"
-                                                    />
-                                                </div>
+                                                        />
+                                                    </div>
                                                 <textarea
                                                     value={form.kogan_service_account_json}
                                                     onChange={(e) => setForm((f) => ({ ...f, kogan_service_account_json: e.target.value }))}

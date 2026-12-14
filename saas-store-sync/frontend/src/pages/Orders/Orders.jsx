@@ -58,6 +58,7 @@ import {
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, purchaseLocked } from './PurchaseCheck';
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
+import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 
 const STATUS_STYLES = {
     new: 'bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300',
@@ -1478,13 +1479,33 @@ export default function Orders() {
     const [uploadingFile, setUploadingFile] = useState(false);
     const uploadModeRef = useRef('today');
     const uploadInputRef = useRef(null);
+    // A file dropped on the Upload button waits here until the user picks today / history.
+    const [droppedUpload, setDroppedUpload] = useState(null);
+    const { over: uploadDragOver, props: uploadDropProps } = useFileDrag({
+        disabled: uploadingFile,
+        onFiles: (files) => {
+            const file = files[0];
+            if (!file) return;
+            if (!fileMatchesAccept(file, '.xlsx,.csv')) {
+                setMessage({ text: `${file.name} is not an orders file (.xlsx or .csv).`, variant: 'error' });
+                return;
+            }
+            setDroppedUpload(file);
+            setUploadMenu(true);
+        },
+    });
     const pickUploadFile = (mode) => {
         setUploadMenu(false);
         uploadModeRef.current = mode;
-        if (uploadInputRef.current) {
-            uploadInputRef.current.value = '';
-            uploadInputRef.current.click();
+        if (!uploadInputRef.current) return;
+        uploadInputRef.current.value = '';
+        if (droppedUpload) {
+            const file = droppedUpload;
+            setDroppedUpload(null);
+            feedFilesToInput(uploadInputRef.current, [file]);
+            return;
         }
+        uploadInputRef.current.click();
     };
     const handleUploadFile = (e) => {
         const file = e.target.files?.[0];
@@ -2087,6 +2108,10 @@ export default function Orders() {
         // Newest purchase date first; same date ordered by later time first.
         return [...list].sort(compareOrdersNewestFirst);
     }, [orders, statusFilter, customerSearch, vendorFiltered, vendorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Desktop table: optional columns only show when an order on screen uses them.
+    const showVendorPo = filteredOrders.some((o) => (o.vendor_pos || []).length > 0);
+    const showTicketCol = filteredOrders.some((o) => Array.isArray(o.related_tickets) && o.related_tickets.length > 0);
+    const desktopColCount = 7 + (canSelect ? 1 : 0) + (showVendorPo ? 1 : 0) + (showTracking ? 1 : 0) + (showTicketCol ? 1 : 0);
 
     // Select all: every order the filter shows.
     const visibleIds = filteredOrders.map((o) => o.id);
@@ -2247,7 +2272,11 @@ export default function Orders() {
                             </Button>
                         )}
                         {selectedStoreData?.auto_buy_vendor && (
-                            <div className="relative w-full sm:w-auto">
+                            <div
+                                className={`relative w-full rounded-lg sm:w-auto ${uploadDragOver ? 'ring-2 ring-accent-500 ring-offset-2 ring-offset-white dark:ring-offset-slate-900' : ''}`}
+                                title="Click, or drop an orders file here"
+                                {...uploadDropProps}
+                            >
                                 <input
                                     ref={uploadInputRef}
                                     type="file"
@@ -2270,11 +2299,16 @@ export default function Orders() {
                                 </Button>
                                 {uploadMenu && (
                                     <>
-                                        <div className="fixed inset-0 z-30" onClick={() => setUploadMenu(false)} />
-                                        <div className="absolute left-0 top-full z-40 mt-1 w-72 overflow-hidden rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-800">
+                                        <div className="fixed inset-0 z-30" onClick={() => { setUploadMenu(false); setDroppedUpload(null); }} />
+                                        <div className="absolute left-0 top-full z-40 mt-1 w-72 overflow-hidden text-sm rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
+                                            {droppedUpload && (
+                                                <p className="px-3 pb-1.5 pt-1 text-xs text-slate-500 dark:text-slate-400">
+                                                    <span className="font-medium text-slate-700 dark:text-slate-200">{droppedUpload.name}</span> · choose how to upload it
+                                                </p>
+                                            )}
                                             <button
                                                 type="button"
-                                                className="block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700"
+                                                className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700"
                                                 onClick={() => pickUploadFile('today')}
                                             >
                                                 <span className="block font-medium text-slate-800 dark:text-slate-100">Upload today&apos;s orders</span>
@@ -2282,10 +2316,10 @@ export default function Orders() {
                                                     The full orders file from the marketplace. Only today&apos;s orders are added and checked.
                                                 </span>
                                             </button>
-                                            <div className="my-1 border-t border-slate-200 dark:border-slate-700" />
+                                            <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
                                             <button
                                                 type="button"
-                                                className="block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700"
+                                                className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700"
                                                 onClick={() => pickUploadFile('history')}
                                             >
                                                 <span className="block font-medium text-slate-800 dark:text-slate-100">Upload order history</span>
@@ -2329,16 +2363,16 @@ export default function Orders() {
                                     {processAllMenu && (
                                         <>
                                             <div className="fixed inset-0 z-30" onClick={() => setProcessAllMenu(false)} />
-                                            <div className="absolute right-0 top-full z-40 mt-1 w-60 overflow-hidden rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-800">
+                                            <div className="absolute right-0 top-full z-40 mt-1 w-60 overflow-hidden text-sm rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
                                                 <button
                                                     type="button"
-                                                    className="flex w-full items-center justify-between px-3 py-2 text-left text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                                                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
                                                     onClick={() => askProcessAll('')}
                                                 >
                                                     <span>All vendors</span>
                                                     <span className="text-xs text-slate-500 dark:text-slate-400">{readyToBuy.length}</span>
                                                 </button>
-                                                <div className="my-1 border-t border-slate-200 dark:border-slate-700" />
+                                                <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
                                                 {vendorChoices.map((v) => {
                                                     const n = readyByVendor[v] || 0;
                                                     return (
@@ -2346,7 +2380,7 @@ export default function Orders() {
                                                             key={v}
                                                             type="button"
                                                             disabled={n === 0}
-                                                            className="flex w-full items-center justify-between px-3 py-2 text-left text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:text-slate-200 dark:hover:bg-slate-700"
+                                                            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:text-slate-200 dark:hover:bg-slate-700"
                                                             onClick={() => askProcessAll(v)}
                                                         >
                                                             <span>Only {autoBuyVendorLabel(v) || v}</span>
@@ -2700,11 +2734,11 @@ export default function Orders() {
                                 })}
                             </ul>
 
-                            {/* Desktop table */}
+                            {/* Desktop table: Vendor PO and Ticket columns only show when an order shown uses them. */}
                             <div className="hidden overflow-x-auto md:block">
                                 <table className="w-full text-left text-sm">
-                                    <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                                        <tr>
+                                    <thead className="bg-slate-50 text-xs font-medium text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
+                                        <tr className="whitespace-nowrap">
                                             {canSelect && (
                                                 <th className="w-8 py-2.5 pl-4 pr-1">
                                                     <input
@@ -2718,17 +2752,16 @@ export default function Orders() {
                                                     />
                                                 </th>
                                             )}
-                                            <th className="px-3 py-2.5">Ordered</th>
-                                            <th className="px-3 py-2.5">{orderIdLabel}</th>
-                                            <th className="px-3 py-2.5">Vendor PO</th>
-                                            <th className="px-3 py-2.5">Customer</th>
-                                            <th className="px-3 py-2.5">Items</th>
-                                            <th className="px-3 py-2.5">Source</th>
-                                            <th className="px-3 py-2.5">Total</th>
-                                            <th className="px-3 py-2.5">Status</th>
-                                            {showTracking && <th className="px-3 py-2.5">Tracking</th>}
-                                            <th className="px-3 py-2.5">Ticket</th>
-                                            <th className="sticky right-0 z-10 bg-slate-50 px-3 py-2.5 text-right shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-800">Actions</th>
+                                            <th className="px-3 py-2.5 font-medium">Ordered</th>
+                                            <th className="px-3 py-2.5 font-medium">{orderIdLabel}</th>
+                                            {showVendorPo && <th className="px-3 py-2.5 font-medium">Vendor PO</th>}
+                                            <th className="px-3 py-2.5 font-medium">Customer</th>
+                                            <th className="px-3 py-2.5 font-medium">Source</th>
+                                            <th className="px-3 py-2.5 text-right font-medium">Total</th>
+                                            <th className="px-3 py-2.5 font-medium">Status</th>
+                                            {showTracking && <th className="px-3 py-2.5 font-medium">Tracking</th>}
+                                            {showTicketCol && <th className="px-3 py-2.5 font-medium">Ticket</th>}
+                                            <th className="sticky right-0 z-10 bg-slate-50 px-3 py-2.5 text-right font-medium shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-800">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2739,9 +2772,9 @@ export default function Orders() {
                                             const primaryTicket = tickets[0] || null;
                                             return (
                                                 <Fragment key={o.id}>
-                                                    <tr className={`border-t border-slate-100 dark:border-slate-800 ${selectedSet.has(o.id) ? 'bg-accent-50/60 dark:bg-slate-800/60' : ''}`}>
+                                                    <tr className={`border-t border-slate-100 align-top transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/30 ${selectedSet.has(o.id) ? 'bg-accent-50/60 dark:bg-slate-800/60' : ''}`}>
                                                         {canSelect && (
-                                                            <td className="w-8 py-2.5 pl-4 pr-1">
+                                                            <td className="w-8 py-3.5 pl-4 pr-1">
                                                                 <input
                                                                     type="checkbox"
                                                                     aria-label={`Select order ${o.invoice_number || o.external_order_key || ''}`}
@@ -2751,56 +2784,60 @@ export default function Orders() {
                                                                 />
                                                             </td>
                                                         )}
-                                                        <td className="whitespace-nowrap px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                                                        <td className="whitespace-nowrap px-3 py-3.5 text-xs text-slate-600 dark:text-slate-300">
                                                             {formatDate(orderedAt, orderDateTz)}
-                                                            {o.is_history && <span className="mt-0.5 inline-block rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">History</span>}
+                                                            {o.is_history && <span className="mt-1 block w-fit rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">History</span>}
                                                         </td>
-                                                        <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                                                        <td className="whitespace-nowrap px-3 py-3.5 font-medium tabular-nums text-slate-900 dark:text-slate-100">
                                                             {o.invoice_number || o.external_order_key || '—'}
-                                                            <p className="text-[11px] font-normal capitalize text-slate-400">{o.environment}</p>
+                                                            {o.environment && o.environment !== 'production' && (
+                                                                <span className="mt-1 block w-fit rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-medium capitalize text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">{o.environment}</span>
+                                                            )}
                                                             {o.shopify_admin_url && (
                                                                 <a
                                                                     href={o.shopify_admin_url}
                                                                     target="_blank"
                                                                     rel="noreferrer"
-                                                                    className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-normal text-accent-600 hover:underline dark:text-accent-400"
+                                                                    className="mt-1 flex w-fit items-center gap-1 text-[11px] font-normal text-accent-600 hover:underline dark:text-accent-400"
                                                                 >
                                                                     <ExternalLink className="h-3 w-3" />
                                                                     Shopify {o.shopify_order_name || ''}
                                                                 </a>
                                                             )}
                                                         </td>
-                                                        <td className="px-3 py-2.5 text-xs">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}{po.vendor_reference && <span className="block text-slate-500">Order: {po.vendor_reference}</span>}{po.tracking_number && <span className="block text-slate-500">Tracking: {po.tracking_number}</span>}</div>)}</td>
-                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
-                                                            <p>{customerName(o)}</p>
-                                                            {o.details?.customer?.email && (
-                                                                <p className="text-xs text-slate-500 dark:text-slate-400">{o.details.customer.email}</p>
-                                                            )}
+                                                        {showVendorPo && <td className="px-3 py-3.5 text-xs text-slate-700 dark:text-slate-300">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}{po.vendor_reference && <span className="block text-slate-500">Order: {po.vendor_reference}</span>}{po.tracking_number && <span className="block text-slate-500">Tracking: {po.tracking_number}</span>}</div>)}</td>}
+                                                        <td className="min-w-[10rem] px-3 py-3.5 text-slate-700 dark:text-slate-300">
+                                                            <p className="font-medium text-slate-900 dark:text-slate-100">{customerName(o)}</p>
+                                                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                                                {itemsSummary(o)}
+                                                                {o.details?.customer?.email ? ` · ${o.details.customer.email}` : ''}
+                                                            </p>
                                                         </td>
-                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">{itemsSummary(o)}</td>
-                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                                                        <td className="whitespace-nowrap px-3 py-3.5 text-slate-700 dark:text-slate-300">
                                                             <SourceLinkCell order={o} />
                                                         </td>
-                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                                                        <td className="whitespace-nowrap px-3 py-3.5 text-right font-medium tabular-nums text-slate-900 dark:text-slate-100">
                                                             {money(o.details?.totals?.totalCents ?? o.total_amount_cents, currency)}
                                                         </td>
-                                                        <td className="px-3 py-2.5">
+                                                        <td className="px-3 py-3.5">
+                                                            <div className="flex flex-col items-start gap-1 [&>*]:!mt-0">
                                                             <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[o.status] || STATUS_STYLES.new}`}>
                                                                 {STATUS_LABELS[o.status] || o.status}
                                                             </span>
-                                                            {o.purchase_check && <div><PurchaseCheckBadge check={o.purchase_check} /></div>}
+                                                            {o.purchase_check && <PurchaseCheckBadge check={o.purchase_check} />}
                                                             {Number(o.refunded_amount_cents) > 0 && (
-                                                                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                                                                <p className="text-[11px] text-amber-700 dark:text-amber-300">
                                                                     {money(o.refunded_amount_cents, currency)} refunded
                                                                 </p>
                                                             )}
+                                                            </div>
                                                         </td>
                                                         {showTracking && (
-                                                            <td className="px-3 py-2.5 align-top">
+                                                            <td className="px-3 py-3.5">
                                                                 <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
                                                             </td>
                                                         )}
-                                                        <td className="px-3 py-2.5">
+                                                        {showTicketCol && <td className="px-3 py-3.5">
                                                             {primaryTicket ? (
                                                                 <button
                                                                     type="button"
@@ -2819,8 +2856,8 @@ export default function Orders() {
                                                             ) : (
                                                                 <span className="text-xs text-slate-400">—</span>
                                                             )}
-                                                        </td>
-                                                        <td className="sticky right-0 z-10 bg-white px-3 py-2.5 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-900">
+                                                        </td>}
+                                                        <td className="sticky right-0 z-10 bg-white px-3 py-3 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-900">
                                                             <div className="flex items-center justify-end gap-1">
                                                                 {!isFileOrder(o) && (<>
                                                                 <button
@@ -2877,7 +2914,7 @@ export default function Orders() {
                                                     </tr>
                                                     {expandedId === o.id && (
                                                         <tr className="border-t border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/40">
-                                                            <td colSpan={(showTracking ? 11 : 10) + (canSelect ? 1 : 0)} className="px-4 py-4">
+                                                            <td colSpan={desktopColCount} className="px-4 py-4">
                                                                 <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} />
                                                             </td>
                                                         </tr>

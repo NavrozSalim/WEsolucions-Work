@@ -5,6 +5,7 @@ import {
     getMydealTemplateStatus,
     uploadMydealTemplate,
 } from '../../services/catalogService';
+import FileDropzone from '../ui/FileDropzone';
 
 const fileInputClass = 'block w-full rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-700 dark:text-slate-200 file:mr-3 file:rounded-md file:border file:border-slate-300 dark:file:border-slate-600 file:bg-slate-100 dark:file:bg-slate-800 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 dark:file:text-slate-200';
 
@@ -163,11 +164,9 @@ export default function MydealUploadModal({ open, onClose, storeId, onComplete }
                         <p className="text-xs text-slate-500 dark:text-slate-400">
                             ZIP with Mydeal Price and/or Inventory CSV files (same headers as Mydeal portal).
                         </p>
-                        <input
+                        <FileDropzone
                             ref={zipRef}
-                            type="file"
                             accept=".zip,application/zip"
-                            className={fileInputClass}
                             disabled={uploading}
                             onChange={handleZip}
                         />
@@ -213,14 +212,13 @@ export default function MydealUploadModal({ open, onClose, storeId, onComplete }
                                 )}
                                 {current.hint}
                             </p>
-                            <input
-                                ref={fileRef}
-                                type="file"
-                                accept=".csv,text/csv"
-                                className={fileInputClass}
-                                disabled={uploading}
-                                onChange={handleFile}
-                            />
+                            <FileDropzone
+                            key={current.key}
+                            ref={fileRef}
+                            accept=".csv,text/csv"
+                            disabled={uploading}
+                            onChange={handleFile}
+                        />
                         </div>
                     )}
 

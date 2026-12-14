@@ -28,6 +28,7 @@ import ShopifyConnectFields, {
     emptyShopifyFields,
     validateShopifyFields,
 } from './ShopifyConnectFields';
+import FileDropzone from '../ui/FileDropzone';
 
 const emptyPriceRange = () => ({ from_value: 0, to_value: null, margin_type: 'percentage', margin_percentage: 25 });
 const emptyInventoryRange = () => ({ from_value: 0, to_value: 999999999, range_type: 'multiplier', multiplier: 0.5, fixed_value: null });
@@ -1240,14 +1241,14 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                                     required
                                                 />
                                                 <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3 space-y-2">
-                                                    <div className="flex items-center justify-between gap-3">
+                                                    <div className="space-y-2">
                                                         <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
                                                             Service Account JSON
                                                         </div>
-                                                        <input
-                                                            type="file"
-                                                            accept="application/json"
-                                                            onChange={(e) => {
+                                                            <FileDropzone
+                                                                accept=".json,application/json"
+                                                                prompt="Drag the service account JSON here, or click to browse"
+                                                                onChange={(e) => {
                                                                 const file = e.target.files?.[0];
                                                                 if (!file) return;
                                                                 const reader = new FileReader();
@@ -1257,9 +1258,8 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                                                 };
                                                                 reader.readAsText(file);
                                                             }}
-                                                            className="block text-xs text-slate-600 dark:text-slate-300"
-                                                        />
-                                                    </div>
+                                                            />
+                                                        </div>
                                                     <textarea
                                                         value={form.kogan_service_account_json}
                                                         onChange={(e) => setForm((f) => ({ ...f, kogan_service_account_json: e.target.value }))}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarClock, History, Plus, ShoppingCart, Trash2, Upload } from 'lucide-react';
 import Button from '../ui/Button';
+import { FileDropTarget } from '../ui/FileDropzone';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
 import { RunTimesEditor } from './ScheduleCard';
@@ -163,10 +164,12 @@ function OldOrdersSection({ storeId, historyFile, onHistoryFileChange }) {
                     </p>
                 </div>
                 <input ref={inputRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={chosen} />
-                <Button type="button" variant="secondary" size="sm" onClick={() => inputRef.current?.click()} disabled={busy}>
+                <FileDropTarget inputRef={inputRef} accept=".xlsx,.csv" disabled={busy}>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => inputRef.current?.click()} disabled={busy}>
                     <Upload className={`mr-1.5 inline h-4 w-4 ${busy ? 'animate-pulse' : ''}`} aria-hidden />
                     {busy ? 'Uploading…' : 'Upload old orders'}
                 </Button>
+                </FileDropTarget>
             </div>
             {!storeId && historyFile && (
                 <p className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:bg-slate-800/50 dark:text-slate-300">

@@ -298,11 +298,11 @@ function UploadActionsDropdown({ upload, storeId, syncing, scraping, syncingUplo
             ref={menuRef}
             role="menu"
             style={{ position: 'fixed', top: menuPos.top, right: menuPos.right, zIndex: 99999 }}
-            className="min-w-56 rounded-xl border border-slate-200/90 bg-white py-1.5 shadow-xl shadow-slate-900/10 dark:border-slate-600 dark:bg-slate-900 dark:shadow-black/40 overflow-visible"
+            className="min-w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800 overflow-visible"
         >
             {items.map((item, i) =>
                 item.divider ? (
-                    <div key={i} className="my-1.5 border-t border-slate-100 dark:border-slate-700/80" role="separator" />
+                    <div key={i} className="my-1 border-t border-slate-100 dark:border-slate-700" role="separator" />
                 ) : (
                     <button
                         key={i}
@@ -310,7 +310,7 @@ function UploadActionsDropdown({ upload, storeId, syncing, scraping, syncingUplo
                         role="menuitem"
                         disabled={item.disabled}
                         onClick={() => { setOpen(false); item.onClick(); }}
-                        className={`flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left text-sm font-medium transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/90 disabled:cursor-not-allowed disabled:opacity-40 ${item.className}`}
+                        className={`flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-slate-100 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 ${item.className}`}
                     >
                         {item.icon}
                         <span>{item.label}</span>
@@ -422,11 +422,11 @@ function ManagedUploadActionsDropdown({
             ref={menuRef}
             role="menu"
             style={{ position: 'fixed', top: menuPos.top, right: menuPos.right, zIndex: 99999 }}
-            className="min-w-60 rounded-xl border border-slate-200/90 bg-white py-1.5 shadow-xl shadow-slate-900/10 dark:border-slate-600 dark:bg-slate-900 dark:shadow-black/40 overflow-visible"
+            className="min-w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800 overflow-visible"
         >
             {items.map((item, i) =>
                 item.divider ? (
-                    <div key={i} className="my-1.5 border-t border-slate-100 dark:border-slate-700/80" role="separator" />
+                    <div key={i} className="my-1 border-t border-slate-100 dark:border-slate-700" role="separator" />
                 ) : (
                     <button
                         key={i}
@@ -434,7 +434,7 @@ function ManagedUploadActionsDropdown({
                         role="menuitem"
                         disabled={item.disabled}
                         onClick={() => { setOpen(false); item.onClick(); }}
-                        className={`flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left text-sm font-medium transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/90 disabled:cursor-not-allowed disabled:opacity-40 ${item.className}`}
+                        className={`flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-slate-100 dark:hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 ${item.className}`}
                     >
                         {item.icon}
                         <span>{item.label}</span>
@@ -2946,9 +2946,9 @@ export default function Catalog() {
                                             <ChevronDown className="h-3 w-3 ml-1" />
                                         </Button>
                                         {mydealDownloadOpen && (
-                                            <div className="absolute right-0 top-full z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 py-1 shadow-lg">
-                                                <div className="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">By vendor</div>
-                                                <button type="button" className="block w-full px-3 py-2 text-left text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800" onClick={() => handleMydealDownload('by_vendor')}>All vendors, separate files (ZIP)</button>
+                                            <div className="absolute right-0 top-full z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
+                                                <div className="px-3 pb-1 pt-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">By vendor</div>
+                                                <button type="button" className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700" onClick={() => handleMydealDownload('by_vendor')}>All vendors, separate files (ZIP)</button>
                                                 <div className="max-h-64 overflow-y-auto">
                                                     {mydealVendors.loading && (
                                                         <div className="px-3 py-2 text-xs text-slate-400">Loading vendors…</div>
@@ -2963,7 +2963,7 @@ export default function Catalog() {
                                                         <button
                                                             key={v.id}
                                                             type="button"
-                                                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-800"
+                                                            className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
                                                             onClick={() => handleMydealDownload('both', v.id)}
                                                             title={v.id === 'unmapped' ? 'MyDeal SKUs with no catalog mapping' : `Price and Inventory files for ${v.name}`}
                                                         >

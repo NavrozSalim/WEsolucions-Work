@@ -5,6 +5,7 @@ import { CTAButton, Container } from './primitives';
 import { DEMO_STORES, DEMO_SUPPLIERS } from './landingContent';
 import DashboardPreview from './DashboardPreview';
 import { useI18n } from '../../context/I18nContext';
+import ThemedSelect from '../ui/ThemedSelect';
 
 export default function HeroSection() {
     const reduce = useReducedMotion();
@@ -52,9 +53,9 @@ export default function HeroSection() {
                             <div className="sph-app-heading"><div><span className="sph-kicker">{t('landing.modern.overview')}</span><h2>{t('landing.modern.control')}</h2></div><span className="sph-demo-label">{t('landing.modern.demo')}</span></div>
                             <DashboardPreview supplier={supplier} store={store} phase={phase} tiltEnabled={false} />
                             <div className="sph-demo-controls">
-                                <label>{t('landing.sync.supplier')}<select value={supplier} disabled={running} onChange={(event) => setSupplier(event.target.value)}>{DEMO_SUPPLIERS.map(name => <option key={name}>{name}</option>)}</select></label>
+                                <label>{t('landing.sync.supplier')}<ThemedSelect forceDark className="w-full sph-demo-select" value={supplier} disabled={running} onChange={(event) => setSupplier(event.target.value)}>{DEMO_SUPPLIERS.map(name => <option key={name}>{name}</option>)}</ThemedSelect></label>
                                 <ArrowRight className="sph-demo-arrow" size={17} aria-hidden="true" />
-                                <label>{t('landing.sync.store')}<select value={store} disabled={running} onChange={(event) => setStore(event.target.value)}>{DEMO_STORES.map(name => <option key={name}>{name}</option>)}</select></label>
+                                <label>{t('landing.sync.store')}<ThemedSelect forceDark className="w-full sph-demo-select" value={store} disabled={running} onChange={(event) => setStore(event.target.value)}>{DEMO_STORES.map(name => <option key={name}>{name}</option>)}</ThemedSelect></label>
                                 <CTAButton variant="secondary" onClick={runSync} disabled={running}><RefreshCw size={15} className={running && !reduce ? 'animate-spin' : ''} />{running ? t('landing.sync.running') : t('landing.sync.run')}</CTAButton>
                             </div>
                             <p className="sph-demo-status" role="status">{t(`landing.sync.${phase}`)} · {supplier} → {store}</p>

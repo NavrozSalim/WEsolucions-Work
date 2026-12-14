@@ -13,6 +13,7 @@ import {
     startMarketplaceLookupJob,
 } from '../../services/listingService';
 import { saveBlob } from '../../utils/downloadFile';
+import FileDropzone from '../ui/FileDropzone';
 
 function formatWhen(value) {
     if (!value) return '—';
@@ -281,9 +282,8 @@ export default function MarketplaceLookupModal({ open, onClose, storeId, storeNa
                                 CSV with a <span className="font-medium">SKU</span> column (also accepts .txt / .xlsx)
                             </span>
                         </div>
-                        <input
+                        <FileDropzone
                             ref={fileRef}
-                            type="file"
                             accept=".txt,.csv,.xlsx,.xlsm"
                             disabled={loading || jobActive}
                             onChange={(e) => {
@@ -291,11 +291,8 @@ export default function MarketplaceLookupModal({ open, onClose, storeId, storeNa
                                 setBulkFile(f);
                                 if (f) setBulkText('');
                             }}
-                            className="block w-full text-sm text-slate-600 dark:text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 dark:file:bg-slate-700 file:px-3 file:py-1.5 file:text-sm"
+                            fileName={bulkFile?.name ?? null}
                         />
-                        {bulkFile ? (
-                            <p className="mt-1 text-xs text-slate-500">Selected: {bulkFile.name}</p>
-                        ) : null}
                     </div>
                     {error ? (
                         <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>

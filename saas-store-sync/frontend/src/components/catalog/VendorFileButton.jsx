@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { UploadCloud } from 'lucide-react';
+import { FileDropTarget } from '../ui/FileDropzone';
 import { uploadInventoryFile } from '../stores/NoraInventoryUploadField';
 
 const ACCEPT = {
@@ -40,6 +41,7 @@ export default function VendorFileButton({ kind, label, storeId, vendorId, hasFi
 
     return (
         <div className="flex flex-col items-start gap-1 sm:items-end sm:max-w-md">
+            <FileDropTarget inputRef={inputRef} accept={ACCEPT[kind] || '.xlsx,.csv'} disabled={uploading}>
             <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
@@ -49,6 +51,7 @@ export default function VendorFileButton({ kind, label, storeId, vendorId, hasFi
                 <UploadCloud className="mr-1.5 h-4 w-4" aria-hidden />
                 {uploading ? 'Uploading…' : hasFile ? 'Replace file' : 'Upload file'}
             </button>
+            </FileDropTarget>
             <input
                 ref={inputRef}
                 type="file"

@@ -8,6 +8,7 @@ import { Check, ChevronDown } from 'lucide-react';
  *
  * Same API as <select>: value, onChange(e) with e.target.value, disabled, className, title,
  * aria-label, name, and <option>/<optgroup> children. The className styles the closed box.
+ * forceDark draws the open list in dark colours on pages that are always dark (landing, sign-in).
  */
 
 const WIDTH_TOKEN = /^(?:[a-z0-9]+:)*(?:w-|min-w-|max-w-|flex-|shrink|grow|basis-|self-|col-span|order-)/;
@@ -38,6 +39,7 @@ export default function ThemedSelect({
     name,
     id,
     title,
+    forceDark = false,
     required, // eslint-disable-line no-unused-vars
     'aria-label': ariaLabel,
     ...rest
@@ -172,6 +174,7 @@ export default function ThemedSelect({
                 <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
             </button>
             {open && pos && createPortal(
+                <div className={forceDark ? 'dark' : undefined}>
                 <div
                     ref={menuRef}
                     id={listId}
@@ -219,6 +222,7 @@ export default function ThemedSelect({
                         );
                     })}
                     {!options.length && <div className="px-3 py-2 text-sm text-slate-500">No options</div>}
+                </div>
                 </div>,
                 document.body,
             )}

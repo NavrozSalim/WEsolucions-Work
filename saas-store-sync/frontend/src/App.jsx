@@ -19,13 +19,14 @@ import Team from './pages/Team/Team';
 import VendorInventory from './pages/Vendor/VendorInventory';
 import VendorOrders from './pages/Vendor/VendorOrders';
 import PlatformAdmin from './pages/Platform/PlatformAdmin';
+import AppErrorBoundary, { retryImport } from './components/layout/AppErrorBoundary';
 
-const Catalog = lazy(() => import('./pages/Catalog/Catalog'));
-const Scraping = lazy(() => import('./pages/Scraping/Scraping'));
-const AutoBot = lazy(() => import('./pages/AutoBot/AutoBot'));
-const ScrapingProducts = lazy(() => import('./pages/Scraping/ScrapingProducts'));
-const Orders = lazy(() => import('./pages/Orders/Orders'));
-const Tickets = lazy(() => import('./pages/Tickets/Tickets'));
+const Catalog = lazy(retryImport(() => import('./pages/Catalog/Catalog')));
+const Scraping = lazy(retryImport(() => import('./pages/Scraping/Scraping')));
+const AutoBot = lazy(retryImport(() => import('./pages/AutoBot/AutoBot')));
+const ScrapingProducts = lazy(retryImport(() => import('./pages/Scraping/ScrapingProducts')));
+const Orders = lazy(retryImport(() => import('./pages/Orders/Orders')));
+const Tickets = lazy(retryImport(() => import('./pages/Tickets/Tickets')));
 
 function App() {
     return (
@@ -33,6 +34,7 @@ function App() {
             <I18nProvider>
                 <AuthProvider>
                     <BrowserRouter>
+                        <AppErrorBoundary>
                         <Routes>
                             <Route path="/" element={<Landing />} />
                             <Route path="/pricing" element={<Navigate to="/signup/super" replace />} />
@@ -166,6 +168,7 @@ function App() {
 
                             <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
+                        </AppErrorBoundary>
                     </BrowserRouter>
                 </AuthProvider>
             </I18nProvider>

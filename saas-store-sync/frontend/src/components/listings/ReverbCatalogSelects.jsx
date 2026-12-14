@@ -79,7 +79,7 @@ export function ReverbCategorySelect({ storeId, value, onChange, required = fals
             </button>
 
             {open && (
-                <div className="absolute z-40 mt-1 w-full overflow-hidden rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 shadow-lg">
+                <div className="absolute z-40 mt-1.5 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
                     <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 px-3 py-2">
                         <Search className="h-4 w-4 text-slate-400" />
                         <input
@@ -91,7 +91,7 @@ export function ReverbCategorySelect({ storeId, value, onChange, required = fals
                         />
                         {loading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
                     </div>
-                    <div className="max-h-56 overflow-y-auto">
+                    <div className="max-h-56 overflow-y-auto p-1.5">
                         {error && (
                             <p className="px-3 py-2 text-xs text-rose-600 dark:text-rose-400">{error}</p>
                         )}
@@ -102,8 +102,8 @@ export function ReverbCategorySelect({ storeId, value, onChange, required = fals
                             <button
                                 key={opt.uuid}
                                 type="button"
-                                className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-800 ${
-                                    value === opt.uuid ? 'bg-accent-50 dark:bg-accent-900/20 text-accent-700 dark:text-accent-300' : 'text-slate-800 dark:text-slate-200'
+                                className={`block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-700 ${
+                                    value === opt.uuid ? 'bg-accent-50 font-medium text-accent-700 dark:bg-accent-900/30 dark:text-accent-400' : 'text-slate-800 dark:text-slate-200'
                                 }`}
                                 onClick={() => {
                                     onChange?.(opt.uuid, opt.name);

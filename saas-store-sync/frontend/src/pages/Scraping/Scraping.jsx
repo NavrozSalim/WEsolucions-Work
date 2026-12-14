@@ -23,6 +23,7 @@ import {
     getDiscoveryJobs,
     getDiscoveryOptions,
 } from '../../services/scrapingService';
+import FileDropzone from '../../components/ui/FileDropzone';
 
 const EMPTY_CLAUSE = { op: '', value: '', min: '', max: '' };
 
@@ -214,6 +215,12 @@ export default function Scraping() {
             cancelled = true;
         };
     }, []);
+
+    // Running and waiting scrapes first, then the rest newest first (the server's order).
+    const sortedJobs = useMemo(() => {
+        const live = (j) => (j.status === 'running' ? 0 : j.status === 'queued' ? 1 : 2);
+        return jobs.map((j, i) => [j, i]).sort((a, b) => live(a[0]) - live(b[0]) || a[1] - b[1]).map(([j]) => j);
+    }, [jobs]);
 
     const refreshJobs = useCallback(async () => {
         const data = await getDiscoveryJobs();
@@ -475,17 +482,16 @@ export default function Scraping() {
                 </p>
 
                 <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <label className="block flex-1 text-sm font-medium text-slate-700 dark:text-slate-300">
-                        Upload file
-                        <input
+                    <div className="block flex-1">
+                        <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Upload file</span>
+                        <FileDropzone
                             key={fileKey}
-                            type="file"
                             accept=".csv,.xlsx,.xls"
                             multiple
                             onChange={(e) => setFiles(Array.from(e.target.files || []))}
-                            className="mt-1 block w-full text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-slate-800 dark:text-slate-300 dark:file:bg-slate-800 dark:file:text-slate-100"
+                            prompt="Drag files here, or click to browse"
                         />
-                    </label>
+                    </div>
                     <Button
                         type="button"
                         variant="secondary"
@@ -611,171 +617,162 @@ export default function Scraping() {
                     />
                 ) : (
                     <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {jobs.map((job) => {
+                        {sortedJobs.map((job) => {
                             const stats = job.stats || {};
+                            const hasResults = job.status === 'succeeded' || job.status === 'cancelled' || Number(stats.kept) > 0;
+                            const categoryDone = job.mode === 'category' && job.status === 'succeeded';
+                            const statItems = [
+                                ['Uploaded', stats.input_rows],
+                                ['Duplicates', stats.duplicates_removed],
+                                ['Removed by rules', stats.removed_by_rules],
+                                ['In the file', stats.kept],
+                                ...(Number(stats.missed) > 0 ? [['Not returned', stats.missed]] : []),
+                            ].filter(([, v]) => v != null);
+                            const listingButtons = canBuildListings(job) ? LISTING_TARGETS.map(({ value, label }) => {
+                                const item = job.listing_exports?.[value];
+                                return { value, label, item, running: exportActive(item), starting: startingExport === `${job.id}:${value}` };
+                            }) : [];
+                            const downloads = [
+                                hasResults && (
+                                    <Button key="xlsx" type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
+                                        onClick={() => downloadDiscoveryResult(job.id, 'xlsx').catch((err) => setError(err.message || 'Could not download the Excel file.'))}>
+                                        <Download className="mr-1.5 h-4 w-4" />
+                                        Excel
+                                    </Button>
+                                ),
+                                hasResults && (
+                                    <Button key="csv" type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
+                                        onClick={() => downloadDiscoveryResult(job.id, 'csv').catch((err) => setError(err.message || 'Could not download the CSV file.'))}>
+                                        <Download className="mr-1.5 h-4 w-4" />
+                                        CSV
+                                    </Button>
+                                ),
+                                categoryDone && (
+                                    <Button key="ids" type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
+                                        onClick={() => downloadDiscoveryIds(job.id).catch(() => setError('Could not download the product ids.'))}>
+                                        <Download className="mr-1.5 h-4 w-4" />
+                                        {String(job.marketplace || '').startsWith('ebay_') ? 'Item ids' : 'ASINs'}
+                                    </Button>
+                                ),
+                                ...listingButtons.filter((b) => b.item?.status === 'succeeded').map((b) => (
+                                    <Button key={`file-${b.value}`} type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap"
+                                        onClick={() => downloadListingExport(b.item.id, b.value).catch((err) => setError(err.message || `Could not download the ${b.label} file.`))}>
+                                        <Download className="mr-1.5 h-4 w-4" />
+                                        {b.label} file
+                                    </Button>
+                                )),
+                            ].filter(Boolean);
+                            const nextSteps = [
+                                categoryDone && (
+                                    <Button key="details" type="button" size="sm" className="shrink-0 whitespace-nowrap" disabled={submitting} onClick={() => onContinue(job)}>
+                                        <Play className="mr-1.5 h-4 w-4" />
+                                        Product details
+                                    </Button>
+                                ),
+                                ...listingButtons.map((b) => (
+                                    <Button key={`make-${b.value}`} type="button" size="sm" className="shrink-0 whitespace-nowrap"
+                                        disabled={b.running || b.starting} onClick={() => onListings(job, b.value)}>
+                                        {b.running || b.starting
+                                            ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                                            : <FileSpreadsheet className="mr-1.5 h-4 w-4" />}
+                                        {b.running ? `${b.label} · ${exportProgress(b.item)}` : `Create ${b.label} listings`}
+                                    </Button>
+                                )),
+                            ].filter(Boolean);
+                            const divider = <span className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block dark:bg-slate-700" aria-hidden />;
                             return (
-                                <li key={job.id} className="flex flex-col gap-3 px-5 py-4">
-                                    <div>
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                                                {job.marketplace_label} · {job.mode_label}
+                                <li key={job.id} className="px-5 py-4">
+                                    <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:gap-8">
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                                    {job.marketplace_label} · {job.mode_label}
+                                                </p>
+                                                <Badge variant={STATUS_VARIANT[job.status] || 'default'}>{job.status}</Badge>
+                                                {job.status === 'queued' && job.queue_position > 0 && (
+                                                    <Badge>
+                                                        {job.queue_position === 1
+                                                            ? 'Waiting · next'
+                                                            : `Waiting · ${job.queue_position - 1} ahead`}
+                                                    </Badge>
+                                                )}
+                                                {job.use_sample && <Badge>Sample pages</Badge>}
+                                                {job.queue_name && <Badge>{job.queue_name}</Badge>}
+                                            </div>
+                                            <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400" title={job.original_filename || ''}>
+                                                <FileSpreadsheet className="mr-1 inline h-3.5 w-3.5 -translate-y-px" aria-hidden />
+                                                {job.original_filename || 'Upload'}
+                                                {job.zip_code ? ` · zip ${job.zip_code}` : ''}
                                             </p>
-                                            <Badge variant={STATUS_VARIANT[job.status] || 'default'}>{job.status}</Badge>
-                                            {job.status === 'queued' && job.queue_position > 0 && (
-                                                <Badge>
-                                                    {job.queue_position === 1
-                                                        ? 'Waiting · next'
-                                                        : `Waiting · ${job.queue_position - 1} ahead`}
-                                                </Badge>
-                                            )}
-                                            {job.use_sample && <Badge>Sample pages</Badge>}
-                                            {job.queue_name && <Badge>{job.queue_name}</Badge>}
                                         </div>
-                                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                            {job.original_filename || 'Upload'}
-                                            {job.zip_code ? ` · zip ${job.zip_code}` : ''}
-                                            {stats.input_rows != null && ` · ${stats.input_rows} uploaded`}
-                                            {stats.duplicates_removed != null && ` · ${stats.duplicates_removed} duplicates removed`}
-                                            {stats.removed_by_rules != null && ` · ${stats.removed_by_rules} removed by rules`}
-                                            {stats.kept != null && ` · ${stats.kept} in the file`}
-                                            {Number(stats.missed) > 0 && ` · ${stats.missed} not returned`}
-                                        </p>
-                                        {job.error_message && (
-                                            <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{job.error_message}</p>
+                                        {statItems.length > 0 && (
+                                            <dl className="grid shrink-0 grid-cols-3 gap-x-6 gap-y-2 sm:grid-cols-5 lg:w-[30rem]">
+                                                {statItems.map(([label, value]) => (
+                                                    <div key={label} className="min-w-0">
+                                                        <dt className="truncate text-[11px] text-slate-500 dark:text-slate-400">{label}</dt>
+                                                        <dd className={`text-sm font-semibold tabular-nums ${label === 'Not returned' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'}`}>
+                                                            {Number(value).toLocaleString()}
+                                                        </dd>
+                                                    </div>
+                                                ))}
+                                            </dl>
                                         )}
-                                        {stats.warning && (
-                                            <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{stats.warning}</p>
-                                        )}
-                                        {LISTING_TARGETS.map(({ value, label }) => {
-                                            const item = job.listing_exports?.[value];
-                                            if (item?.status === 'failed') {
-                                                return (
-                                                    <p key={value} className="mt-1 text-xs text-rose-600 dark:text-rose-400">
-                                                        {label} file: {item.error_message || 'failed.'}
-                                                    </p>
-                                                );
-                                            }
-                                            const summary = exportSummary(label, item);
-                                            return summary ? (
-                                                <p key={value} className="mt-1 text-xs text-slate-500 dark:text-slate-400">{summary}</p>
-                                            ) : null;
-                                        })}
                                     </div>
-                                    <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1">
+                                    {job.error_message && (
+                                        <p className="mt-3 line-clamp-2 break-all rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-900/20 dark:text-rose-300" title={job.error_message}>
+                                            {job.error_message}
+                                        </p>
+                                    )}
+                                    {stats.warning && (
+                                        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">{stats.warning}</p>
+                                    )}
+                                    {LISTING_TARGETS.map(({ value, label }) => {
+                                        const item = job.listing_exports?.[value];
+                                        if (item?.status === 'failed') {
+                                            return (
+                                                <p key={value} className="mt-2 text-xs text-rose-600 dark:text-rose-400">
+                                                    {label} file: {item.error_message || 'failed.'}
+                                                </p>
+                                            );
+                                        }
+                                        const summary = exportSummary(label, item);
+                                        return summary ? (
+                                            <p key={value} className="mt-2 text-xs text-slate-500 dark:text-slate-400">{summary}</p>
+                                        ) : null;
+                                    })}
+                                    <div className="mt-3 flex flex-wrap items-center gap-2">
                                         <Link
                                             to={`/scraping/${job.id}`}
-                                            className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                                            className="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 shadow-card hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:shadow-none dark:hover:bg-slate-700"
                                         >
-                                            <Table2 className="mr-2 h-4 w-4" />
+                                            <Table2 className="mr-1.5 h-4 w-4" />
                                             View products
                                         </Link>
                                         {(job.status === 'queued' || job.status === 'running') && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="secondary"
-                                                className="shrink-0 whitespace-nowrap"
-                                                disabled={stoppingId === job.id}
-                                                onClick={() => onStop(job)}
-                                            >
+                                            <Button type="button" size="sm" variant="secondary" className="shrink-0 whitespace-nowrap" disabled={stoppingId === job.id} onClick={() => onStop(job)}>
                                                 {stoppingId === job.id
-                                                    ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                    : <Square className="mr-2 h-4 w-4" />}
+                                                    ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                                                    : <Square className="mr-1.5 h-4 w-4" />}
                                                 Stop
                                             </Button>
                                         )}
                                         {job.status === 'cancelled' && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                className="shrink-0 whitespace-nowrap"
-                                                disabled={submitting}
-                                                onClick={() => onResume(job)}
-                                            >
-                                                <Play className="mr-2 h-4 w-4" />
+                                            <Button type="button" size="sm" className="shrink-0 whitespace-nowrap" disabled={submitting} onClick={() => onResume(job)}>
+                                                <Play className="mr-1.5 h-4 w-4" />
                                                 Continue
                                             </Button>
                                         )}
-                                        {(job.status === 'succeeded' || job.status === 'cancelled' || Number(stats.kept) > 0) && (
-                                            <>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="secondary"
-                                                    className="shrink-0 whitespace-nowrap"
-                                                    onClick={() => downloadDiscoveryResult(job.id, 'xlsx').catch((err) => setError(err.message || 'Could not download the Excel file.'))}
-                                                >
-                                                    <Download className="mr-2 h-4 w-4" />
-                                                    Excel
-                                                </Button>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="secondary"
-                                                    className="shrink-0 whitespace-nowrap"
-                                                    onClick={() => downloadDiscoveryResult(job.id, 'csv').catch((err) => setError(err.message || 'Could not download the CSV file.'))}
-                                                >
-                                                    <Download className="mr-2 h-4 w-4" />
-                                                    CSV
-                                                </Button>
-                                            </>
-                                        )}
-                                        {job.mode === 'category' && job.status === 'succeeded' && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="secondary"
-                                                className="shrink-0 whitespace-nowrap"
-                                                onClick={() => downloadDiscoveryIds(job.id).catch(() => setError('Could not download the product ids.'))}
-                                            >
-                                                <Download className="mr-2 h-4 w-4" />
-                                                {String(job.marketplace || '').startsWith('ebay_') ? 'Download item ids' : 'Download ASINs'}
-                                            </Button>
-                                        )}
-                                        {job.mode === 'category' && job.status === 'succeeded' && (
-                                            <Button type="button" size="sm" className="shrink-0 whitespace-nowrap" disabled={submitting} onClick={() => onContinue(job)}>
-                                                Product details
-                                            </Button>
-                                        )}
-                                        {canBuildListings(job) && LISTING_TARGETS.map(({ value, label }) => {
-                                            const item = job.listing_exports?.[value];
-                                            const running = exportActive(item);
-                                            const starting = startingExport === `${job.id}:${value}`;
-                                            return (
-                                                <span key={value} className="inline-flex shrink-0 items-center gap-2">
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        className="shrink-0 whitespace-nowrap"
-                                                        disabled={running || starting}
-                                                        onClick={() => onListings(job, value)}
-                                                    >
-                                                        {running || starting
-                                                            ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                                            : <FileSpreadsheet className="mr-2 h-4 w-4" />}
-                                                        {running
-                                                            ? `${label} · ${exportProgress(item)}`
-                                                            : `Create ${label} listings`}
-                                                    </Button>
-                                                    {item?.status === 'succeeded' && (
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="secondary"
-                                                            className="shrink-0 whitespace-nowrap"
-                                                            onClick={() => downloadListingExport(item.id, value).catch((err) => setError(err.message || `Could not download the ${label} file.`))}
-                                                        >
-                                                            <Download className="mr-2 h-4 w-4" />
-                                                            {label} file
-                                                        </Button>
-                                                    )}
-                                                </span>
-                                            );
-                                        })}
-                                        <Button type="button" size="sm" variant="danger" className="shrink-0 whitespace-nowrap" onClick={() => setDeleteTarget(job)}>
-                                            <Trash2 className="mr-2 h-4 w-4" />
-                                            Delete
-                                        </Button>
+                                        {downloads.length > 0 && <>{divider}{downloads}</>}
+                                        {nextSteps.length > 0 && <>{divider}{nextSteps}</>}
+                                        <button
+                                            type="button"
+                                            onClick={() => setDeleteTarget(job)}
+                                            title="Delete scrape"
+                                            aria-label="Delete scrape"
+                                            className="ml-auto rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-900/30 dark:hover:text-rose-400"
+                                        >
+                                            <Trash2 className="h-4 w-4" />
+                                        </button>
                                     </div>
                                 </li>
                             );

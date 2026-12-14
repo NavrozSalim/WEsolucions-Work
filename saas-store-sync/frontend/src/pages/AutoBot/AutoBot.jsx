@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Bot, Download, FileSpreadsheet, Laptop, Loader2, Play, Square, Trash2, Upload, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Bot, Download, FileSpreadsheet, Laptop, Loader2, Play, Square, Trash2, X } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import Select from '../../components/ui/Select';
@@ -16,6 +16,7 @@ import {
     getAutoBotJobs,
     getAutoBotLaptops,
 } from '../../services/autoBotService';
+import FileDropzone from '../../components/ui/FileDropzone';
 
 const STATUS_VARIANT = {
     pending: 'warning',
@@ -100,6 +101,11 @@ function errorText(err, fallback) {
 export default function AutoBot() {
     const [jobTypes, setJobTypes] = useState([]);
     const [jobs, setJobs] = useState([]);
+    // Running and waiting jobs first, then the rest in the server's order (newest first).
+    const sortedJobs = useMemo(() => {
+        const live = (j) => (j.status === 'claimed' ? 0 : j.status === 'pending' ? 1 : 2);
+        return jobs.map((j, i) => [j, i]).sort((a, b) => live(a[0]) - live(b[0]) || a[1] - b[1]).map(([j]) => j);
+    }, [jobs]);
     const [laptops, setLaptops] = useState([]);
     const [now, setNow] = useState(() => Date.now());
     const [jobType, setJobType] = useState('etsy-stock');
@@ -256,40 +262,13 @@ export default function AutoBot() {
                             <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
                                 Excel file <span className="font-normal text-slate-400">(.xlsx)</span>
                             </span>
-                            <label
-                                htmlFor="autobot-file"
-                                className={`flex cursor-pointer items-center gap-3 rounded-lg border border-dashed px-4 py-4 transition ${
-                                    file
-                                        ? 'border-accent-400 bg-accent-50/50 dark:border-accent-600 dark:bg-accent-900/10'
-                                        : 'border-slate-300 hover:border-accent-400 hover:bg-slate-50 dark:border-slate-600 dark:hover:border-accent-500 dark:hover:bg-slate-800/50'
-                                }`}
-                            >
-                                <div className="rounded-md bg-slate-100 p-2 dark:bg-slate-800">
-                                    {file ? (
-                                        <FileSpreadsheet className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                                    ) : (
-                                        <Upload className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                                    )}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <p className={`truncate text-sm ${file ? 'font-medium text-slate-900 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300'}`}>
-                                        {file ? file.name : 'Click to choose an Excel file'}
-                                    </p>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                                        {file ? `${(file.size / 1024).toFixed(1)} KB` : 'Only .xlsx files'}
-                                    </p>
-                                </div>
-                                <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                                    {file ? 'Replace' : 'Browse'}
-                                </span>
-                            </label>
-                            <input
-                                id="autobot-file"
+                            <FileDropzone
                                 key={fileKey}
-                                type="file"
+                                id="autobot-file"
                                 accept=".xlsx"
                                 onChange={(e) => setFile(e.target.files?.[0] || null)}
-                                className="sr-only"
+                                fileName={file?.name ?? null}
+                                prompt="Drag an Excel file here, or click to browse"
                             />
                         </div>
                     </div>
@@ -378,85 +357,110 @@ export default function AutoBot() {
                         description="Choose a job, upload the Excel and send it. A laptop picks it up on its next check."
                     />
                 ) : (
+                    <>
+                    <div className="hidden grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] gap-6 border-b border-slate-100 bg-slate-50 px-5 py-2 text-xs font-medium text-slate-500 lg:grid dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
+                        <span>Job</span>
+                        <span>Progress</span>
+                        <span className="w-[22rem] text-right">Files and actions</span>
+                    </div>
                     <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {jobs.map((job) => {
+                        {sortedJobs.map((job) => {
                             const running = job.status === 'pending' || job.status === 'claimed';
                             const hasCounts = job.done_count !== null && job.done_count !== undefined;
                             const total = hasCounts ? job.done_count + (job.remaining_count || 0) : 0;
                             const pct = total ? Math.round((job.done_count / total) * 100) : 0;
                             return (
-                                <li key={job.id} className="flex flex-col gap-3 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-                                    <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{job.job_label}</span>
-                                            {job.store_name && <Badge>{job.store_name}</Badge>}
-                                            <Badge variant={STATUS_VARIANT[job.status] || 'default'}>
-                                                {STATUS_LABEL[job.status] || job.status}
-                                            </Badge>
-                                            {job.status === 'pending' && !job.has_laptop && (
-                                                <Badge variant="error">No laptop is set up for store {job.store_name}</Badge>
-                                            )}
-                                            {job.status === 'pending' && job.has_laptop && job.queue_position > 1 && (
-                                                <Badge>{job.queue_position - 1} ahead for {job.store_name}</Badge>
+                                <li key={job.id} className="px-5 py-4">
+                                    <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] lg:items-center lg:gap-6">
+                                        <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{job.job_label}</span>
+                                                {job.store_name && <Badge>{job.store_name}</Badge>}
+                                                <Badge variant={STATUS_VARIANT[job.status] || 'default'}>
+                                                    {STATUS_LABEL[job.status] || job.status}
+                                                </Badge>
+                                                {job.status === 'pending' && !job.has_laptop && (
+                                                    <Badge variant="error">No laptop is set up for store {job.store_name}</Badge>
+                                                )}
+                                                {job.status === 'pending' && job.has_laptop && job.queue_position > 1 && (
+                                                    <Badge>{job.queue_position - 1} ahead for {job.store_name}</Badge>
+                                                )}
+                                            </div>
+                                            <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400" title={job.file_name}>
+                                                <FileSpreadsheet className="mr-1 inline h-3.5 w-3.5 -translate-y-px" aria-hidden />
+                                                {job.file_name}
+                                            </p>
+                                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                                Sent {formatTime(job.requested_at)}
+                                                {job.completed_at ? ` · ended ${formatTime(job.completed_at)}` : ''}
+                                                {job.laptop ? ` · ${job.laptop}` : ''}
+                                            </p>
+                                        </div>
+                                        <div className="min-w-0">
+                                            {hasCounts ? (
+                                                <>
+                                                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                                                        <span className="font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                                                            {job.done_count} of {total} finished
+                                                        </span>
+                                                        <span className="tabular-nums text-slate-500 dark:text-slate-400">{pct}%</span>
+                                                    </div>
+                                                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                                                        <div
+                                                            className={`h-full rounded-full ${job.remaining_count ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                                            style={{ width: `${pct}%` }}
+                                                        />
+                                                    </div>
+                                                    {job.remaining_count > 0 && (
+                                                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{job.remaining_count} remaining</p>
+                                                    )}
+                                                </>
+                                            ) : (
+                                                <span className="text-xs text-slate-400">{running ? 'Not started yet' : '—'}</span>
                                             )}
                                         </div>
-                                        <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                                            {job.file_name} · sent {formatTime(job.requested_at)}
-                                            {job.laptop ? ` · ${job.laptop}` : ''}
-                                            {job.completed_at ? ` · ended ${formatTime(job.completed_at)}` : ''}
-                                        </p>
-                                        {hasCounts && (
-                                            <div className="mt-2 flex max-w-md items-center gap-3">
-                                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                                                    <div
-                                                        className={`h-full rounded-full ${job.remaining_count ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                                                        style={{ width: `${pct}%` }}
-                                                    />
-                                                </div>
-                                                <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
-                                                    {job.done_count} finished · {job.remaining_count} remaining
-                                                </span>
+                                        <div className="flex flex-wrap items-center gap-2 lg:w-[22rem] lg:flex-nowrap lg:justify-end">
+                                            <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white shadow-card dark:border-slate-600 dark:bg-slate-800 dark:shadow-none">
+                                                {[
+                                                    job.has_remaining_file && ['remaining', 'Remaining'],
+                                                    job.has_done_file && ['done', 'Finished'],
+                                                    ['input', 'Original'],
+                                                ].filter(Boolean).map(([kind, label], i) => (
+                                                    <button
+                                                        key={kind}
+                                                        type="button"
+                                                        onClick={() => onDownload(job, kind)}
+                                                        title={`Download the ${label.toLowerCase()} file`}
+                                                        className={`inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700 ${i ? 'border-l border-slate-200 dark:border-slate-600' : ''}`}
+                                                    >
+                                                        <Download className="h-3.5 w-3.5" />
+                                                        {label}
+                                                    </button>
+                                                ))}
                                             </div>
-                                        )}
-                                        {job.note && <JobNote note={job.note} />}
+                                            {running && (
+                                                <Button size="sm" variant="secondary" disabled={busyId === job.id} onClick={() => onCancel(job)}>
+                                                    <Square className="mr-1 h-4 w-4" />
+                                                    Cancel
+                                                </Button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => setDeleteTarget(job)}
+                                                title="Delete job"
+                                                aria-label="Delete job"
+                                                className="ml-auto rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 lg:ml-0 dark:hover:bg-rose-900/30 dark:hover:text-rose-400"
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </button>
+                                        </div>
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                                        {job.has_remaining_file && (
-                                            <Button size="sm" variant="secondary" onClick={() => onDownload(job, 'remaining')}>
-                                                <Download className="mr-1 h-4 w-4" />
-                                                Remaining
-                                            </Button>
-                                        )}
-                                        {job.has_done_file && (
-                                            <Button size="sm" variant="secondary" onClick={() => onDownload(job, 'done')}>
-                                                <Download className="mr-1 h-4 w-4" />
-                                                Finished
-                                            </Button>
-                                        )}
-                                        <Button size="sm" variant="secondary" onClick={() => onDownload(job, 'input')}>
-                                            <Download className="mr-1 h-4 w-4" />
-                                            Original
-                                        </Button>
-                                        {running && (
-                                            <Button size="sm" variant="secondary" disabled={busyId === job.id} onClick={() => onCancel(job)}>
-                                                <Square className="mr-1 h-4 w-4" />
-                                                Cancel
-                                            </Button>
-                                        )}
-                                        <button
-                                            type="button"
-                                            onClick={() => setDeleteTarget(job)}
-                                            title="Delete job"
-                                            aria-label="Delete job"
-                                            className="rounded-md p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-900/30 dark:hover:text-rose-400"
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </button>
-                                    </div>
+                                    {job.note && <JobNote note={job.note} />}
                                 </li>
                             );
                         })}
                     </ul>
+                    </>
                 )}
             </section>
 

@@ -3,6 +3,7 @@ import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
 import PageHeader from '../../components/design/PageHeader';
 import Button from '../../components/ui/Button';
+import FileDropzone from '../../components/ui/FileDropzone';
 
 export default function VendorInventory() {
     const { user } = useContext(AuthContext);
@@ -56,13 +57,12 @@ export default function VendorInventory() {
         <PageHeader title="Inventory management" description={`${user?.vendor_name || 'Vendor'} · Upload inventory for all stores in your organization.`} />
         <form onSubmit={upload} className="rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900 space-y-3">
             <p className="text-sm font-medium">Inventory file</p>
-            <div className="flex flex-wrap items-center gap-3">
-                <input id="inventory-file" type="file" disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] || null); setError(''); }} className="sr-only" />
-                <Button type="button" variant="secondary" disabled={busy} onClick={() => document.getElementById('inventory-file')?.click()}>
-                    Choose file
-                </Button>
-                <span className="text-sm text-slate-600 dark:text-slate-300">{file ? file.name : 'No file chosen'}</span>
-            </div>
+            <FileDropzone
+                id="inventory-file"
+                disabled={busy}
+                onChange={(e) => { setFile(e.target.files?.[0] || null); setError(''); }}
+                fileName={file?.name ?? null}
+            />
             <p className="text-sm text-slate-500">Files are checked using your vendor’s format before applying. Rejected files remain in the history for export.</p>
             <Button type="submit" disabled={busy}>{busy ? 'Checking and uploading…' : 'Upload inventory'}</Button>
         </form>

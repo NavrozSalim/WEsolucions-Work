@@ -50,6 +50,7 @@
 .sph-demo-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; border-top: 1px solid #ffffff0e; padding-top: 18px; margin-top: 21px; }
 .sph-demo-controls label { flex: 1; min-width: 100px; font-size: 10px; color: #94a3b8; }
 .sph-demo-controls select { display: block; width: 100%; margin-top: 6px; padding: 9px 10px; background: #020617; border: 1px solid #ffffff20; border-radius: 6px; color: #e2e8f0; font-size: 12px; }
+.sph-demo-controls .sph-demo-select { width: 100%; margin-top: 6px; padding: 9px 10px; background: #020617; border: 1px solid #ffffff20; border-radius: 6px; color: #e2e8f0; font-size: 12px; }
 .sph-demo-controls .sph-cta { min-height: 37px; padding: 8px 14px; font-size: 12px; }
 .sph-demo-arrow { align-self: end; margin-bottom: 10px; color: #64748b; }
 .sph-demo-status { margin-top: 10px; color: #93c5fd; font-size: 10px; }

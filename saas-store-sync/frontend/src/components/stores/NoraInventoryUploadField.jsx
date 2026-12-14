@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react';
-import { UploadCloud } from 'lucide-react';
-import Button from '../ui/Button';
 import {
     checkV8Inventory,
     uploadNoraInventory,
     uploadV8Inventory,
     uploadWallkoalaInventory,
 } from '../../services/storeService';
+import FileDropzone from '../ui/FileDropzone';
 
 /** True when vendor row is Nora Inventory (by code or name). */
 export function isNoraVendor(vendor) {
@@ -162,31 +161,17 @@ export default function NoraInventoryUploadField({
                     </>
                 )}
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-                <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={uploading}
-                    onClick={() => inputRef.current?.click()}
-                >
-                    <UploadCloud className="mr-1.5 h-4 w-4" />
-                    {uploading ? 'Uploading…' : displayName ? 'Replace file' : 'Choose file'}
-                </Button>
-                <input
-                    ref={inputRef}
-                    type="file"
-                    accept={isV8 ? '.xlsx,.xlsm,.csv' : isWallkoala ? '.xlsx,.xlsm,.xls,.csv' : '.xlsx,.xlsm,.xls'}
-                    className="hidden"
-                    onChange={handlePick}
-                />
-                {displayName && (
-                    <span className="text-xs text-slate-600 dark:text-slate-400 truncate max-w-[16rem]">
-                        {displayName}
-                        {uploadedAt ? ` · ${new Date(uploadedAt).toLocaleString()}` : ''}
-                    </span>
-                )}
-            </div>
+            <FileDropzone
+                ref={inputRef}
+                accept={isV8 ? '.xlsx,.xlsm,.csv' : isWallkoala ? '.xlsx,.xlsm,.xls,.csv' : '.xlsx,.xlsm,.xls'}
+                disabled={uploading}
+                onChange={handlePick}
+                fileName={displayName || null}
+                prompt={uploading ? 'Uploading…' : 'Drag the inventory file here, or click to browse'}
+            />
+            {displayName && uploadedAt && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">Uploaded {new Date(uploadedAt).toLocaleString()}</p>
+            )}
             {localMsg && (
                 <p className="text-xs text-slate-700 dark:text-slate-300">{localMsg}</p>
             )}

@@ -277,9 +277,9 @@ export default function PlatformLayout() {
                                         aria-hidden="true"
                                     />
                                     <div
-                                        className={`absolute right-0 z-20 mt-1 w-56 rounded-lg border py-1 shadow-dropdown ${
+                                        className={`absolute right-0 z-20 mt-2 w-60 rounded-xl border p-1.5 shadow-dropdown ${
                                             dark
-                                                ? 'border-slate-700 bg-slate-900'
+                                                ? 'border-slate-700 bg-slate-800'
                                                 : 'border-slate-200 bg-white'
                                         }`}
                                     >
@@ -299,7 +299,7 @@ export default function PlatformLayout() {
                                         </div>
                                         <button
                                             type="button"
-                                            className="flex w-full items-center gap-2 px-4 py-2 text-sm text-rose-600 transition-colors hover:bg-slate-50 dark:text-rose-400 dark:hover:bg-slate-800/50"
+                                            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-600 transition-colors hover:bg-slate-100 dark:text-rose-400 dark:hover:bg-slate-700"
                                             onClick={handleSignOut}
                                         >
                                             <LogOut className="h-4 w-4 shrink-0" />
