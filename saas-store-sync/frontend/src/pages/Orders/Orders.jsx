@@ -292,56 +292,26 @@ function SourceLinkCell({ order }) {
     if (links.length === 0) {
         return <span className="text-slate-400">—</span>;
     }
-    if (order?.purchase_check?.lines?.length) {
-        return (
-            <span className="inline-flex flex-col gap-0.5">
-                {links.slice(0, 3).map((url) => (
-                    <a
-                        key={url}
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={url}
-                        className="inline-flex items-center gap-1 text-accent-600 hover:underline dark:text-accent-400"
-                    >
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                        <span className="max-w-[140px] truncate">{sourceLabel(order, url)}</span>
-                    </a>
-                ))}
-                {links.length > 3 && <span className="text-[11px] text-slate-500 dark:text-slate-400">+{links.length - 3} more</span>}
-            </span>
-        );
-    }
-    if (links.length === 1) {
-        return (
-            <a
-                href={links[0]}
-                target="_blank"
-                rel="noreferrer"
-                title={links[0]}
-                className="inline-flex items-center gap-1 text-accent-600 hover:underline dark:text-accent-400"
-            >
-                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                <span className="max-w-[140px] truncate">Source</span>
-            </a>
-        );
-    }
+    const visible = links.slice(0, order.purchase_check?.lines?.length ? 3 : 1);
     return (
-        <span className="inline-flex flex-col gap-0.5">
-            <a
-                href={links[0]}
-                target="_blank"
-                rel="noreferrer"
-                title={links[0]}
-                className="inline-flex items-center gap-1 text-accent-600 hover:underline dark:text-accent-400"
-            >
-                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                Source
+        <div className="min-w-0">
+            <a href={links[0]} target="_blank" rel="noreferrer" title={`${sourceLabel(order, links[0])} · ${links[0]}`}
+                className="flex items-center gap-1 text-accent-600 hover:underline dark:text-accent-400">
+                <ExternalLink className="hidden h-3.5 w-3.5 shrink-0 @min-[73rem]/orders:block" />
+                <span className="truncate">{sourceLabel(order, links[0])}</span>
             </a>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                +{links.length - 1} more
-            </span>
-        </span>
+            {links.length > 1 && (
+                <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                    {visible.slice(1).map((url, i) => (
+                        <a key={url} href={url} target="_blank" rel="noreferrer" title={url}
+                            aria-label={`${sourceLabel(order, url)} ${i + 2}`} className="text-accent-600 dark:text-accent-400">
+                            <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                    ))}
+                    {links.length > visible.length && <span title={`${links.length - visible.length} more`}>+{links.length - visible.length}</span>}
+                </div>
+            )}
+        </div>
     );
 }
 
@@ -976,7 +946,7 @@ function InfoCard({ title, children }) {
 
 function InfoRow({ label, children }) {
     return (
-        <div className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-0.5 items-baseline">
+        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-0.5 items-baseline">
             <dt className="text-slate-500 dark:text-slate-400">{label}</dt>
             <dd className="text-right font-medium text-slate-900 dark:text-slate-100 wrap-break-word">{children}</dd>
         </div>
@@ -996,7 +966,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
     const dates = d.dates || {};
 
     return (
-        <div className="space-y-6">
+        <div className="@container/details space-y-4 wrap-anywhere">
             {order.is_history && (
                 <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300">
                     History order (uploaded with Upload order history). Kept for the record; no bot checks, buys, tracks or uploads it.
@@ -1020,7 +990,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                     markingPurchased={markingPurchasedId === order.id}
                 />
             )}
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 @min-[36rem]/details:grid-cols-2 @min-[60rem]/details:grid-cols-3">
                 <InfoCard title="Customer">
                     <p className="font-medium text-slate-900 dark:text-slate-100">{customerName(order)}</p>
                     {customer.email && (
@@ -1036,7 +1006,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                         </p>
                     )}
                     {!customer.email && !customer.phone && customerName(order) === '—' && (
-                        <p className="text-slate-500">No customer details from the marketplace.</p>
+                        <p className="text-slate-500 dark:text-slate-400">No customer details from the marketplace.</p>
                     )}
                 </InfoCard>
 
@@ -1051,7 +1021,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                             </div>
                         </div>
                     ) : (
-                        <p className="text-slate-500">No shipping address.</p>
+                        <p className="text-slate-500 dark:text-slate-400">No shipping address.</p>
                     )}
                 </InfoCard>
 
@@ -1088,53 +1058,61 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                                 <span className="text-amber-700 dark:text-amber-300">{order.shopify_sync_error}</span>
                             </InfoRow>
                         )}
+                        {(order.vendor_pos || []).map((po) => (
+                            <InfoRow key={po.vendor_id} label="Vendor PO">
+                                {po.number}
+                                {po.vendor_reference && <div>Order: {po.vendor_reference}</div>}
+                                {po.tracking_number && <div>Tracking: {po.tracking_number}</div>}
+                            </InfoRow>
+                        ))}
                         <InfoRow label="Environment">
                             <span className="capitalize">{order.environment}</span>
                         </InfoRow>
                     </dl>
                 </InfoCard>
-            </div>
 
-            {Array.isArray(order.related_tickets) && order.related_tickets.length > 0 && (
-                <InfoCard title="Related tickets">
-                    <ul className="space-y-2">
-                        {order.related_tickets.map((t) => (
-                            <li key={t.id}>
-                                <button
-                                    type="button"
-                                    onClick={() => onOpenTicket?.(t.id)}
-                                    className="inline-flex items-center gap-2 text-sm text-sky-600 hover:underline dark:text-sky-400"
-                                >
-                                    <MessageSquare className="h-4 w-4" />
-                                    <span className="font-medium">{t.customer_name || t.subject || 'Ticket'}</span>
-                                    <span className="text-xs text-slate-500 capitalize">· {t.status}</span>
-                                    {t.unread_count > 0 && (
-                                        <span className="rounded-full bg-sky-600 px-1.5 py-0.5 text-[10px] text-white">
-                                            {t.unread_count}
-                                        </span>
+                {Array.isArray(order.related_tickets) && order.related_tickets.length > 0 && (
+                    <InfoCard title="Related tickets">
+                        <ul className="space-y-2">
+                            {order.related_tickets.map((t) => (
+                                <li key={t.id}>
+                                    <button
+                                        type="button"
+                                        onClick={() => onOpenTicket?.(t.id)}
+                                        className="inline-flex items-center gap-2 text-sm text-sky-600 hover:underline dark:text-sky-400"
+                                    >
+                                        <MessageSquare className="h-4 w-4" />
+                                        <span className="font-medium">{t.customer_name || t.subject || 'Ticket'}</span>
+                                        <span className="text-xs text-slate-500 capitalize dark:text-slate-400">· {t.status}</span>
+                                        {t.unread_count > 0 && (
+                                            <span className="rounded-full bg-sky-600 px-1.5 py-0.5 text-xs text-white">
+                                                {t.unread_count}
+                                            </span>
+                                        )}
+                                    </button>
+                                    {t.subject && (
+                                        <p className="mt-0.5 pl-6 text-xs text-slate-500 dark:text-slate-400">{t.subject}</p>
                                     )}
-                                </button>
-                                {t.subject && (
-                                    <p className="mt-0.5 pl-6 text-xs text-slate-500">{t.subject}</p>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
-                </InfoCard>
-            )}
+                                </li>
+                            ))}
+                        </ul>
+                    </InfoCard>
+                )}
 
-            {billingAddr && (
-                <InfoCard title="Billing address">
-                    {billingAddr.map((line) => (
-                        <p key={line}>{line}</p>
-                    ))}
-                </InfoCard>
-            )}
+                {billingAddr && (
+                    <InfoCard title="Billing address">
+                        {billingAddr.map((line) => (
+                            <p key={line}>{line}</p>
+                        ))}
+                    </InfoCard>
+                )}
+
+            </div>
 
             <DetailSection title="Line items">
                 {lineItems.length > 0 ? (
-                    <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                        <table className="w-full table-fixed text-left text-xs">
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-700">
+                        <table className="w-full table-fixed text-left text-xs @max-[36rem]/details:[&_colgroup]:hidden @max-[36rem]/details:[&_thead]:hidden @max-[36rem]/details:[&_tr]:grid @max-[36rem]/details:[&_td]:flex @max-[36rem]/details:[&_td]:justify-between @max-[36rem]/details:[&_td]:gap-3 @max-[36rem]/details:[&_td]:py-1.5 @max-[36rem]/details:[&_td]:before:font-sans @max-[36rem]/details:[&_td]:before:content-[attr(data-label)]">
                             <colgroup>
                                 <col className="w-[42%]" />
                                 <col className="w-[22%]" />
@@ -1165,15 +1143,15 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                                     ).trim();
                                     return (
                                         <tr key={it.lineItemId || i} className="border-t border-slate-100 dark:border-slate-800">
-                                            <td className="px-3 py-2.5 text-slate-800 dark:text-slate-200 align-top">
+                                            <td data-label="Product" className="px-3 py-2.5 text-slate-800 dark:text-slate-200 align-top">
                                                 {it.title || it.name || '—'}
                                             </td>
-                                            <td className="px-3 py-2.5 font-mono text-slate-600 dark:text-slate-400 align-top break-all">
+                                            <td data-label="Marketplace SKU" className="px-3 py-2.5 font-mono text-slate-600 dark:text-slate-400 align-top break-all">
                                                 {marketplaceSku || '—'}
                                             </td>
-                                            <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap align-top">{qty}</td>
-                                            <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap align-top">{money(unit, currency)}</td>
-                                            <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap font-medium align-top">{money(lineTotal, currency)}</td>
+                                            <td data-label="Qty" className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap align-top">{qty}</td>
+                                            <td data-label="Price" className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap align-top">{money(unit, currency)}</td>
+                                            <td data-label="Line total" className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap font-medium align-top">{money(lineTotal, currency)}</td>
                                         </tr>
                                     );
                                 })}
@@ -1181,11 +1159,11 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                         </table>
                     </div>
                 ) : (
-                    <p className="text-slate-500">No line item details from the marketplace.</p>
+                    <p className="text-slate-500 dark:text-slate-400">No line item details from the marketplace.</p>
                 )}
             </DetailSection>
 
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_16rem] lg:items-start">
+            <div className="grid grid-cols-1 gap-3 @min-[36rem]/details:grid-cols-[minmax(0,1fr)_16rem] @min-[36rem]/details:items-start">
                 <InfoCard title="Shipping / tracking">
                     {(marketplaceShip.status || marketplaceShip.trackingNumber || marketplaceShip.carrier) ? (
                         <dl className="mb-3 space-y-1.5">
@@ -1247,7 +1225,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                             ))}
                         </ul>
                     ) : (
-                        <p className="text-slate-500">No shipments submitted yet. Use the truck icon to add tracking.</p>
+                        <p className="text-slate-500 dark:text-slate-400">No shipments submitted yet. Use the truck icon to add tracking.</p>
                     )}
                 </InfoCard>
 
@@ -1957,6 +1935,7 @@ export default function Orders() {
     const readyShown = vendorFiltered ? readyToBuy.filter((o) => vendorKey(o) === vendorFilter) : readyToBuy;
     // Orders whose last purchase failed but are still in profit: Process all tries them again.
     const retryShown = readyShown.filter((o) => o.purchase_check?.purchase_status === 'failed').length;
+    const readySummary = `${readyShown.length - retryShown} ready to buy + ${retryShown} eligible to retry after a failed purchase. No selection needed.`;
     const readyByVendor = readyToBuy.reduce((acc, o) => {
         const v = orderVendor(o);
         if (v) acc[v] = (acc[v] || 0) + 1;
@@ -1984,7 +1963,7 @@ export default function Orders() {
 
     // Auto Purchasing: Fetch (laptop downloads the marketplace orders file).
     const [fetchJob, setFetchJob] = useState(null);
-    const [laptopOnline, setLaptopOnline] = useState(null);
+    const [, setLaptopOnline] = useState(null);
     const [bots, setBots] = useState(null);
     const [trackingRun, setTrackingRun] = useState(null);
     const [startingFetch, setStartingFetch] = useState(false);
@@ -2115,6 +2094,8 @@ export default function Orders() {
     // Desktop table: optional columns only show when an order on screen uses them.
     const showVendorPo = filteredOrders.some((o) => (o.vendor_pos || []).length > 0);
     const showTicketCol = filteredOrders.some((o) => Array.isArray(o.related_tickets) && o.related_tickets.length > 0);
+    // Reserve space for the invoice and customer when vendor and ticket data compete for width.
+    const denseTable = showTracking && (showVendorPo || showTicketCol);
     const desktopColCount = 6 + (canSelect ? 1 : 0) + (showVendorPo ? 1 : 0) + (showTracking ? 1 : 0) + (showTicketCol ? 1 : 0);
 
     // Select all: every order the filter shows.
@@ -2209,12 +2190,12 @@ export default function Orders() {
     };
 
     return (
-        <div className="w-full min-w-0 space-y-4">
+        <div className={`@container/orders w-full min-w-0 space-y-4 wrap-anywhere ${canSelect && selectedIds.length ? 'pb-52 sm:pb-28 xl:pb-20' : ''}`}>
             <PageHeader
                 title="Orders"
                 description="Managed marketplace orders. Expand a row for customer, address and shipping details."
                 actions={(
-                    <div className="w-full sm:w-80">
+                    <div className="w-full sm:w-80 @min-[75rem]/orders:w-96">
                         <Select
                             label="Managed store"
                             value={selectedStore}
@@ -2273,9 +2254,11 @@ export default function Orders() {
 
             {selectedStore && (
             <div className="rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
-            <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_13rem_15rem]">
+            <div className={`grid gap-3 p-4 ${showVendorFilter
+                ? 'sm:grid-cols-2 @min-[47rem]/orders:grid-cols-[minmax(0,1fr)_12rem_15rem]'
+                : 'sm:grid-cols-[minmax(0,1fr)_15rem]'}`}>
                 {selectedStore && (
-                    <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+                    <div className={showVendorFilter ? 'min-w-0 sm:col-span-2 @min-[47rem]/orders:col-span-1' : 'min-w-0'}>
                         <Input
                             label="Search"
                             type="search"
@@ -2307,7 +2290,8 @@ export default function Orders() {
                 )}
             </div>
                 {selectedStore && (
-                    <div className="grid grid-cols-2 gap-2 border-t border-slate-100 px-4 py-3 sm:flex sm:flex-wrap sm:items-center dark:border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-4 [&_button>svg]:mx-0 [&_button]:whitespace-nowrap @max-[71rem]/orders:[&_button]:px-2 @max-[71rem]/orders:[&_button]:text-[13px]">
+                        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                         {isAutoPurchaseOnly ? (
                             <Button
                                 variant="primary"
@@ -2325,11 +2309,12 @@ export default function Orders() {
                                 variant="primary"
                                 size="sm"
                                 className="w-full justify-center sm:w-auto"
+                                title="Fetch from marketplace"
                                 onClick={() => loadOrders(true)}
                                 disabled={refreshing}
                             >
                                 <RefreshCw className={`mr-1.5 h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-                                {refreshing ? 'Fetching…' : 'Fetch from marketplace'}
+                                {refreshing ? 'Fetching…' : 'Fetch'}
                             </Button>
                         )}
                         {selectedStoreData?.auto_buy_vendor && (
@@ -2361,7 +2346,7 @@ export default function Orders() {
                                 {uploadMenu && (
                                     <>
                                         <div className="fixed inset-0 z-30" onClick={() => { setUploadMenu(false); setDroppedUpload(null); }} />
-                                        <div className="absolute left-0 top-full z-40 mt-1 w-72 overflow-hidden text-sm rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
+                                        <div className="absolute left-0 top-full z-40 mt-1 max-h-[55vh] w-72 max-w-[calc(100vw-4rem)] overflow-y-auto text-sm [&_button]:whitespace-normal! rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
                                             {droppedUpload && (
                                                 <p className="px-3 pb-1.5 pt-1 text-xs text-slate-500 dark:text-slate-400">
                                                     <span className="font-medium text-slate-700 dark:text-slate-200">{droppedUpload.name}</span> · choose how to upload it
@@ -2396,7 +2381,7 @@ export default function Orders() {
                         {selectedStoreData?.auto_buy_vendor && (
                             <>
                                 <span aria-hidden="true" className="hidden h-6 w-px bg-slate-200 sm:block dark:bg-slate-700" />
-                                <div className="relative flex w-full sm:w-auto">
+                                <div className="relative flex w-full sm:w-auto [&>button:first-child]:rounded-r-none [&>button:nth-child(2)]:rounded-l-none">
                                     <Button
                                         variant="primary"
                                         size="sm"
@@ -2404,12 +2389,11 @@ export default function Orders() {
                                         onClick={() => askProcessAll(vendorFiltered && !VENDOR_SPECIAL[vendorFilter] ? vendorFilter : '')}
                                         disabled={processingAll || readyShown.length === 0}
                                         title={`Buy every ${vendorFiltered ? `${autoBuyVendorLabel(vendorFilter) || 'shown'} ` : ''}order that is in profit with no errors, one at a time on the worker laptop. `
-                                            + `No selection needed. ${readyShown.length - retryShown} ready to buy`
-                                            + (retryShown ? ` + ${retryShown} whose last purchase failed (tried again).` : '.')}
+                                            + readySummary}
                                     >
                                         <ShoppingCart className="mr-1.5 h-4 w-4" />
                                         {processingAll ? 'Sending…' : 'Process all ready'}
-                                        {!processingAll && readyShown.length > 0 && (
+                                        {!processingAll && (
                                             <span className="ml-2 rounded-full bg-white/20 px-1.5 text-xs font-semibold tabular-nums">{readyShown.length}</span>
                                         )}
                                     </Button>
@@ -2428,12 +2412,10 @@ export default function Orders() {
                                     {processAllMenu && (
                                         <>
                                             <div className="fixed inset-0 z-30" onClick={() => setProcessAllMenu(false)} />
-                                            <div className="absolute left-0 top-full z-40 mt-1 w-72 overflow-hidden text-sm rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
+                                            <div className="absolute left-0 top-full z-40 mt-1 max-h-[55vh] w-72 max-w-[calc(100vw-4rem)] overflow-y-auto text-sm [&_button]:whitespace-normal! rounded-xl border border-slate-200 bg-white p-1.5 shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
                                                 <p className="px-3 pb-2 pt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                                                    {readyToBuy.length} order{readyToBuy.length === 1 ? '' : 's'} can be bought now
-                                                    {readyToBuy.some((o) => o.purchase_check?.purchase_status === 'failed')
-                                                        ? ` (includes ${readyToBuy.filter((o) => o.purchase_check?.purchase_status === 'failed').length} whose last purchase failed)` : ''}.
-                                                    {' '}Tick orders in the table to buy only those.
+                                                    {readySummary} Select orders in the table to buy only those.
+                                                    {vendorFiltered && ` Across all vendors, ${readyToBuy.length} can be bought now.`}
                                                 </p>
                                                 <button
                                                     type="button"
@@ -2463,10 +2445,16 @@ export default function Orders() {
                                         </>
                                     )}
                                 </div>
+                            </>
+                        )}
+                        </div>
+                        <div className="grid w-full grid-cols-1 min-[370px]:grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap @max-[24rem]/orders:[&>button>svg]:hidden @min-[57rem]/orders:@max-[65rem]/orders:[&>button>svg]:hidden">
+                            {selectedStoreData?.auto_buy_vendor && (
+                            <>
                                 <Button
                                     variant="secondary"
                                     size="sm"
-                                    className="w-full justify-center sm:ml-auto sm:w-auto"
+                                    className="w-full justify-center sm:w-auto"
                                     onClick={() => handleRecheck(null)}
                                     disabled={recheckingId === 'all' || orders.length === 0}
                                     title="Find catalog mappings again and re-read vendor price and stock for every open order"
@@ -2502,7 +2490,7 @@ export default function Orders() {
                         <Button
                             variant="secondary"
                             size="sm"
-                            className={`w-full justify-center sm:w-auto ${selectedStoreData?.auto_buy_vendor ? '' : 'sm:ml-auto'}`}
+                            className="w-full justify-center sm:w-auto"
                             onClick={handleExportExcel}
                             disabled={exporting || loading || filteredOrders.length === 0}
                         >
@@ -2521,10 +2509,11 @@ export default function Orders() {
                                 {creatingTest ? 'Creating…' : 'Create test order'}
                             </Button>
                         )}
+                        </div>
                     </div>
                 )}
                 {statusTabs.length > 1 && (
-                    <div className="flex flex-wrap gap-x-1 border-t border-slate-100 px-3 dark:border-slate-800" role="tablist" aria-label="Order status">
+                    <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 px-3 py-2 dark:border-slate-800" role="tablist" aria-label="Order status">
                         {statusTabs.map((t) => {
                             const on = statusFilter === t.value;
                             return (
@@ -2534,14 +2523,14 @@ export default function Orders() {
                                     role="tab"
                                     aria-selected={on}
                                     onClick={() => setStatusFilter(t.value)}
-                                    className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-sm font-medium whitespace-nowrap transition focus:outline-none focus-visible:rounded-md focus-visible:ring-2 focus-visible:ring-accent-500 ${
+                                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium whitespace-nowrap transition outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
                                         on
-                                            ? 'border-accent-500 text-slate-900 dark:text-slate-100'
-                                            : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                                            ? 'bg-accent-50 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300'
+                                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
                                     }`}
                                 >
                                     {t.label}
-                                    <span className={`rounded-full px-1.5 text-[11px] tabular-nums ${on ? 'bg-accent-50 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                                    <span className={`rounded-full px-1.5 text-xs tabular-nums ${on ? 'bg-accent-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
                                         {t.count}
                                     </span>
                                 </button>
@@ -2612,53 +2601,55 @@ export default function Orders() {
             )}
 
             {selectedStore && canSelect && selectedIds.length > 0 && (
-                <div className="fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm shadow-dropdown dark:border-slate-700 dark:bg-slate-800">
-                    <span className="mr-1 font-medium text-slate-800 dark:text-slate-100">
-                        {selectedIds.length} selected
-                    </span>
-                    <Button
-                        variant="primary"
-                        size="sm"
-                        className="!bg-emerald-600 hover:!bg-emerald-700"
-                        onClick={askProcessSelected}
-                        disabled={processingAll || selectedReady === 0}
-                        title="Buy the selected orders that are ready to buy, one at a time on the worker laptop"
-                    >
-                        <ShoppingCart className="mr-1.5 h-4 w-4" />
-                        Process selected ({selectedReady})
-                    </Button>
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={recheckSelected}
-                        disabled={!!bulkBusy}
-                        title="Re-read vendor price and stock for the selected open orders"
-                    >
-                        <RefreshCw className={`mr-1.5 h-4 w-4 ${bulkBusy === 'recheck' ? 'animate-spin' : ''}`} />
-                        Recheck selected
-                    </Button>
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={trackSelected}
-                        disabled={!!bulkBusy || selectedTrackable === 0}
-                        title="The Tracking Bot reads tracking for the selected purchased orders"
-                    >
-                        <Truck className={`mr-1.5 h-4 w-4 ${bulkBusy === 'tracking' ? 'animate-pulse' : ''}`} />
-                        Get tracking ({selectedTrackable})
-                    </Button>
-                    <button
-                        type="button"
-                        onClick={() => setSelectedIds([])}
-                        className="ml-1 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
-                    >
-                        <X className="h-3.5 w-3.5" /> Clear selection
-                    </button>
+                <div className="pointer-events-none fixed right-3 bottom-5 z-40 flex w-[100cqw] justify-center sm:right-5 lg:right-8">
+                    <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm shadow-dropdown dark:border-slate-700 dark:bg-slate-800 [&_button>svg]:mr-0">
+                        <span className="mr-1 font-medium text-slate-800 dark:text-slate-100">
+                            {selectedIds.length} selected
+                        </span>
+                        <Button
+                            variant="primary"
+                            size="sm"
+                            className="!bg-emerald-600 hover:!bg-emerald-700"
+                            onClick={askProcessSelected}
+                            disabled={processingAll || selectedReady === 0}
+                            title="Buy the selected orders that are ready to buy, one at a time on the worker laptop"
+                        >
+                            <ShoppingCart className="mr-1.5 h-4 w-4" />
+                            Process selected ({selectedReady})
+                        </Button>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={recheckSelected}
+                            disabled={!!bulkBusy}
+                            title="Re-read vendor price and stock for the selected open orders"
+                        >
+                            <RefreshCw className={`mr-1.5 h-4 w-4 ${bulkBusy === 'recheck' ? 'animate-spin' : ''}`} />
+                            Recheck selected
+                        </Button>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={trackSelected}
+                            disabled={!!bulkBusy || selectedTrackable === 0}
+                            title="The Tracking Bot reads tracking for the selected purchased orders"
+                        >
+                            <Truck className={`mr-1.5 h-4 w-4 ${bulkBusy === 'tracking' ? 'animate-pulse' : ''}`} />
+                            Get tracking ({selectedTrackable})
+                        </Button>
+                        <button
+                            type="button"
+                            onClick={() => setSelectedIds([])}
+                            className="ml-1 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                        >
+                            <X className="h-3.5 w-3.5" /> Clear selection
+                        </button>
+                    </div>
                 </div>
             )}
 
             {selectedStore && (
-                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+                <div className="rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
                     {loading ? (
                         <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">Loading orders…</p>
                     ) : filteredOrders.length === 0 ? (
@@ -2710,18 +2701,13 @@ export default function Orders() {
                                                             View on Shopify
                                                         </a>
                                                     )}
-                                                    {(o.vendor_pos || []).map(po => <p key={po.vendor_id} className="mt-1 break-all text-xs text-slate-500">Vendor PO: {po.number}{po.vendor_reference ? ` · Vendor order: ${po.vendor_reference}` : ''}{po.tracking_number ? ` · Tracking: ${po.tracking_number}` : ''}</p>)}
+                                                    {(o.vendor_pos || []).map(po => <p key={po.vendor_id} className="mt-1 break-all text-xs text-slate-500 dark:text-slate-400">Vendor PO: {po.number}{po.vendor_reference ? ` · Vendor order: ${po.vendor_reference}` : ''}{po.tracking_number ? ` · Tracking: ${po.tracking_number}` : ''}</p>)}
                                                     <p className="mt-0.5 truncate text-sm text-slate-600 dark:text-slate-300">
                                                         {customerName(o)}
                                                     </p>
                                                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                                                         {itemsSummary(o)} · {formatDate(orderedAt, orderDateTz)}
                                                     </p>
-                                                    {showTracking && o.tracking && (
-                                                        <div className="mt-2">
-                                                            <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
-                                                        </div>
-                                                    )}
                                                 </div>
                                                 <div className="shrink-0 text-right">
                                                     <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
@@ -2731,12 +2717,17 @@ export default function Orders() {
                                                         {STATUS_LABELS[o.status] || o.status}
                                                     </span>
                                                     {Number(o.refunded_amount_cents) > 0 && (
-                                                        <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                                                        <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                                                             {money(o.refunded_amount_cents, currency)} refunded
                                                         </p>
                                                     )}
                                                 </div>
                                             </div>
+                                            {showTracking && o.tracking && (
+                                                <div className="mt-2">
+                                                    <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
+                                                </div>
+                                            )}
                                             {/* The purchase badge can be long, so it gets its own full-width row. */}
                                             {o.purchase_check && (
                                                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -2816,12 +2807,24 @@ export default function Orders() {
                             </ul>
 
                             {/* Desktop table: Vendor PO and Ticket columns only show when an order shown uses them. */}
-                            <div className="hidden overflow-x-auto md:block">
-                                <table className="w-full text-left text-sm">
+                            <div className="hidden overflow-clip rounded-xl md:block">
+                                <table className="w-full table-fixed text-left text-sm">
+                                    <colgroup>
+                                        {canSelect && <col className="w-7 @min-[50rem]/orders:w-8 @min-[72rem]/orders:w-11" />}
+                                        <col />
+                                        {showVendorPo && <col className="w-[7.5%] @min-[72rem]/orders:w-[9%]" />}
+                                        <col />
+                                        <col className={denseTable ? 'w-[8%] @min-[72rem]/orders:w-[10%]' : 'w-[11%] @max-[50rem]/orders:w-[9%]'} />
+                                        <col className="w-[clamp(4.75rem,9cqw,9rem)]" />
+                                        <col className={!showTracking ? 'w-[24%]' : denseTable ? 'w-[14.5%]' : 'w-[clamp(7rem,18cqw,28rem)]'} />
+                                        {showTracking && <col className={denseTable ? 'w-[19%]' : 'w-[clamp(9rem,22cqw,25rem)]'} />}
+                                        {showTicketCol && <col className="w-10 @min-[50rem]/orders:w-12 @min-[72rem]/orders:w-20" />}
+                                        <col className="w-14 @min-[50rem]/orders:w-[4.5rem] @min-[72rem]/orders:w-20" />
+                                    </colgroup>
                                     <thead className="bg-slate-50 text-xs font-medium text-slate-500 dark:bg-slate-800/80 dark:text-slate-400">
                                         <tr className="whitespace-nowrap">
                                             {canSelect && (
-                                                <th className="w-8 py-2.5 pl-4 pr-1">
+                                                <th className="py-2.5 text-center">
                                                     <input
                                                         type="checkbox"
                                                         aria-label="Select all orders shown"
@@ -2833,15 +2836,15 @@ export default function Orders() {
                                                     />
                                                 </th>
                                             )}
-                                            <th className="px-3 py-2.5 font-medium">{orderIdLabel}</th>
-                                            {showVendorPo && <th className="px-3 py-2.5 font-medium">Vendor PO</th>}
-                                            <th className="px-3 py-2.5 font-medium">Customer</th>
-                                            <th className="px-3 py-2.5 font-medium">Source</th>
-                                            <th className="px-3 py-2.5 text-right font-medium">Total</th>
-                                            <th className="px-3 py-2.5 font-medium">Status</th>
-                                            {showTracking && <th className="px-3 py-2.5 font-medium">Tracking</th>}
-                                            {showTicketCol && <th className="px-3 py-2.5 font-medium">Ticket</th>}
-                                            <th className="sticky right-0 z-10 bg-slate-50 px-3 py-2.5 text-right font-medium shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-800">Actions</th>
+                                            <th className="px-1 py-2.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 font-medium" title={orderIdLabel}>Order</th>
+                                            {showVendorPo && <th className="px-1 py-2.5 font-medium"><span className="hidden @min-[65rem]/orders:inline">Vendor </span>PO</th>}
+                                            <th className="px-1 py-2.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 font-medium">Customer</th>
+                                            <th className="px-1 py-2.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 font-medium">Source</th>
+                                            <th className="px-1 py-2.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 text-right font-medium">Total</th>
+                                            <th className="px-1 py-2.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 font-medium">Status</th>
+                                            {showTracking && <th className="px-1 py-2.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 font-medium">Tracking</th>}
+                                            {showTicketCol && <th className="text-center font-medium">Ticket</th>}
+                                            <th className="sticky right-0 z-10 bg-slate-50 px-1 py-2.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 text-right font-medium dark:bg-slate-800">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2850,11 +2853,16 @@ export default function Orders() {
                                             const orderedAt = o.details?.dates?.orderedAt || o.created_at;
                                             const tickets = Array.isArray(o.related_tickets) ? o.related_tickets : [];
                                             const primaryTicket = tickets[0] || null;
+                                            const invoice = o.invoice_number || o.external_order_key || '—';
+                                            const date = formatDate(orderedAt, orderDateTz);
+                                            const flags = [o.is_history && 'History', o.environment !== 'production' && o.environment].filter(Boolean);
+                                            const total = money(o.details?.totals?.totalCents ?? o.total_amount_cents, currency);
+                                            const pos = o.vendor_pos || [];
                                             return (
                                                 <Fragment key={o.id}>
-                                                    <tr className={`border-t border-slate-100 align-top transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/30 ${selectedSet.has(o.id) ? 'bg-accent-50/60 dark:bg-slate-800/60' : ''}`}>
+                                                    <tr className={`border-t border-slate-100 h-[4.5rem] align-middle transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/30 ${selectedSet.has(o.id) ? 'bg-accent-50/60 dark:bg-slate-800/60' : ''}`}>
                                                         {canSelect && (
-                                                            <td className="w-8 py-3.5 pl-4 pr-1">
+                                                            <td className="text-center">
                                                                 <input
                                                                     type="checkbox"
                                                                     aria-label={`Select order ${o.invoice_number || o.external_order_key || ''}`}
@@ -2864,42 +2872,42 @@ export default function Orders() {
                                                                 />
                                                             </td>
                                                         )}
-                                                        <td className="whitespace-nowrap px-3 py-3.5 font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                                                            {o.invoice_number || o.external_order_key || '—'}
-                                                            <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
-                                                                {formatDate(orderedAt, orderDateTz)}
-                                                            </span>
-                                                            {o.is_history && <span className="mt-1 block w-fit rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">History</span>}
-                                                            {o.environment && o.environment !== 'production' && (
-                                                                <span className="mt-1 block w-fit rounded-full bg-amber-50 px-1.5 py-px text-[10px] font-medium capitalize text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">{o.environment}</span>
-                                                            )}
-                                                            {o.shopify_admin_url && (
-                                                                <a
-                                                                    href={o.shopify_admin_url}
-                                                                    target="_blank"
-                                                                    rel="noreferrer"
-                                                                    className="mt-1 flex w-fit items-center gap-1 text-[11px] font-normal text-accent-600 hover:underline dark:text-accent-400"
-                                                                >
-                                                                    <ExternalLink className="h-3 w-3" />
-                                                                    Shopify {o.shopify_order_name || ''}
-                                                                </a>
-                                                            )}
-                                                        </td>
-                                                        {showVendorPo && <td className="px-3 py-3.5 text-xs text-slate-700 dark:text-slate-300">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}{po.vendor_reference && <span className="block text-slate-500">Order: {po.vendor_reference}</span>}{po.tracking_number && <span className="block text-slate-500">Tracking: {po.tracking_number}</span>}</div>)}</td>}
-                                                        <td className="min-w-[10rem] px-3 py-3.5 text-slate-700 dark:text-slate-300">
-                                                            <p className="font-medium text-slate-900 dark:text-slate-100">{customerName(o)}</p>
-                                                            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                                                {itemsSummary(o)}
-                                                                {o.details?.customer?.email ? ` · ${o.details.customer.email}` : ''}
+                                                        <td className="px-1 py-2 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3 font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                                                            <div className="flex items-center gap-1">
+                                                                <span className="truncate" title={invoice}>{invoice}</span>
+                                                                {o.shopify_admin_url && (
+                                                                    <a href={o.shopify_admin_url} target="_blank" rel="noreferrer"
+                                                                        title={`Shopify ${o.shopify_order_name || ''}`} className="shrink-0 text-accent-600 dark:text-accent-400">
+                                                                        <ExternalLink className="h-3.5 w-3.5" />
+                                                                    </a>
+                                                                )}
+                                                            </div>
+                                                            <p className="mt-0.5 truncate text-xs font-normal text-slate-500 dark:text-slate-400" title={[...flags, date].join(' · ')}>
+                                                                {flags.length > 0 && <span className="font-medium text-amber-700 dark:text-amber-300">{flags.join(' · ')} · </span>}
+                                                                {date}
                                                             </p>
                                                         </td>
-                                                        <td className="whitespace-nowrap px-3 py-3.5 text-slate-700 dark:text-slate-300">
+                                                        {showVendorPo && (
+                                                            <td className="px-1 text-xs text-slate-700 dark:text-slate-300">
+                                                                <p className="truncate" title={pos.map(po => po.number).join(', ')}>{pos[0]?.number || '—'}</p>
+                                                                <p className="truncate text-slate-500 dark:text-slate-400">
+                                                                    {pos.length > 1 ? `+${pos.length - 1} more` : pos[0]?.vendor_reference || pos[0]?.tracking_number}
+                                                                </p>
+                                                            </td>
+                                                        )}
+                                                        <td className="px-1 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
+                                                            <p className="truncate font-medium text-slate-900 dark:text-slate-100" title={customerName(o)}>{customerName(o)}</p>
+                                                            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400" title={o.details?.customer?.email}>
+                                                                {itemsSummary(o)}
+                                                            </p>
+                                                        </td>
+                                                        <td className="px-1 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                             <SourceLinkCell order={o} />
                                                         </td>
-                                                        <td className="whitespace-nowrap px-3 py-3.5 text-right font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                                                            {money(o.details?.totals?.totalCents ?? o.total_amount_cents, currency)}
+                                                        <td className="px-1 text-right font-medium tabular-nums text-slate-900 dark:text-slate-100 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
+                                                            <p className="truncate" title={total}>{total}</p>
                                                         </td>
-                                                        <td className="px-3 py-3.5">
+                                                        <td className="px-1 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                             <PurchaseStatusSummary
                                                                 check={o.purchase_check}
                                                                 statusLabel={STATUS_LABELS[o.status] || o.status}
@@ -2910,38 +2918,39 @@ export default function Orders() {
                                                             />
                                                         </td>
                                                         {showTracking && (
-                                                            <td className="px-3 py-3.5">
-                                                                <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
+                                                            <td className="px-1 py-2 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
+                                                                <div className="@container/tracking">
+                                                                    <TrackingCell onShowAll={() => setExpandedId(o.id)} order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
+                                                                </div>
                                                             </td>
                                                         )}
-                                                        {showTicketCol && <td className="px-3 py-3.5">
+                                                        {showTicketCol && <td className="text-center">
                                                             {primaryTicket ? (
                                                                 <button
                                                                     type="button"
+                                                                    aria-label={`Open ticket (${tickets.length} total, ${primaryTicket.unread_count || 0} unread)`}
                                                                     title={primaryTicket.subject || 'Open ticket'}
                                                                     onClick={() => openTicket(primaryTicket.id)}
-                                                                    className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700 hover:bg-sky-100 dark:bg-sky-900/30 dark:text-sky-300 dark:hover:bg-sky-900/50"
+                                                                    className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-50 px-1 py-1 text-xs font-medium text-accent-700 hover:bg-accent-100 dark:bg-accent-900/30 dark:text-accent-300 dark:hover:bg-accent-900/50"
                                                                 >
-                                                                    <MessageSquare className="h-3.5 w-3.5" />
-                                                                    {tickets.length > 1 ? `${tickets.length} tickets` : 'Open'}
+                                                                    <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                                                                    <span className="hidden truncate @min-[72rem]/orders:inline">{tickets.length > 1 ? `${tickets.length} tickets` : 'Open'}</span>
                                                                     {primaryTicket.unread_count > 0 && (
-                                                                        <span className="rounded-full bg-sky-600 px-1 text-[10px] text-white">
-                                                                            {primaryTicket.unread_count}
-                                                                        </span>
+                                                                        <span className="truncate font-semibold">{primaryTicket.unread_count}</span>
                                                                     )}
                                                                 </button>
                                                             ) : (
                                                                 <span className="text-xs text-slate-400">—</span>
                                                             )}
                                                         </td>}
-                                                        <td className="sticky right-0 z-10 bg-white px-3 py-3 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-900">
+                                                        <td className="sticky right-0 z-10 bg-white pr-1 @min-[50rem]/orders:pr-3 dark:bg-slate-900">
                                                             <div className="flex items-center justify-end gap-0.5">
                                                                 {!isFileOrder(o) && (
                                                                     <DropdownMenu
                                                                         title="Order actions"
                                                                         aria-label="Order actions"
                                                                         minWidth={230}
-                                                                        triggerClassName="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                                                        triggerClassName="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-400 @min-[50rem]/orders:p-1.5 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                                                                         trigger={<MoreHorizontal className="h-4 w-4" />}
                                                                         items={[
                                                                             {
@@ -2978,7 +2987,7 @@ export default function Orders() {
                                                                     type="button"
                                                                     title={expandedId === o.id ? 'Hide order details' : 'Show full order details'}
                                                                     aria-expanded={expandedId === o.id}
-                                                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                                                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-400 @min-[50rem]/orders:p-1.5 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                                                                     onClick={() => setExpandedId(expandedId === o.id ? null : o.id)}
                                                                 >
                                                                     {expandedId === o.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}

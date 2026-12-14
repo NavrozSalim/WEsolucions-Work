@@ -36,8 +36,8 @@ function CopyChip({ value }) {
         <button
             type="button"
             onClick={copy}
-            title={copied ? 'Copied' : 'Copy tracking number'}
-            className="inline-flex max-w-full items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-medium text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+            title={copied ? 'Copied' : `Copy tracking number: ${value}`}
+            className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-medium text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
         >
             <span className="truncate">{value}</span>
             {copied ? <Check className="h-3 w-3 shrink-0 text-emerald-500" /> : <Copy className="h-3 w-3 shrink-0 opacity-50" />}
@@ -67,7 +67,7 @@ function SmallButton({ title, onClick, children, disabled = false }) {
             title={title}
             onClick={onClick}
             disabled={disabled}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
         >
             {children}
         </button>
@@ -78,12 +78,12 @@ const UPLOAD_DONE = ['verified', 'already'];
 const UPLOAD_PROBLEM = ['failed', 'not_verified'];
 
 /** "Uploaded on marketplace" tickbox: the user pasted the number on the marketplace order themselves. */
-function UploadedTick({ row, onMarkUploaded, marking }) {
+function UploadedTick({ row, onMarkUploaded, marking, compact }) {
     const manual = row.upload_status === 'manual';
     if (!onMarkUploaded || !(row.can_mark_uploaded || manual)) return null;
     return (
         <label
-            className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs text-slate-600 dark:text-slate-300"
             title={manual ? (row.upload_note || 'Uploaded on the marketplace') : 'Tick after you paste this number on the marketplace order yourself'}
         >
             <input
@@ -100,20 +100,21 @@ function UploadedTick({ row, onMarkUploaded, marking }) {
             >
                 <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white shadow transition-all ${manual ? 'left-3' : 'left-0.5'}`} />
             </span>
-            {marking ? 'Saving…' : 'Uploaded'}
+            <span className={compact ? '@max-[12rem]/tracking:sr-only' : ''}>{marking ? 'Saving…' : 'Uploaded'}</span>
         </label>
     );
 }
 
 /** Upload to the marketplace: what the Tracking Bot did with this number, the Upload button (Kogan / Big W),
  *  and the "Uploaded on marketplace" tickbox (every marketplace). */
-export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploaded, marking }) {
+export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploaded, marking, compact = false }) {
     const note = row.upload_note || '';
-    const tick = <UploadedTick row={row} onMarkUploaded={onMarkUploaded} marking={marking} />;
+    const tick = <UploadedTick compact={compact} row={row} onMarkUploaded={onMarkUploaded} marking={marking} />;
+    if (compact && row.upload_status === 'manual' && onMarkUploaded) return tick;
     if (row.upload_status === 'manual') {
         return (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-0.5">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400" title={note}>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400" title={note}>
                     <CheckCircle2 className="h-3 w-3" />
                     On {uploadTo || 'marketplace'}{/by you|marked uploaded/i.test(note) ? ' · by you' : ''}
                 </span>
@@ -124,9 +125,9 @@ export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploade
     const botCan = uploadTo && !row.vendor_own_number;
     if (uploadTo && row.vendor_own_number) {
         return (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-0.5 text-[11px]">
+            <div className={compact ? 'flex shrink-0 items-center gap-1 text-xs' : 'flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-0.5 text-xs'}>
                 <span className="text-slate-500 dark:text-slate-400" title="Amazon's own TBA numbers can only be tracked on Amazon, so they are not uploaded to the marketplace">
-                    TBA – not uploaded
+                    {compact ? 'TBA' : 'TBA – not uploaded'}
                 </span>
                 {tick}
             </div>
@@ -134,17 +135,17 @@ export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploade
     }
     if (botCan && (uploading || row.upload_pending)) {
         return (
-            <p className="flex items-center gap-1 pl-0.5 text-[11px] text-sky-600 dark:text-sky-400" title={note}>
+            <p className="flex items-center gap-1 pl-0.5 text-xs text-sky-600 dark:text-sky-400" title={note}>
                 <Loader2 className="h-3 w-3 animate-spin" />
-                Uploading to {uploadTo}…
+                {compact ? 'Uploading…' : `Uploading to ${uploadTo}…`}
             </p>
         );
     }
     if (botCan && UPLOAD_DONE.includes(row.upload_status)) {
         return (
-            <p className="flex items-center gap-1 pl-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400" title={note}>
+            <p className="flex items-center gap-1 pl-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400" title={note}>
                 <CheckCircle2 className="h-3 w-3" />
-                On {uploadTo}
+                <span className="truncate">On {uploadTo}</span>
             </p>
         );
     }
@@ -152,13 +153,13 @@ export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploade
     const label = !botCan ? '' : problem ? 'Upload failed' : row.upload_status === 'skipped' ? 'Not uploaded'
         : row.upload_status === 'dry_run' ? 'Dry run only' : '';
     return (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-0.5 text-[11px]">
+        <div className={compact ? 'flex shrink-0 items-center gap-1 text-xs' : 'flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-0.5 text-xs'}>
             {label && (
                 <span
-                    title={note}
+                    title={`${label} ${note}`}
                     className={problem ? 'font-medium text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}
                 >
-                    {label}
+                    {compact ? <AlertTriangle className="h-3.5 w-3.5" aria-label={label} /> : label}
                 </span>
             )}
             {botCan && row.can_upload && onUpload && (
@@ -169,7 +170,7 @@ export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploade
                     className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-accent-600 hover:bg-slate-100 dark:text-accent-400 dark:hover:bg-slate-800"
                 >
                     <UploadCloud className="h-3 w-3" />
-                    {problem ? 'Try again' : `Upload to ${uploadTo}`}
+                    <span className={compact ? 'sr-only' : ''}>{problem ? 'Try again' : `Upload to ${uploadTo}`}</span>
                 </button>
             )}
             {tick}
@@ -186,7 +187,7 @@ const CELL_STATUS = {
 const CELL_NOT_CHECKED = { label: 'Not checked yet', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
 
 /** Get tracking / Enter tracking, always visible under the state (no hidden menu). */
-function TrackingActions({ order, t, purchased, hasNumber, onGet, onReplace }) {
+function TrackingActions({ order, t, purchased, hasNumber, onGet, onReplace, compact }) {
     const canGet = t.can_get && onGet;
     const canEnter = purchased && !hasNumber && onReplace;
     if (!canGet && !canEnter) return null;
@@ -194,19 +195,20 @@ function TrackingActions({ order, t, purchased, hasNumber, onGet, onReplace }) {
         <div className="flex flex-wrap items-center gap-1">
             {canGet && (
                 <SmallButton title="The Tracking Bot reads the tracking from Amazon now" onClick={() => onGet(order)}>
-                    <RefreshCw className="h-3 w-3" /> Get tracking
+                    <RefreshCw className="h-3 w-3" /> <span className={compact ? '@max-[14rem]/tracking:sr-only' : ''}>Get tracking</span>
                 </SmallButton>
             )}
             {canEnter && (
                 <SmallButton title="Type the tracking number yourself" onClick={() => onReplace(order, null)}>
-                    <Pencil className="h-3 w-3" /> Enter tracking
+                    <Pencil className="h-3 w-3" /> <span className={compact ? '@max-[14rem]/tracking:sr-only' : ''}>Enter tracking</span>
                 </SmallButton>
             )}
         </div>
     );
 }
 
-export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, uploadingId, onMarkUploaded, markingUploadedId, trackingOnline = null }) {
+export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, onUpload, uploadingId, onMarkUploaded, markingUploadedId, trackingOnline = null }) {
+    const compact = !!onShowAll;
     const t = order.tracking;
     if (!t) return <span className="text-xs text-slate-400">—</span>;
     const current = t.current || [];
@@ -239,23 +241,23 @@ export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, upl
 
     if (current.length === 0) {
         if (!purchased && !order.is_history) {
-            return <span className="text-xs text-slate-400 dark:text-slate-500" title="Tracking comes after the order is bought">Not bought yet</span>;
+            return <span className="text-xs text-slate-500 dark:text-slate-400" title="Tracking comes after the order is bought">Not bought yet</span>;
         }
         const state = CELL_STATUS[t.status] || CELL_NOT_CHECKED;
         const tip = [t.note, checked ? `Checked ${checked}` : ''].filter(Boolean).join(' · ');
         return (
             <div className="flex flex-col items-start gap-1">
-                <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${state.cls}`} title={tip}>
+                <span className={`inline-block max-w-full truncate rounded-full px-2 py-0.5 text-xs font-medium ${state.cls}`} title={`${state.label} ${tip}`}>
                     {state.label}
                 </span>
-                <TrackingActions order={order} t={t} purchased={purchased} hasNumber={false} onGet={onGet} onReplace={onReplace} />
+                <TrackingActions order={order} t={t} purchased={purchased} hasNumber={false} compact={compact} onGet={onGet} onReplace={onReplace} />
             </div>
         );
     }
 
     return (
-        <div className="min-w-[9rem] max-w-[18rem] space-y-1.5">
-            {current.map((row) => (
+        <div className="min-w-0 space-y-1.5">
+            {(compact ? current.slice(0, 1) : current).map((row) => (
                 <div key={row.id}>
                     <div className="flex items-center gap-1">
                         <CopyChip value={row.tracking_number} />
@@ -269,11 +271,24 @@ export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, upl
                                 <Pencil className="h-3.5 w-3.5" />
                             </IconButton>
                         )}
+                        {compact && current.length > 1 && (
+                            <button type="button" onClick={onShowAll} title={`Show all ${current.length} tracking numbers`}
+                                className="shrink-0 rounded px-1 text-xs font-medium text-accent-600 hover:underline dark:text-accent-400">
+                                +{current.length - 1}
+                            </button>
+                        )}
+                        {compact && t.status === 'partly' && (
+                            t.can_get && onGet ? (
+                                <IconButton title="More packages to ship · Get tracking" onClick={() => onGet(order)}>
+                                    <RefreshCw className="h-3.5 w-3.5 text-amber-500" />
+                                </IconButton>
+                            ) : <span title={CELL_STATUS.partly.label}><AlertTriangle className="h-3.5 w-3.5 text-amber-500" /></span>
+                        )}
                     </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <p className="flex items-center gap-1 pl-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        <span>{row.carrier || 'Carrier not shown'}</span>
-                        {row.source === 'user' && <span className="rounded bg-slate-100 px-1 text-[10px] dark:bg-slate-800">you</span>}
+                    <div className={compact ? 'mt-1 flex items-center gap-1.5 whitespace-nowrap' : 'mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1'}>
+                    <p title={row.carrier || 'Carrier not shown'} className="flex min-w-0 items-center gap-1 pl-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="truncate">{row.carrier || 'Carrier not shown'}</span>
+                        {row.source === 'user' && <span className="rounded bg-slate-100 px-1 text-xs dark:bg-slate-800">you</span>}
                         {replaced.length > 0 && row.source === 'user' && (
                             <span
                                 className="inline-flex items-center"
@@ -284,6 +299,7 @@ export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, upl
                         )}
                     </p>
                     <UploadStatus
+                        compact={compact}
                         row={row}
                         uploadTo={t.upload_to}
                         uploading={uploadingId === row.id}
@@ -294,9 +310,9 @@ export function TrackingCell({ order, onReplace, onGet, gettingId, onUpload, upl
                     </div>
                 </div>
             ))}
-            {t.status === 'partly' && (
+            {!compact && t.status === 'partly' && (
                 <div className="flex flex-col items-start gap-1">
-                    <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${CELL_STATUS.partly.cls}`} title={t.note || ''}>
+                    <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${CELL_STATUS.partly.cls}`} title={t.note || ''}>
                         {CELL_STATUS.partly.label}
                     </span>
                     <TrackingActions order={order} t={t} purchased={purchased} hasNumber onGet={onGet} onReplace={onReplace} />
@@ -410,7 +426,7 @@ function trackingRunText(run) {
 export function BotStatusLine({ bots, fetchText, trackingRun, fetchFailed = false, fetchWhen = '', fetchDetail = '' }) {
     const [showFetchError, setShowFetchError] = useState(false);
     return (
-        <div className="space-y-2">
+        <div className="space-y-2 wrap-anywhere">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 {bots && BOTS.map(([key, label]) => {
                     const b = bots[key] || {};
@@ -447,7 +463,7 @@ export function BotStatusLine({ bots, fetchText, trackingRun, fetchFailed = fals
                 {trackingRun && <span className="px-1">Last tracking: {trackingRunText(trackingRun)}</span>}
             </div>
             {fetchFailed && showFetchError && (
-                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span className="min-w-0 flex-1 break-words">{fetchDetail || 'The fetch failed. No details were saved.'}</span>
                     <button type="button" onClick={() => setShowFetchError(false)} className="shrink-0 font-medium hover:underline">

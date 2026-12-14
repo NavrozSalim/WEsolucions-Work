@@ -60,7 +60,7 @@ export function PurchaseCheckBadge({ check }) {
     if (!check) return null;
     if (check.purchase_status === 'queued' || check.purchase_status === 'purchasing') {
         return (
-            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
+            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
                 <Loader2 className="h-3 w-3 animate-spin" /> {check.purchase_status === 'queued' ? 'Waiting to buy' : 'Buying'}
             </span>
         );
@@ -71,14 +71,14 @@ export function PurchaseCheckBadge({ check }) {
             <>
                 <span
                     title={check.purchase_error || undefined}
-                    className="mt-1 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
+                    className="mt-1 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"
                 >
                     Purchased{check.vendor_order_number ? ` · ${check.vendor_order_number}` : ''}{check.purchased_manually ? ' · by you' : ''}{check.purchase_error ? ' (!)' : ''}
                 </span>
                 {delivery && (
                     <span
                         title={delivery.late ? 'Arrives later than 8 days after purchase' : undefined}
-                        className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${delivery.late
+                        className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${delivery.late
                             ? 'bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200'
                             : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'}`}
                     >
@@ -90,21 +90,21 @@ export function PurchaseCheckBadge({ check }) {
     }
     if (check.purchase_status === 'failed') {
         return (
-            <span title={check.purchase_error} className="mt-1 inline-block rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:bg-rose-900/30 dark:text-rose-300">
+            <span title={check.purchase_error} className="mt-1 inline-block rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-900/30 dark:text-rose-300">
                 Purchase failed
             </span>
         );
     }
     if (check.status === 'checking') {
         return (
-            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
+            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
                 <Loader2 className="h-3 w-3 animate-spin" /> Checking
             </span>
         );
     }
     if (check.status === 'buyable') {
         return (
-            <span className="mt-1 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+            <span className="mt-1 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
                 Ready to buy · {money(check.earning_cents)}
             </span>
         );
@@ -114,7 +114,7 @@ export function PurchaseCheckBadge({ check }) {
     return (
         <span
             title={(check.reasons || []).join('\n')}
-            className="mt-1 inline-block rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"
+            className="mt-1 inline-block rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"
         >
             {short}{(check.reasons || []).length > 1 ? ` +${check.reasons.length - 1}` : ''}
         </span>
@@ -176,12 +176,12 @@ export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey',
         if (reasons.length > 1) detail.push(`+${reasons.length - 1} more`);
     }
     return (
-        <div className="min-w-0 space-y-1">
-            <span title={title} className={`${PILL} max-w-full ${PILL_TONE[tone]}`}>
-                <span className="truncate">{pill}</span>
+        <div className="min-w-0 space-y-0.5 leading-5">
+            <span title={title || (typeof pill === 'string' ? pill : undefined)} className={`${PILL} max-w-full align-middle ${PILL_TONE[tone]}`}>
+                <span className="truncate [&>svg]:mr-1 [&>svg]:inline">{pill}</span>
             </span>
             {(check || extra) && (
-                <p className="text-xs leading-snug text-slate-500 dark:text-slate-400">
+                <p title={[check && statusLabel, ...detail].filter(Boolean).join(' · ')} className="truncate text-xs leading-snug text-slate-500 dark:text-slate-400">
                     {check && <span className={closed ? 'font-medium text-rose-600 dark:text-rose-400' : ''}>{statusLabel}</span>}
                     {detail.map((d, i) => (
                         <span key={i} className={late && i === detail.length - 1 ? 'text-amber-600 dark:text-amber-400' : ''}>
@@ -214,7 +214,7 @@ function VendorOrderNumberEdit({ check, onSave, saving }) {
             <button
                 type="button"
                 onClick={() => { setValue(check.vendor_order_number || ''); setOpen(true); }}
-                className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-normal text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300"
+                className="mt-1 inline-flex items-center gap-0.5 text-xs font-normal text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300"
                 title="Change the vendor order number"
             >
                 <Pencil className="h-3 w-3" /> Edit vendor order number
@@ -228,7 +228,7 @@ function VendorOrderNumberEdit({ check, onSave, saving }) {
     };
     return (
         <form onSubmit={save} className="mt-2 flex flex-wrap items-center gap-2">
-            <label className="text-[11px] font-medium text-emerald-900 dark:text-emerald-100" htmlFor={`von-${check.order_id || ''}`}>
+            <label className="text-xs font-medium text-emerald-900 dark:text-emerald-100" htmlFor={`von-${check.order_id || ''}`}>
                 Vendor order number
             </label>
             <input
@@ -364,7 +364,7 @@ function MarkPurchasedForm({ onSave, onCancel, saving }) {
                 {saving ? 'Saving…' : 'Save as purchased'}
             </button>
             <button type="button" onClick={onCancel} className="text-xs text-slate-600 dark:text-slate-300">Cancel</button>
-            <p className="w-full text-[11px] text-emerald-800 dark:text-emerald-200">
+            <p className="w-full text-xs text-emerald-800 dark:text-emerald-200">
                 The order is saved as purchased by you and the order bot will not buy it. Tracking can then be read or entered.
             </p>
         </form>
@@ -471,8 +471,8 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                             Click Process to buy it on the worker laptop.
                         </p>
                     )}
-                    <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-700">
-                        <table className="min-w-full text-xs">
+                    <div className="@container/check rounded-md border border-slate-200 dark:border-slate-700">
+                        <table className="w-full text-xs @max-[42rem]/check:[&_thead]:hidden @max-[42rem]/check:[&_tr]:grid @max-[42rem]/check:[&_tr]:grid-cols-2 @max-[42rem]/check:[&_td]:text-left @max-[42rem]/check:[&_td]:before:block @max-[42rem]/check:[&_td]:before:font-sans @max-[42rem]/check:[&_td]:before:text-slate-500 @max-[42rem]/check:[&_td]:before:content-[attr(data-label)] dark:@max-[42rem]/check:[&_td]:before:text-slate-400">
                             <thead className="bg-white text-left text-slate-500 dark:bg-slate-900 dark:text-slate-400">
                                 <tr>
                                     <th className="px-2.5 py-2 font-semibold">Marketplace SKU</th>
@@ -490,35 +490,35 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                                     const res = LINE_RESULT[ln.result] || { label: ln.result, cls: '' };
                                     return (
                                         <tr key={`${ln.sku}-${i}`} className="align-top">
-                                            <td className="px-2.5 py-2 font-mono text-[11px] text-slate-700 dark:text-slate-300">{ln.sku}</td>
-                                            <td className="px-2.5 py-2 text-slate-700 dark:text-slate-300">
+                                            <td data-label="Marketplace SKU" className="px-2.5 py-2 font-mono text-xs text-slate-700 dark:text-slate-300">{ln.sku}</td>
+                                            <td data-label="Vendor / Vendor ID" className="px-2.5 py-2 text-slate-700 dark:text-slate-300">
                                                 {ln.vendor_name || ln.vendor_code || '—'}
-                                                {ln.vendor_id && <span className="block font-mono text-[11px] text-slate-500">{ln.vendor_id}</span>}
+                                                {ln.vendor_id && <span className="block font-mono text-xs text-slate-500 dark:text-slate-400">{ln.vendor_id}</span>}
                                                 {ln.vendor_url && (
                                                     <a href={ln.vendor_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent-600 hover:underline">
                                                         <ExternalLink className="h-3 w-3" /> Vendor page
                                                     </a>
                                                 )}
                                             </td>
-                                            <td className="px-2.5 py-2 text-right tabular-nums">{ln.quantity}</td>
-                                            <td className="px-2.5 py-2 text-right tabular-nums">
+                                            <td data-label="Qty" className="px-2.5 py-2 text-right tabular-nums">{ln.quantity}</td>
+                                            <td data-label="Vendor price" className="px-2.5 py-2 text-right tabular-nums">
                                                 {money(ln.vendor_price_cents)}
-                                                {ln.price_source === 'feed' && <span className="block text-[10px] text-slate-500">feed</span>}
+                                                {ln.price_source === 'feed' && <span className="block text-xs text-slate-500 dark:text-slate-400">feed</span>}
                                             </td>
-                                            <td className="px-2.5 py-2 text-right tabular-nums">{ln.vendor_stock ?? '—'}</td>
-                                            <td className="px-2.5 py-2 text-right tabular-nums">{money(ln.cost_cents)}</td>
-                                            <td className="px-2.5 py-2 text-right tabular-nums" title={ln.shipping_text || undefined}>
+                                            <td data-label="Stock" className="px-2.5 py-2 text-right tabular-nums">{ln.vendor_stock ?? '—'}</td>
+                                            <td data-label="Cost" className="px-2.5 py-2 text-right tabular-nums">{money(ln.cost_cents)}</td>
+                                            <td data-label="Shipping" className="px-2.5 py-2 text-right tabular-nums" title={ln.shipping_text || undefined}>
                                                 {ln.shipping_cents == null ? '—' : ln.shipping_cents === 0 ? 'Free' : money(ln.shipping_cents)}
-                                                {ln.postcode && <span className="block text-[10px] text-slate-500">to {ln.postcode}</span>}
+                                                {ln.postcode && <span className="block text-xs text-slate-500 dark:text-slate-400">to {ln.postcode}</span>}
                                                 {SHIPPING_SOURCE[ln.shipping_source] && (
-                                                    <span className="block text-[10px] text-slate-500">{SHIPPING_SOURCE[ln.shipping_source]}</span>
+                                                    <span className="block text-xs text-slate-500 dark:text-slate-400">{SHIPPING_SOURCE[ln.shipping_source]}</span>
                                                 )}
                                             </td>
-                                            <td className={`px-2.5 py-2 ${res.cls}`}>
+                                            <td data-label="Result" className={`px-2.5 py-2 ${res.cls}`}>
                                                 <span className="font-medium">{res.label}</span>
-                                                {ln.message && ln.result !== 'ok' && <span className="block text-[11px] opacity-80">{ln.message}</span>}
+                                                {ln.message && ln.result !== 'ok' && <span className="block text-xs opacity-80">{ln.message}</span>}
                                                 {lines.length > 1 && ln.vendor_order_number && (
-                                                    <span className="block font-mono text-[11px] text-slate-500">Order {ln.vendor_order_number}</span>
+                                                    <span className="block font-mono text-xs text-slate-500 dark:text-slate-400">Order {ln.vendor_order_number}</span>
                                                 )}
                                             </td>
                                         </tr>
@@ -548,7 +548,7 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                         />
                     </dl>
                     {check.checked_at && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
                             Checked {new Date(check.checked_at).toLocaleString()}
                         </p>
                     )}

@@ -50,8 +50,8 @@ const ETSY_SIZE_FIELDS = [
     ['package_height', 'Height (in)'],
 ];
 
-const MENU_BTN = 'inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-card transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:shadow-none dark:hover:bg-slate-700';
-const PRIMARY_BTN = 'inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-accent-600 px-2.5 text-xs font-medium text-white shadow-card transition hover:bg-accent-700 disabled:opacity-50';
+const MENU_BTN = 'inline-flex h-8 min-w-0 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-1 text-xs font-medium text-slate-800 shadow-card transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:shadow-none dark:hover:bg-slate-700';
+const PRIMARY_BTN = 'inline-flex h-8 min-w-0 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-accent-600 px-1 text-xs font-medium text-white shadow-card transition hover:bg-accent-700 disabled:opacity-50';
 
 function canBuildListings(job) {
     return job.mode === 'product'
@@ -112,13 +112,14 @@ function rulesPayload(form) {
     };
 }
 
-const RULE_INPUT = 'w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900 outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100';
+const RULE_INPUT = 'w-full min-w-0 rounded-lg border border-slate-200 bg-white px-1.5 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none py-2 text-sm text-slate-900 outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100';
 
 function RuleRow({ label, hint, value, onChange }) {
     return (
-        <div className="grid grid-cols-[4.25rem_minmax(0,1fr)_6.5rem] items-center gap-2">
-            <span className="text-sm text-slate-700 dark:text-slate-300" title={hint}>{label}</span>
+        <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-1.5 @min-[19.5rem]/rules:grid-cols-[3.5rem_minmax(0,1fr)_5.5rem]">
+            <span className="col-span-full text-sm text-slate-700 dark:text-slate-300 @min-[19.5rem]/rules:col-span-1" title={hint}>{label}</span>
             <Select
+                className="min-w-0 [&_button]:gap-1 [&_button]:px-2 [&_button]:text-[13px]"
                 aria-label={`${label} rule`}
                 value={value.op}
                 onChange={(e) => onChange({ ...value, op: e.target.value })}
@@ -441,8 +442,8 @@ export default function Scraping() {
     ));
     const sectionTitle = (n, text, right = null) => (
         <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-200">{n}</span>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent-50 text-xs text-accent-700 dark:bg-accent-900/40 dark:text-accent-300">{n}</span>
                 {text}
             </h3>
             {right}
@@ -452,26 +453,26 @@ export default function Scraping() {
     const linkBtn = 'text-xs font-medium text-accent-600 hover:underline dark:text-accent-400';
 
     return (
-        <div className="flex w-full min-w-0 flex-col gap-6">
+        <div className="@container/page flex w-full min-w-0 flex-col gap-5">
             <PageHeader
                 title="Scraping"
-                description="Upload category or product links for Amazon and eBay. Rules and duplicate removal run before the result file is written."
+                description="Upload Amazon or eBay links. Rules and duplicate removal run before export."
                 actions={jobs.length > 0 ? (
-                    <Button type="button" size="sm" variant="secondary" onClick={() => setClearOpen(true)}>
+                    <Button type="button" size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => setClearOpen(true)}>
                         New data
                     </Button>
                 ) : null}
             />
 
-            <div className="grid items-start gap-5 min-[1440px]:grid-cols-[360px_minmax(0,1fr)]">
-                <form onSubmit={onSubmit} className="rounded-xl border border-slate-200 bg-white shadow-card min-[1440px]:sticky min-[1440px]:top-20 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
+            <div className="grid grid-cols-1 items-start gap-5 @min-[80rem]/page:grid-cols-[23.75rem_minmax(0,1fr)]">
+                <form onSubmit={onSubmit} className="@container/form min-w-0 wrap-anywhere rounded-xl border border-slate-200 bg-white shadow-card @min-[80rem]/page:sticky @min-[80rem]/page:top-20 @min-[80rem]/page:max-h-[calc(100dvh-6rem)] @min-[80rem]/page:overflow-y-auto dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 dark:border-slate-800">
                         <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">New scrape</h2>
                         <span className="text-xs text-slate-500 dark:text-slate-400">US and AU use separate workers</span>
                     </div>
 
-                    <div className="grid md:grid-cols-2 min-[1440px]:grid-cols-1">
-                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800 md:border-r min-[1440px]:border-r-0">
+                    <div className="grid grid-cols-1 @min-[43rem]/form:grid-cols-2">
+                    <div className="border-b border-slate-100 min-w-0 px-4 py-4 dark:border-slate-800 @min-[43rem]/form:border-r">
                         {sectionTitle(1, 'What to scrape')}
                         <div className="space-y-3">
                             <Select
@@ -514,7 +515,7 @@ export default function Scraping() {
                         </div>
                     </div>
 
-                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                    <div className="border-b border-slate-100 min-w-0 px-4 py-4 dark:border-slate-800">
                         {sectionTitle(2, 'File', (
                             <button
                                 type="button"
@@ -532,7 +533,8 @@ export default function Scraping() {
                             accept=".csv,.xlsx,.xls"
                             multiple
                             onChange={(e) => setFiles(Array.from(e.target.files || []))}
-                            prompt="Drag files here, or click to browse"
+                            className="[&_.truncate]:whitespace-normal [&_.truncate]:wrap-anywhere"
+                            prompt="Drop files or browse"
                         />
                         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                             {mode === 'category'
@@ -542,18 +544,18 @@ export default function Scraping() {
                         </p>
                     </div>
 
-                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800 md:border-r min-[1440px]:border-r-0">
+                    <div className="border-b border-slate-100 min-w-0 px-4 py-4 dark:border-slate-800 @min-[43rem]/form:border-r">
                         {sectionTitle(3, 'Rules', <Badge variant={rulesOn ? 'accent' : 'default'}>{rulesOn ? `${rulesOn} on` : 'Off'}</Badge>)}
                         <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
                             A product must pass every rule. Duplicates are always removed.
                         </p>
-                        <div className="space-y-2">
+                        <div className="@container/rules space-y-2">
                             <RuleRow label="Rating" hint="Example: under 3.5" value={rating} onChange={setRating} />
                             <RuleRow label="Reviews" hint="Example: under 10" value={reviews} onChange={setReviews} />
                             <RuleRow label="Price" hint="Highest price is “over”" value={price} onChange={setPrice} />
                         </div>
                         <label className="mt-3 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                            Want this category <span className="font-normal text-slate-400">(optional)</span>
+                            Want this category <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
                             <input
                                 value={wantCategories}
                                 onChange={(e) => setWantCategories(e.target.value)}
@@ -564,7 +566,7 @@ export default function Scraping() {
                         </label>
                     </div>
 
-                    <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+                    <div className="border-b border-slate-100 min-w-0 px-4 py-4 dark:border-slate-800">
                         {sectionTitle(4, 'Columns', (
                             <span className="text-xs text-slate-400">
                                 <button type="button" className={linkBtn} onClick={() => setColumns(defaultColumns)}>Essentials</button>
@@ -597,7 +599,7 @@ export default function Scraping() {
 
                     </div>
 
-                    <div className="px-5 py-4">
+                    <div className="min-w-0 px-4 py-4">
                         {/* Developer-only switch: hidden on the live site. */}
                         {import.meta.env.DEV && (
                             <label className="mb-3 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
@@ -619,7 +621,7 @@ export default function Scraping() {
                     </div>
                 </form>
 
-                <section className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+                <section className="@container/jobs min-w-0 rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
                         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter jobs">
                             {[['all', 'All'], ['running', 'Running'], ['done', 'Done'], ['failed', 'Failed or stopped']].map(([key, label]) => (
@@ -631,16 +633,16 @@ export default function Scraping() {
                                     onClick={() => setJobTab(key)}
                                     className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
                                         jobTab === key
-                                            ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
+                                            ? 'bg-accent-50 text-accent-700 dark:bg-accent-900/40 dark:text-accent-300'
                                             : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                                     }`}
                                 >
                                     {label}
-                                    <span className="rounded-full bg-slate-100 px-1.5 text-[11px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">{jobCounts[key]}</span>
+                                    <span className="rounded-full bg-slate-100 px-1.5 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-300">{jobCounts[key]}</span>
                                 </button>
                             ))}
                         </div>
-                        <span className="text-xs text-slate-400">Running first, then newest</span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">Running first, then newest</span>
                     </div>
                     {shownJobs.length === 0 ? (
                         <EmptyState
@@ -649,23 +651,23 @@ export default function Scraping() {
                             description={jobs.length === 0 ? 'Upload a template, set rules, and start. The result file lists only the products that passed.' : 'Choose another tab to see the other jobs.'}
                         />
                     ) : (
-                        <div className="overflow-x-auto">
-                            <table className="w-full min-w-[820px] table-fixed text-left text-sm">
-                                <colgroup>
+                        <div>
+                            <table className="w-full table-fixed text-left text-sm @max-[43rem]/jobs:block">
+                                <colgroup className="@max-[43rem]/jobs:hidden">
                                     <col />
-                                    <col className="w-28" />
-                                    <col className="w-40" />
-                                    <col className="w-[25.5rem]" />
+                                    <col className="w-[6.5rem]" />
+                                    <col className="w-48" />
+                                    <col className="w-48 @min-[50rem]/jobs:w-[18rem] @min-[55rem]/jobs:w-[22rem] @min-[60rem]/jobs:w-[26rem]" />
                                 </colgroup>
-                                <thead className="bg-slate-50 text-xs font-medium text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                                <thead className="@max-[43rem]/jobs:hidden bg-slate-50 text-xs font-medium text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
                                     <tr>
-                                        <th className="px-4 py-2.5 font-medium">Job</th>
-                                        <th className="px-3 py-2.5 font-medium">Status</th>
-                                        <th className="px-3 py-2.5 font-medium">Results</th>
+                                        <th className="px-2 py-2.5 font-medium @min-[58rem]/jobs:px-3">Job</th>
+                                        <th className="px-2 py-2.5 font-medium">Status</th>
+                                        <th className="px-2 py-2.5 font-medium">Results</th>
                                         <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody className="@max-[43rem]/jobs:block">
                                     {shownJobs.map((job) => {
                                         const stats = job.stats || {};
                                         const hasResults = job.status === 'succeeded' || job.status === 'cancelled' || Number(stats.kept) > 0;
@@ -701,35 +703,35 @@ export default function Scraping() {
                                             const summary = exportSummary(label, item);
                                             return summary ? { key: value, text: summary } : null;
                                         }).filter(Boolean);
+                                        const jobTitle = `${job.marketplace_label} · ${job.mode_label}`;
+                                        const metadata = [
+                                            job.original_filename || 'Upload',
+                                            job.zip_code && `zip ${job.zip_code}`,
+                                            job.queue_name,
+                                            job.use_sample && 'sample pages',
+                                        ].filter(Boolean).join(' · ');
                                         const errOpen = openErrors.has(job.id);
                                         return (
-                                            <tr key={job.id} className="border-t border-slate-100 align-top transition-colors hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-800/30">
-                                                <td className="px-4 py-3">
-                                                    <p className="truncate font-semibold text-slate-900 dark:text-slate-100">{job.marketplace_label} · {job.mode_label}</p>
-                                                    <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400" title={job.original_filename || ''}>
-                                                        {job.original_filename || 'Upload'}
-                                                        {job.zip_code ? ` · zip ${job.zip_code}` : ''}
-                                                        {job.queue_name ? ` · ${job.queue_name}` : ''}
-                                                        {job.use_sample ? ' · sample pages' : ''}
-                                                    </p>
+                                            <tr key={job.id} className="border-t border-slate-100 align-middle transition-colors hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-800/30 @min-[43rem]/jobs:h-[7.5rem] @max-[43rem]/jobs:grid @max-[43rem]/jobs:grid-cols-[minmax(0,1fr)_11.25rem]">
+                                                <td className="min-w-0 wrap-anywhere px-2 py-2 @min-[58rem]/jobs:px-3 @max-[43rem]/jobs:col-span-full">
+                                                    <p className="font-semibold text-slate-900 dark:text-slate-100 @max-[58rem]/jobs:text-[13px]">{jobTitle}</p>
+                                                    <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400" title={metadata}>{metadata}</p>
                                                     {job.error_message && (
-                                                        <div className={`mt-2 flex items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-xs ${job.status === 'cancelled'
+                                                        <div className={`mt-1 flex items-baseline gap-2 rounded-lg px-2 py-0.5 text-xs ${job.status === 'cancelled'
                                                             ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                                                             : 'bg-rose-50 text-rose-700 dark:bg-rose-900/20 dark:text-rose-300'}`}>
                                                             <span className={`min-w-0 flex-1 ${errOpen ? 'break-all' : 'truncate'}`} title={errOpen ? undefined : job.error_message}>{job.error_message}</span>
-                                                            {job.error_message.length > 70 && (
-                                                                <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => toggleError(job.id)}>
-                                                                    {errOpen ? 'Hide' : 'Show'}
-                                                                </button>
-                                                            )}
+                                                            <button type="button" aria-expanded={errOpen} className="shrink-0 font-medium hover:underline" onClick={() => toggleError(job.id)}>
+                                                                {errOpen ? 'Hide' : 'Show'}
+                                                            </button>
                                                         </div>
                                                     )}
-                                                    {stats.warning && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{stats.warning}</p>}
+                                                    {stats.warning && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">{stats.warning}</p>}
                                                     {notes.map((n) => (
-                                                        <p key={n.key} className={`mt-1.5 text-xs ${n.bad ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>{n.text}</p>
+                                                        <p key={n.key} title={n.text} className={`mt-0.5 text-xs @min-[43rem]/jobs:truncate ${n.bad ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>{n.text}</p>
                                                     ))}
                                                 </td>
-                                                <td className="px-3 py-3">
+                                                <td className="px-2 py-2 @max-[43rem]/jobs:pl-3">
                                                     <Badge variant={STATUS_VARIANT[job.status] || 'default'}>{job.status}</Badge>
                                                     {job.status === 'queued' && job.queue_position > 0 && (
                                                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -737,17 +739,17 @@ export default function Scraping() {
                                                         </p>
                                                     )}
                                                 </td>
-                                                <td className="px-3 py-3 tabular-nums">
+                                                <td className="px-2 py-2 whitespace-nowrap tabular-nums">
                                                     {stats.kept == null && stats.input_rows == null ? (
                                                         <span className="text-slate-400">—</span>
                                                     ) : (
                                                         <>
                                                             <p>
-                                                                <span className="text-[15px] font-semibold text-slate-900 dark:text-slate-100">{Number(stats.kept ?? 0).toLocaleString()}</span>
+                                                                <span className="text-base font-semibold text-slate-900 dark:text-slate-100">{Number(stats.kept ?? 0).toLocaleString()}</span>
                                                                 <span className="ml-1 text-xs text-slate-500 dark:text-slate-400">in the file</span>
                                                             </p>
-                                                            <div className="mt-0.5 space-y-px text-xs leading-snug text-slate-500 dark:text-slate-400">
-                                                                <p>of {Number(stats.input_rows ?? 0).toLocaleString()} uploaded</p>
+                                                            <div className="mt-0.5 text-xs leading-4 text-slate-500 dark:text-slate-400">
+                                                                {Number(stats.input_rows) > 0 && <p>of {Number(stats.input_rows).toLocaleString()} uploaded</p>}
                                                                 {Number(stats.duplicates_removed) > 0 && <p>{Number(stats.duplicates_removed).toLocaleString()} duplicates removed</p>}
                                                                 {Number(stats.removed_by_rules) > 0 && <p>{Number(stats.removed_by_rules).toLocaleString()} removed by rules</p>}
                                                                 {Number(stats.missed) > 0 && (
@@ -757,35 +759,38 @@ export default function Scraping() {
                                                         </>
                                                     )}
                                                 </td>
-                                                <td className="px-4 py-3">
-                                                    <div className="grid grid-cols-[6.25rem_7rem_9rem_2rem] items-center justify-end gap-1.5">
-                                                        <Link to={`/scraping/${job.id}`} className={`${MENU_BTN} justify-center`} title="View products">
+                                                <td className="px-3 py-2 @max-[43rem]/jobs:col-span-full">
+                                                    <div className="grid grid-cols-[2rem_2.75rem_3rem_2rem] items-center justify-end gap-1 @max-[43rem]/jobs:grid-cols-[4rem_2.75rem_6.75rem_2rem] @min-[50rem]/jobs:grid-cols-[4rem_2.75rem_6.75rem_2rem] @min-[55rem]/jobs:grid-cols-[4rem_7rem_6.75rem_2rem] @min-[60rem]/jobs:grid-cols-[7.75rem_7rem_6.75rem_2rem]">
+                                                        <Link to={`/scraping/${job.id}`} className={MENU_BTN} title="View products" aria-label="View products">
                                                             <Table2 className="h-3.5 w-3.5" />
-                                                            View
+                                                            <span className="hidden @max-[43rem]/jobs:inline @min-[50rem]/jobs:inline">View<span className="hidden @min-[60rem]/jobs:inline"> products</span></span>
                                                         </Link>
                                                         {downloads.length > 0 ? (
                                                             <DropdownMenu
                                                                 items={downloads}
+                                                                title="Download" aria-label="Download"
                                                                 minWidth={170}
-                                                                triggerClassName={`${MENU_BTN} w-full justify-center`}
-                                                                trigger={<><Download className="h-3.5 w-3.5" />Download<ChevronDown className="h-3.5 w-3.5 opacity-70" /></>}
+                                                                triggerClassName={`${MENU_BTN} w-full`}
+                                                                trigger={<><Download className="h-3.5 w-3.5" /><span className="hidden @min-[55rem]/jobs:inline">Download</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></>}
                                                             />
                                                         ) : <span />}
                                                         {live ? (
-                                                            <button type="button" className={`${MENU_BTN} justify-center`} disabled={stoppingId === job.id} onClick={() => onStop(job)}>
+                                                            <button type="button" className={MENU_BTN} title="Stop" aria-label="Stop" disabled={stoppingId === job.id} onClick={() => onStop(job)}>
                                                                 {stoppingId === job.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
-                                                                Stop
+                                                                <span className="hidden @max-[43rem]/jobs:inline @min-[50rem]/jobs:inline">Stop</span>
                                                             </button>
                                                         ) : nextSteps.length === 1 ? (
-                                                            <button type="button" className={`${PRIMARY_BTN} justify-center`} disabled={nextSteps[0].disabled} onClick={nextSteps[0].onClick} title={nextSteps[0].label}>
-                                                                <span className="truncate">{nextSteps[0].label}</span>
+                                                            <button type="button" className={PRIMARY_BTN} aria-label={nextSteps[0].label} disabled={nextSteps[0].disabled} onClick={nextSteps[0].onClick} title={nextSteps[0].label}>
+                                                                <Play className="h-3.5 w-3.5 @max-[43rem]/jobs:hidden @min-[50rem]/jobs:hidden" />
+                                                                <span className="hidden @max-[43rem]/jobs:inline @min-[50rem]/jobs:inline">{nextSteps[0].label}</span>
                                                             </button>
                                                         ) : nextSteps.length > 1 ? (
                                                             <DropdownMenu
                                                                 items={nextSteps}
+                                                                title="Next step" aria-label="Next step"
                                                                 minWidth={220}
-                                                                triggerClassName={`${PRIMARY_BTN} w-full justify-center`}
-                                                                trigger={<>Next step<ChevronDown className="h-3.5 w-3.5 opacity-80" /></>}
+                                                                triggerClassName={`${PRIMARY_BTN} w-full`}
+                                                                trigger={<><Play className="h-3.5 w-3.5 @max-[43rem]/jobs:hidden @min-[50rem]/jobs:hidden" /><span className="hidden @max-[43rem]/jobs:inline @min-[50rem]/jobs:inline">Next step</span><ChevronDown className="h-3.5 w-3.5 opacity-80" /></>}
                                                             />
                                                         ) : <span />}
                                                         <button

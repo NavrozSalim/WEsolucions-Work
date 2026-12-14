@@ -335,7 +335,7 @@ function DashboardLayoutInner() {
                     </div>
                 </header>
 
-                <main className="overflow-x-hidden p-3 sm:p-5 lg:p-8">
+                <main className={`p-3 sm:p-5 lg:p-8 ${location.pathname === '/scraping' ? 'overflow-x-clip' : 'overflow-x-hidden'}`}>
                     <AppErrorBoundary key={location.pathname}>
                         <Outlet />
                     </AppErrorBoundary>
