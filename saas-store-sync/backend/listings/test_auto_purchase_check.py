@@ -483,6 +483,18 @@ class RefusedPageRetryTests(PurchaseCheckTests):
         check_order(self._order_a())
         self.assertEqual(mock_live.call_count, 1)
 
+    @mock.patch(LIVE)
+    def test_a_dead_proxy_is_tried_again(self, mock_live):
+        dead = {
+            'error_code': 'connection_error',
+            'error_message': "ProxyError('Unable to connect to proxy', ConnectTimeoutError(...))",
+            'source': 'live',
+        }
+        mock_live.side_effect = [dead, live('20.99', 5)]
+        check = check_order(self._order_a())
+        self.assertEqual(check.status, 'buyable')
+        self.assertEqual(mock_live.call_count, 2)
+
     @mock.patch(LIVE, return_value={'error_code': 'not_found', 'error_message': 'gone', 'source': 'live'})
     def test_a_missing_item_is_not_retried(self, mock_live):
         check = check_order(self._order_a(), retry_round=0)

@@ -298,7 +298,11 @@ def retry_delay_sec() -> int:
 
 
 # A scrape that says one of these did not see the page; asking again can work.
-_TRANSIENT_WORDS = ('block', 'captcha', 'challenge', 'timeout', 'timed_out', 'proxy', 'exception')
+# A dead or slow proxy shows up as connection_error / request_error / max_retries.
+_TRANSIENT_WORDS = (
+    'block', 'captcha', 'challenge', 'timeout', 'timed_out', 'proxy', 'exception',
+    'connection', 'request_error', 'max_retries',
+)
 
 
 def is_transient_failure(got: dict) -> bool:
