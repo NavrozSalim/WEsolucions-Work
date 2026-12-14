@@ -2393,9 +2393,6 @@ export default function Orders() {
                                     >
                                         <ShoppingCart className="mr-1.5 h-4 w-4" />
                                         {processingAll ? 'Sending…' : 'Process all ready'}
-                                        {!processingAll && (
-                                            <span className="ml-2 rounded-full bg-white/20 px-1.5 text-xs font-semibold tabular-nums">{readyShown.length}</span>
-                                        )}
                                     </Button>
                                     <Button
                                         variant="primary"
