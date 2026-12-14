@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, Redo2, RotateCcw, Undo2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import {
+    AlertCircle, AlertTriangle, BadgePercent, Ban, CheckCircle2, Filter, Loader2, Redo2, RefreshCw, RotateCcw,
+    ShoppingCart, Square, Truck, Undo2, UploadCloud, X,
+} from 'lucide-react';
 
 // Orders Sheet: the orders on this page as a spreadsheet. Type, paste (from Excel or Google
 // Sheets), clear, undo; every change saves at once. Customer, address and notes edits are kept
@@ -66,6 +70,127 @@ export const SHEET_COLUMNS = [
     },
     { key: 'notes', label: 'Notes', w: 220, get: (o) => d(o).notes || '', edit: () => true },
 ];
+
+// ---- Processing columns (after Notes): the same buttons as the Table view, one column each ----
+const ICONS = { refresh: RefreshCw, cart: ShoppingCart, stop: Square, alert: AlertTriangle, check: CheckCircle2, truck: Truck, upload: UploadCloud, refund: BadgePercent, ban: Ban };
+const TONES = {
+    primary: 'bg-emerald-600 text-white hover:bg-emerald-700',
+    warn: 'bg-amber-500 text-white hover:bg-amber-600',
+    danger: 'bg-rose-600 text-white hover:bg-rose-700',
+    dangerOutline: 'border border-rose-300 bg-white text-rose-600 hover:bg-rose-50 dark:border-rose-800 dark:bg-slate-800 dark:text-rose-400 dark:hover:bg-rose-950',
+    secondary: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700',
+    done: 'text-emerald-600 dark:text-emerald-400',
+};
+const locked = (o) => ['queued', 'purchasing', 'purchased'].includes(o.purchase_check?.purchase_status);
+const uploadDone = (row) => ['manual', 'verified', 'already'].includes(row?.upload_status);
+const shipTerminal = (o) => ['cancelled', 'refunded', 'shipping_complete'].includes(o.status);
+const noop = () => '';
+
+/** ``spec(o, a)`` says what the button looks like for one order (or null: nothing to press). */
+const ACTION_COLUMNS = [
+    {
+        key: 'a_recheck', label: 'Recheck', w: 96, buy: true,
+        spec: (o, a) => {
+            if (o.is_history || locked(o)) return null;
+            const checking = o.purchase_check?.status === 'checking';
+            return {
+                label: checking ? 'Checking…' : 'Recheck', icon: 'refresh', busy: a.busy.recheckingId === o.id || checking,
+                title: 'Find the catalog mapping again and re-read the vendor price and stock', run: () => a.recheck(o),
+            };
+        },
+    },
+    {
+        key: 'a_buy', label: 'Process', w: 100, buy: true,
+        spec: (o, a) => {
+            const pc = o.purchase_check;
+            if (o.is_history || !pc) return null;
+            if (pc.purchase_status === 'queued' || pc.purchase_status === 'purchasing') {
+                return { label: 'Stop', tone: 'danger', icon: 'stop', busy: a.busy.stoppingId === o.id, title: 'Stop buying this order', run: () => a.stop(o) };
+            }
+            if (pc.purchase_status === 'purchased') return { label: 'Bought', tone: 'done', icon: 'check', disabled: true, title: 'Already purchased' };
+            if (pc.status === 'buyable') {
+                return { label: 'Process', tone: 'primary', icon: 'cart', busy: a.busy.processingId === o.id, title: "Buy this order from the store's vendor on the worker laptop", run: () => a.process(o) };
+            }
+            if (pc.can_force) {
+                return { label: 'Force', tone: 'warn', icon: 'alert', busy: a.busy.processingId === o.id, title: 'Buy this order even though it makes a loss', run: () => a.force(o) };
+            }
+            return null;
+        },
+    },
+    {
+        key: 'a_mark', label: 'Mark bought', w: 116, buy: true, typed: true,
+        spec: (o, a) => (o.is_history || locked(o) || ['cancelled', 'refunded'].includes(o.status) ? null : {
+            label: 'Mark bought', icon: 'check', busy: a.busy.markingPurchasedId === o.id,
+            title: 'You bought this order yourself: enter the vendor order number',
+        }),
+    },
+    {
+        key: 'a_orderid', label: 'Find order ID', w: 108, buy: true,
+        spec: (o, a) => (o.purchase_check?.can_recheck_order_id ? {
+            label: 'Find ID', icon: 'refresh', busy: a.busy.recheckingOrderIdId === o.id,
+            title: "The laptop finds this order's number in the vendor's order list", run: () => a.recheckOrderId(o),
+        } : null),
+    },
+    {
+        key: 'a_track', label: 'Get tracking', w: 112, buy: true,
+        spec: (o, a) => {
+            const t = o.tracking;
+            if (!t) return null;
+            if (t.pending || a.busy.gettingTrackingId === o.id) return { label: 'Getting…', busy: true, disabled: true, title: t.note || '' };
+            return t.can_get ? { label: 'Get tracking', icon: 'truck', title: 'The Tracking Bot reads the tracking now', run: () => a.getTracking(o) } : null;
+        },
+    },
+    {
+        key: 'a_upload', label: 'Upload tracking', w: 118, buy: true,
+        spec: (o, a) => {
+            const row = currentTracking(o);
+            if (!row || uploadDone(row)) return null;
+            if (row.upload_pending || a.busy.uploadingTrackingId === row.id) return { label: 'Uploading…', busy: true, disabled: true };
+            return row.can_upload ? { label: 'Upload', icon: 'upload', title: `Upload this number to ${o.tracking.upload_to}`, run: () => a.uploadTracking(o, row) } : null;
+        },
+    },
+    {
+        key: 'a_uploaded', label: 'Uploaded', w: 82, buy: true, tick: true,
+        spec: (o, a) => {
+            const row = currentTracking(o);
+            if (!row || !row.can_mark_uploaded) return null;
+            const done = uploadDone(row);
+            return { checked: done, busy: a.busy.markingUploadedId === row.id, title: 'Tick once the tracking is on the marketplace', run: () => a.markUploaded(o, row, !done) };
+        },
+    },
+    {
+        key: 'a_ship', label: 'Ship', w: 80, market: true,
+        spec: (o, a) => (a.isFile(o) ? null : { label: 'Ship', icon: 'truck', disabled: shipTerminal(o), title: 'Submit shipping / tracking to the marketplace', run: () => a.ship(o) }),
+    },
+    {
+        key: 'a_complete', label: 'Ship complete', w: 100, market: true,
+        spec: (o, a) => (a.isFile(o) || o.shipping_status !== 'submitted' ? null : {
+            label: 'Complete', icon: 'check', busy: a.busy.completingId === o.id, title: 'Mark shipping complete', run: () => a.complete(o),
+        }),
+    },
+    {
+        key: 'a_refund', label: 'Refund', w: 96, market: true, refund: true,
+        spec: (o, a) => (a.isFile(o) || ['cancelled', 'refunded'].includes(o.status) ? null : { label: 'Refund…', icon: 'refund', title: 'Partial refund', run: () => a.refund(o) }),
+    },
+    {
+        key: 'a_cancel', label: 'Cancel', w: 96, market: true, cancel: true,
+        spec: (o, a) => (a.isFile(o) || shipTerminal(o) ? null : { label: 'Cancel…', tone: 'dangerOutline', icon: 'ban', title: 'Cancel this order', run: () => a.cancel(o) }),
+    },
+].map((c) => ({ ...c, action: true, get: noop }));
+
+/** Which processing columns this store / page uses. */
+function actionColumnsFor(a) {
+    if (!a) return [];
+    return ACTION_COLUMNS.filter((c) => (c.buy ? a.autoBuy : a.marketShip && (!c.refund || a.canRefund) && (!c.cancel || a.canCancel)));
+}
+
+/** A cell's text for filters (the Status column's text comes from the page). */
+export function sheetCellValue(o, key, statusText) {
+    const col = SHEET_COLUMNS.find((c) => c.key === key);
+    if (!col) return '';
+    return String((key === 'status' ? statusText(o) : col.get(o)) ?? '');
+}
+
 // Cells that cannot be emptied (the server keeps a number once it has one).
 const NOT_CLEARABLE = new Set(['vendor_po', 'tracking']);
 
@@ -95,10 +220,102 @@ function loadWidths() {
     try { return JSON.parse(localStorage.getItem(WIDTHS_KEY) || '{}') || {}; } catch { return {}; }
 }
 
+const BLANK = '(Blank)';
+
+/** Google-Sheets-style filter list for one column: search, tick the values to keep. */
+function ColumnFilter({ col, anchor, options, selected, onChange, onClose }) {
+    const [q, setQ] = useState('');
+    const ref = useRef(null);
+    useEffect(() => {
+        const away = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose(); };
+        const esc = (e) => { if (e.key === 'Escape') onClose(); };
+        document.addEventListener('mousedown', away);
+        document.addEventListener('keydown', esc);
+        window.addEventListener('resize', onClose);
+        return () => {
+            document.removeEventListener('mousedown', away);
+            document.removeEventListener('keydown', esc);
+            window.removeEventListener('resize', onClose);
+        };
+    }, [onClose]);
+    const all = options.map((o) => o.value);
+    const chosen = selected ? new Set(selected) : new Set(all);
+    const shown = options.filter((o) => (o.value || BLANK).toLowerCase().includes(q.trim().toLowerCase()));
+    const commit = (set) => onChange(all.every((v) => set.has(v)) ? undefined : [...set]);
+    const toggle = (v) => { const n = new Set(chosen); if (n.has(v)) n.delete(v); else n.add(v); commit(n); };
+    const setShown = (on) => { const n = new Set(chosen); shown.forEach((o) => (on ? n.add(o.value) : n.delete(o.value))); commit(n); };
+    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 268));
+    return createPortal(
+        <div
+            ref={ref}
+            role="dialog"
+            aria-label={`Filter ${col.label}`}
+            style={{ position: 'fixed', top: anchor.bottom + 4, left, width: 256, zIndex: 60 }}
+            className="rounded-xl border border-slate-200 bg-white p-2 text-xs shadow-dropdown dark:border-slate-700 dark:bg-slate-800"
+        >
+            <input
+                autoFocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={`Search ${col.label.toLowerCase()}…`}
+                aria-label={`Search ${col.label} values`}
+                className="mb-2 w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900 outline-none focus:border-accent-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+            />
+            <div className="mb-1 flex items-center justify-between px-1 text-accent-600 dark:text-accent-400">
+                <button type="button" onClick={() => setShown(true)} className="hover:underline">Select all{q ? ' shown' : ''}</button>
+                <button type="button" onClick={() => setShown(false)} className="hover:underline">Clear{q ? ' shown' : ''}</button>
+            </div>
+            <ul className="max-h-64 overflow-y-auto">
+                {shown.slice(0, 300).map((o) => (
+                    <li key={o.value}>
+                        <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-700">
+                            <input type="checkbox" checked={chosen.has(o.value)} onChange={() => toggle(o.value)} className="h-3.5 w-3.5 shrink-0 accent-accent-600" />
+                            <span className={`min-w-0 flex-1 truncate ${o.value ? 'text-slate-800 dark:text-slate-100' : 'italic text-slate-400'}`}>{o.value || BLANK}</span>
+                            <span className="shrink-0 tabular-nums text-slate-400">{o.count}</span>
+                        </label>
+                    </li>
+                ))}
+                {shown.length === 0 && <li className="px-2 py-3 text-center text-slate-400">No values</li>}
+                {shown.length > 300 && <li className="px-2 py-1.5 text-center text-slate-400">Showing 300 of {shown.length}: search to narrow</li>}
+            </ul>
+            <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-700">
+                <button type="button" onClick={() => onChange(undefined)} disabled={!selected} className="text-slate-600 hover:underline disabled:opacity-40 dark:text-slate-300">Clear filter</button>
+                <button type="button" onClick={onClose} className="rounded-md bg-accent-600 px-2.5 py-1 font-medium text-white hover:bg-accent-700">Done</button>
+            </div>
+        </div>,
+        document.body,
+    );
+}
+
+function ActionButton({ spec, onRun }) {
+    const Icon = spec.busy ? RefreshCw : ICONS[spec.icon];
+    return (
+        <button
+            type="button"
+            tabIndex={-1}
+            disabled={spec.disabled || spec.busy}
+            title={spec.title || spec.label}
+            onClick={(e) => { e.stopPropagation(); onRun(); }}
+            className={`inline-flex h-6 max-w-full items-center gap-1 rounded-md px-2 text-[11px] font-medium whitespace-nowrap disabled:opacity-60 ${TONES[spec.tone || 'secondary']} ${spec.tone === 'done' ? '!px-0' : ''}`}
+        >
+            {Icon && <Icon className={`h-3 w-3 shrink-0 ${spec.busy ? 'animate-spin' : ''}`} />}
+            <span className="truncate">{spec.label}</span>
+        </button>
+    );
+}
+
 const defaultStatus = (o) => o.purchase_check?.purchase_status || o.purchase_check?.status || o.status || '';
 
-export default function OrdersSheet({ orders, onSave, statusText = defaultStatus, rowOffset = 0 }) {
-    const cols = useMemo(() => SHEET_COLUMNS.map((c) => (c.key === 'status' ? { ...c, get: statusText } : c)), [statusText]);
+export default function OrdersSheet({
+    orders, onSave, statusText = defaultStatus, rowOffset = 0, allOrders = null, colFilters = {}, onColFilters = null, actions = null,
+}) {
+    const actionCols = useMemo(() => actionColumnsFor(actions), [actions?.autoBuy, actions?.marketShip, actions?.canRefund, actions?.canCancel]); // eslint-disable-line react-hooks/exhaustive-deps
+    const cols = useMemo(() => [
+        ...SHEET_COLUMNS.map((c) => (c.key === 'status' ? { ...c, get: statusText } : c)),
+        ...actionCols,
+    ], [statusText, actionCols]);
+    const [filterOpen, setFilterOpen] = useState(null); // { key, rect }
+    const [markEdit, setMarkEdit] = useState(null); // { id, value }: typing a vendor order number for Mark bought
     const [active, setActive] = useState({ r: 0, c: 3 });
     const [anchor, setAnchor] = useState(null); // other corner of the selected range
     const [editing, setEditing] = useState(null); // { value }
@@ -201,6 +418,13 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
 
     const focusGrid = () => requestAnimationFrame(() => gridRef.current?.focus({ preventScroll: true }));
 
+    const runAction = (o, col) => {
+        const spec = o && actions && col.spec ? col.spec(o, actions) : null;
+        if (!spec || spec.disabled || spec.busy) return;
+        if (col.typed) { setMarkEdit({ id: o.id, value: '' }); return; }
+        spec.run?.();
+    };
+
     const startEdit = (initial) => {
         const o = orders[r0];
         const col = cols[active.c];
@@ -280,6 +504,7 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
             return;
         }
         if (k === 'Tab') { e.preventDefault(); move(0, e.shiftKey ? -1 : 1); return; }
+        if (cols[active.c]?.action && (k === 'Enter' || k === ' ')) { e.preventDefault(); runAction(orders[r0], cols[active.c]); return; }
         if (k === 'Enter' || k === 'F2') { e.preventDefault(); startEdit(); return; }
         if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); clearRange(); return; }
         if (k === 'Escape') { setAnchor(null); return; }
@@ -371,6 +596,29 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
         window.addEventListener('mouseup', onUp);
     };
 
+    // Column filters: each column's list shows the values left by the OTHER columns' filters, with counts.
+    const filterKeys = Object.keys(colFilters || {});
+    const getters = useMemo(() => Object.fromEntries(cols.map((c) => [c.key, c.get])), [cols]);
+    const filterOptions = (key) => {
+        const counts = new Map();
+        (allOrders || orders).forEach((o) => {
+            if (!filterKeys.every((k) => k === key || colFilters[k].includes(String(getters[k](o) ?? '')))) return;
+            const v = String(getters[key](o) ?? '');
+            counts.set(v, (counts.get(v) || 0) + 1);
+        });
+        const list = [...counts].map(([value, count]) => ({ value, count }));
+        // Dates keep newest first; everything else sorts naturally, blanks last.
+        if (key !== 'date') list.sort((a, b) => (!a.value) - (!b.value) || a.value.localeCompare(b.value, undefined, { numeric: true, sensitivity: 'base' }));
+        return list;
+    };
+    const setFilter = (key, next) => {
+        if (!onColFilters) return;
+        const n = { ...colFilters };
+        if (next === undefined) delete n[key]; else n[key] = next;
+        onColFilters(n);
+    };
+    useEffect(() => { setActive((a) => (a.c >= cols.length ? { ...a, c: cols.length - 1 } : a)); }, [cols.length]);
+
     const activeOrder = orders[r0];
     const activeCol = cols[active.c];
     const activeKey = activeOrder ? `${activeOrder.id}:${activeCol.key}` : '';
@@ -408,6 +656,12 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
                         <RotateCcw className="h-3.5 w-3.5" /> Revert
                     </button>
                 </div>
+                {filterKeys.length > 0 && (
+                    <button type="button" onClick={() => onColFilters?.({})} title="Show every row again"
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-accent-50 px-2 font-medium text-accent-700 hover:bg-accent-100 dark:bg-accent-900/40 dark:text-accent-300 dark:hover:bg-accent-900/60">
+                        <Filter className="h-3.5 w-3.5" /> {filterKeys.length} filter{filterKeys.length === 1 ? '' : 's'} on <X className="h-3.5 w-3.5" aria-label="Clear all filters" />
+                    </button>
+                )}
                 <span className="shrink-0 text-slate-500 dark:text-slate-400" aria-live="polite">
                     {busy > 0 ? (
                         <span className="inline-flex items-center gap-1"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving…</span>
@@ -449,9 +703,31 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
                                     } ${ci === 0 ? 'z-30' : ''}`}
                                     style={ci === 0 ? { left: 44 } : undefined}
                                 >
-                                    <span className="flex items-center gap-1 truncate">
-                                        {c.label}
-                                        {!c.edit && <span className="text-[10px] font-normal text-slate-400" title="From the marketplace (read-only)">🔒</span>}
+                                    <span className="flex items-center gap-1">
+                                        <span className="min-w-0 flex-1 truncate">
+                                            {c.label}
+                                            {!c.edit && !c.action && <span className="ml-1 text-[10px] font-normal text-slate-400" title="From the marketplace (read-only)">🔒</span>}
+                                        </span>
+                                        {!c.action && onColFilters && (
+                                            <button
+                                                type="button"
+                                                aria-label={`Filter ${c.label}`}
+                                                aria-pressed={!!colFilters[c.key]}
+                                                title={colFilters[c.key] ? `Filtered: ${colFilters[c.key].length} value${colFilters[c.key].length === 1 ? '' : 's'}` : `Filter ${c.label}`}
+                                                onMouseDown={(e) => e.stopPropagation()}
+                                                onClick={(e) => {
+                                                    const rect = e.currentTarget.getBoundingClientRect();
+                                                    setFilterOpen((f) => (f?.key === c.key ? null : { key: c.key, rect: { left: rect.left, bottom: rect.bottom } }));
+                                                }}
+                                                className={`mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded ${
+                                                    colFilters[c.key]
+                                                        ? 'bg-accent-600 text-white'
+                                                        : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200'
+                                                }`}
+                                            >
+                                                <Filter className="h-3 w-3" />
+                                            </button>
+                                        )}
                                     </span>
                                     <span
                                         role="separator"
@@ -465,6 +741,16 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
                         </tr>
                     </thead>
                     <tbody>
+                        {rows === 0 && (
+                            <tr>
+                                <td colSpan={cols.length + 1} className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                                    No orders match these filters.
+                                    {filterKeys.length > 0 && (
+                                        <button type="button" onClick={() => onColFilters?.({})} className="ml-2 font-medium text-accent-600 hover:underline dark:text-accent-400">Clear filters</button>
+                                    )}
+                                </td>
+                            </tr>
+                        )}
                         {orders.map((o, r) => {
                             const rowOn = r >= range.r1 && r <= range.r2;
                             return (
@@ -494,16 +780,16 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
                                                 role="gridcell"
                                                 aria-selected={inRange}
                                                 aria-readonly={!canEdit}
-                                                title={tip}
+                                                title={col.action ? '' : tip}
                                                 onMouseDown={(e) => onCellMouseDown(e, r, c)}
                                                 onMouseEnter={() => onCellMouseEnter(r, c)}
                                                 onDoubleClick={() => startEdit()}
-                                                className={`relative h-8 border-r border-b border-slate-100 px-2 dark:border-slate-800 ${
+                                                className={`relative h-8 border-r border-b border-slate-100 dark:border-slate-800 ${col.action ? 'px-1.5 text-center' : 'px-2'} ${
                                                     c === 0 ? 'sticky z-10 font-medium' : ''
                                                 } ${
                                                     err ? 'bg-rose-50 dark:bg-rose-950'
                                                         : inRange && !isActive ? 'bg-accent-50 dark:bg-slate-800'
-                                                            : canEdit ? 'bg-white dark:bg-slate-900' : 'bg-slate-50 text-slate-500 dark:bg-slate-950 dark:text-slate-400'
+                                                            : canEdit || col.action ? 'bg-white dark:bg-slate-900' : 'bg-slate-50 text-slate-500 dark:bg-slate-950 dark:text-slate-400'
                                                 } ${col.align === 'right' ? 'text-right tabular-nums' : ''} ${saving ? 'text-slate-400' : ''}`}
                                                 style={c === 0 ? { left: 44 } : undefined}
                                             >
@@ -523,6 +809,47 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
                                                         }}
                                                         className="absolute inset-0 z-20 h-full w-full min-w-full border-2 border-accent-500 bg-white px-1.5 text-xs text-slate-900 outline-none select-text dark:bg-slate-800 dark:text-slate-100"
                                                     />
+                                                ) : col.action ? (
+                                                    (() => {
+                                                        const spec = actions ? col.spec(o, actions) : null;
+                                                        if (col.typed && markEdit?.id === o.id) {
+                                                            return (
+                                                                <input
+                                                                    autoFocus
+                                                                    aria-label={`Vendor order number for ${o.invoice_number || 'order'}`}
+                                                                    placeholder="Vendor order no."
+                                                                    value={markEdit.value}
+                                                                    onChange={(e) => setMarkEdit({ id: o.id, value: e.target.value })}
+                                                                    onBlur={() => setMarkEdit(null)}
+                                                                    onKeyDown={(e) => {
+                                                                        e.stopPropagation();
+                                                                        if (e.key === 'Escape') { e.preventDefault(); setMarkEdit(null); focusGrid(); }
+                                                                        if (e.key === 'Enter' && markEdit.value.trim()) {
+                                                                            e.preventDefault();
+                                                                            Promise.resolve(actions.markPurchased(o, markEdit.value.trim())).then((ok) => { if (ok !== false) { setMarkEdit(null); focusGrid(); } });
+                                                                        }
+                                                                    }}
+                                                                    className="absolute inset-0 z-20 h-full w-full min-w-full border-2 border-emerald-500 bg-white px-1.5 text-xs text-slate-900 outline-none select-text dark:bg-slate-800 dark:text-slate-100"
+                                                                />
+                                                            );
+                                                        }
+                                                        if (!spec) return null;
+                                                        if (col.tick) {
+                                                            return (
+                                                                <input
+                                                                    type="checkbox"
+                                                                    tabIndex={-1}
+                                                                    checked={!!spec.checked}
+                                                                    disabled={spec.busy}
+                                                                    title={spec.title}
+                                                                    aria-label={`Uploaded to the marketplace: ${o.invoice_number || 'order'}`}
+                                                                    onChange={() => spec.run()}
+                                                                    className="h-3.5 w-3.5 accent-emerald-600"
+                                                                />
+                                                            );
+                                                        }
+                                                        return <ActionButton spec={spec} onRun={() => runAction(o, col)} />;
+                                                    })()
                                                 ) : (
                                                     <span className="block truncate">{v}</span>
                                                 )}
@@ -544,8 +871,18 @@ export default function OrdersSheet({ orders, onSave, statusText = defaultStatus
                     </tbody>
                 </table>
             </div>
+            {filterOpen && cols.find((c) => c.key === filterOpen.key) && (
+                <ColumnFilter
+                    col={cols.find((c) => c.key === filterOpen.key)}
+                    anchor={filterOpen.rect}
+                    options={filterOptions(filterOpen.key)}
+                    selected={colFilters[filterOpen.key]}
+                    onChange={(next) => setFilter(filterOpen.key, next)}
+                    onClose={() => setFilterOpen(null)}
+                />
+            )}
             <p className="border-t border-slate-100 px-3 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                Double-click or start typing to edit · Enter or Tab saves · Ctrl+C / Ctrl+V copy and paste with Excel or Google Sheets · Delete clears · Ctrl+Z undo ·
+                Double-click or start typing to edit · Enter or Tab saves · Ctrl+C / Ctrl+V copy and paste with Excel or Google Sheets · Delete clears · Ctrl+Z undo · funnel on a heading filters its column · buttons after Notes run the order actions ·
                 <span className="mx-1 inline-block h-0 w-0 border-t-[6px] border-l-[6px] border-t-amber-500 border-l-transparent align-top" />changed by you (kept when orders are fetched again) · grey cells come from the marketplace
                 {activeKey && errors[activeKey] && <span className="ml-2 text-rose-600 dark:text-rose-400">· {errors[activeKey]}</span>}
             </p>

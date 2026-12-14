@@ -66,7 +66,7 @@ import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSu
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
-import OrdersSheet from './OrdersSheet';
+import OrdersSheet, { sheetCellValue } from './OrdersSheet';
 
 // Last orders list of each store, kept while the app is open: coming back to Orders shows it
 // at once and refreshes it quietly, instead of an empty page behind "Loading orders…".
@@ -1346,6 +1346,10 @@ export default function Orders() {
     const [view, setView] = useState(() => {
         try { return localStorage.getItem(VIEW_KEY) === 'sheet' ? 'sheet' : 'table'; } catch { return 'table'; }
     });
+    // Sheet column filters ({ column: [values to keep] }). Rows you edit stay in view until the filter changes.
+    const [colFilters, setColFilters] = useState({});
+    const [keepIds, setKeepIds] = useState(() => new Set());
+    const changeColFilters = (next) => { setColFilters(next); setKeepIds(new Set()); };
     const chooseView = (v) => {
         setView(v);
         try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ }
@@ -1464,6 +1468,8 @@ export default function Orders() {
         setOrders((selectedStore && ordersCache.get(selectedStore)) || []);
         listStoreRef.current = selectedStore;
         setPage(1);
+        setColFilters({});
+        setKeepIds(new Set());
         setMessage(null);
         setExpandedId(null);
         setSelectedIds([]);
@@ -1635,6 +1641,7 @@ export default function Orders() {
     const [savingVendorNumberId, setSavingVendorNumberId] = useState(null);
     // Orders Sheet: save typed / pasted cells, then show the server's copy of the changed orders.
     const saveSheet = useCallback((changes) => saveOrdersSheet(selectedStore, changes).then((res) => {
+        setKeepIds((prev) => new Set([...prev, ...changes.map((c) => c.order_id)]));
         const rows = res.data?.orders || [];
         if (rows.length) {
             const byId = new Map(rows.map((r) => [r.id, r]));
@@ -2151,7 +2158,7 @@ export default function Orders() {
     const orderIdLabel = isReverb || isBunnings ? 'Order ID' : 'Invoice';
     const orderDateTz = isMydeal ? MYDEAL_TZ : undefined;
 
-    const filteredOrders = useMemo(() => {
+    const baseFilteredOrders = useMemo(() => {
         let list = orders;
         if (statusFilter && statusFilter !== 'all') {
             if (statusFilter === 'open') {
@@ -2172,6 +2179,13 @@ export default function Orders() {
         // Newest purchase date first; same date ordered by later time first.
         return [...list].sort(compareOrdersNewestFirst);
     }, [orders, statusFilter, customerSearch, vendorFiltered, vendorFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+    const colFilterKeys = Object.keys(colFilters);
+    const sheetFilterOn = view === 'sheet' && colFilterKeys.length > 0;
+    const filteredOrders = useMemo(() => {
+        if (!sheetFilterOn) return baseFilteredOrders;
+        return baseFilteredOrders.filter((o) => keepIds.has(o.id)
+            || colFilterKeys.every((k) => colFilters[k].includes(sheetCellValue(o, k, sheetStatus))));
+    }, [baseFilteredOrders, colFilters, keepIds, sheetFilterOn]); // eslint-disable-line react-hooks/exhaustive-deps
     // Desktop table: optional columns only show when an order on screen uses them.
     const showVendorPo = filteredOrders.some((o) => (o.vendor_pos || []).length > 0);
     const showTicketCol = filteredOrders.some((o) => Array.isArray(o.related_tickets) && o.related_tickets.length > 0);
@@ -2194,7 +2208,7 @@ export default function Orders() {
 
     useEffect(() => {
         setPage(1);
-    }, [statusFilter, customerSearch, vendorFilter, pageSize]);
+    }, [statusFilter, customerSearch, vendorFilter, pageSize, colFilters]);
     useEffect(() => {
         if (!expandedId) return;
         const i = filteredOrders.findIndex((o) => o.id === expandedId);
@@ -2787,7 +2801,7 @@ export default function Orders() {
                                 </div>
                             ))}
                         </div>
-                    ) : filteredOrders.length === 0 ? (
+                    ) : filteredOrders.length === 0 && !sheetFilterOn ? (
                         <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">
                             {orders.length === 0
                                 ? isAutoPurchaseOnly
@@ -2802,7 +2816,36 @@ export default function Orders() {
                     ) : (
                         <>
                             {view === 'sheet' ? (
-                                <OrdersSheet orders={pagedOrders} onSave={saveSheet} statusText={sheetStatus} rowOffset={pageStart} />
+                                <OrdersSheet
+                                    orders={pagedOrders}
+                                    onSave={saveSheet}
+                                    statusText={sheetStatus}
+                                    rowOffset={pageStart}
+                                    allOrders={baseFilteredOrders}
+                                    colFilters={colFilters}
+                                    onColFilters={changeColFilters}
+                                    actions={{
+                                        autoBuy: !!selectedStoreData?.auto_buy_vendor,
+                                        marketShip: pagedOrders.some((o) => !isFileOrder(o)),
+                                        canRefund: canPartialRefund,
+                                        canCancel,
+                                        isFile: isFileOrder,
+                                        recheck: handleRecheck,
+                                        process: askProcess,
+                                        force: askForce,
+                                        stop: setStopOrderRow,
+                                        markPurchased,
+                                        recheckOrderId: handleRecheckOrderId,
+                                        getTracking: handleGetTracking,
+                                        uploadTracking: handleUploadTracking,
+                                        markUploaded: handleMarkUploaded,
+                                        ship: setShippingOrder,
+                                        complete: handleComplete,
+                                        refund: setRefundOrderRow,
+                                        cancel: setCancelOrderRow,
+                                        busy: { recheckingId, processingId, stoppingId, markingPurchasedId, recheckingOrderIdId, gettingTrackingId, uploadingTrackingId, markingUploadedId, completingId },
+                                    }}
+                                />
                             ) : (<>
                             {/* Mobile cards */}
                             <ul className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
