@@ -103,6 +103,38 @@ def _order_skus(order, details) -> list:
     return out
 
 
+def orders_catalog_index(store, orders):
+    """The :func:`catalog_index` entries for the SKUs of many orders of one store.
+
+    The orders list uses it: it matches like the whole-store index for these orders, but reads
+    only the mappings and listings whose SKU is on one of them.
+    """
+    from django.db.models import Q
+    from django.db.models.functions import Lower, Trim
+
+    indexes = ({}, {}, {}, {})
+    if store is None:
+        return indexes
+    skus = []
+    for order in orders:
+        details = build_order_details(order.raw_response_json, customer_info=order.customer_info_json,
+                                      line_items=order.line_items_json)
+        skus.extend(_order_skus(order, details))
+    lowered = sorted({s.lower() for s in skus} - {''})
+    if not lowered:
+        return indexes
+    _add_mappings(indexes, ProductMapping.objects.filter(store=store).annotate(
+        _child_lc=Lower('marketplace_child_sku'), _parent_lc=Lower('marketplace_parent_sku'),
+    ).filter(Q(_child_lc__in=lowered) | Q(_parent_lc__in=lowered))
+        .select_related('product__vendor').order_by('-is_active', 'id'))
+    keys = sorted({_norm_match_key(s) for s in skus} - {''})
+    _add_listings(indexes, _store_listings(store).annotate(
+        _sku_k=Lower(Trim('sku')), _variant_k=Lower(Trim('external_variant_key')),
+        _product_k=Lower(Trim('external_product_key')),
+    ).filter(Q(_sku_k__in=keys) | Q(_variant_k__in=keys) | Q(_product_k__in=keys)))
+    return indexes
+
+
 def order_catalog_index(order, details=None):
     """The :func:`catalog_index` entries for this order's SKUs only.
 

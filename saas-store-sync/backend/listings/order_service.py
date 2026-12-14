@@ -1189,16 +1189,47 @@ def _norm_match_key(value) -> str:
     return " ".join(str(value or "").strip().lower().split())
 
 
-def _listing_lookup_indexes(store):
-    """Build match indexes from local StoreListing rows for order line enrichment."""
+def _db_match_key(field):
+    """Database version of :func:`_norm_match_key`: lower case, trimmed, runs of spaces made one."""
+    from django.db.models import Value
+    from django.db.models.functions import Lower, Replace, Trim
+
+    expr = Lower(Trim(field))
+    for _ in range(3):  # "    " -> "  " -> " ": enough for the double spaces seen in titles
+        expr = Replace(expr, Value("  "), Value(" "))
+    return expr
+
+
+def _listing_lookup_indexes(store, keys=None, titles=None):
+    """Build match indexes from local StoreListing rows for order line enrichment.
+
+    ``keys`` / ``titles`` (normalised with :func:`_norm_match_key`) limit the read to the
+    listings that can match those orders, instead of every listing of the store.
+    """
+    from django.db.models import Q
+
     from .models import StoreListing
 
     by_variant: dict[str, object] = {}
     by_sku: dict[str, object] = {}
     by_title: dict[str, object] = {}
-    for listing in StoreListing.objects.filter(store=store).only(
+    rows = StoreListing.objects.filter(store=store).only(
         "sku", "external_variant_key", "external_product_key", "title", "vendor_url",
-    ):
+    )
+    if keys is not None or titles is not None:
+        keys = sorted(set(keys or ()) - {""})
+        titles = sorted(set(titles or ()) - {""})
+        if not keys and not titles:
+            return by_variant, by_sku, by_title
+        rows = rows.annotate(
+            _variant_k=_db_match_key("external_variant_key"),
+            _product_k=_db_match_key("external_product_key"),
+            _sku_k=_db_match_key("sku"),
+            _title_k=_db_match_key("title"),
+        ).filter(
+            Q(_variant_k__in=keys) | Q(_product_k__in=keys) | Q(_sku_k__in=keys) | Q(_title_k__in=titles)
+        )
+    for listing in rows:
         vk = _norm_match_key(listing.external_variant_key)
         if vk and vk not in by_variant:
             by_variant[vk] = listing
@@ -1214,48 +1245,73 @@ def _listing_lookup_indexes(store):
     return by_variant, by_sku, by_title
 
 
+def _line_item_match_keys(item: dict):
+    """(SKU-like keys in match order, title key) of one order line, all normalised."""
+    raw = item.get("_raw") if isinstance(item.get("_raw"), dict) else {}
+    nested = raw.get("item") if isinstance(raw.get("item"), dict) else {}
+    keys = [
+        _norm_match_key(key) for key in (
+            item.get("externalVariantKey"),
+            item.get("externalProductKey"),
+            item.get("sku"),
+            nested.get("variantSKU"),
+            nested.get("externalVariantKey"),
+            nested.get("externalProductKey"),
+            raw.get("externalVariantKey"),
+            raw.get("variantKey"),
+            raw.get("externalProductKey"),
+            raw.get("sku"),
+            raw.get("SKU"),
+            raw.get("sellerSku"),
+        )
+    ]
+    title = _norm_match_key(item.get("title") or item.get("name") or raw.get("title") or raw.get("productName"))
+    return keys, title
+
+
 def _match_listing_for_line_item(item: dict, by_variant, by_sku, by_title):
     if not isinstance(item, dict):
         return None
-    raw = item.get("_raw") if isinstance(item.get("_raw"), dict) else {}
-    nested = raw.get("item") if isinstance(raw.get("item"), dict) else {}
-    for key in (
-        item.get("externalVariantKey"),
-        item.get("externalProductKey"),
-        item.get("sku"),
-        nested.get("variantSKU"),
-        nested.get("externalVariantKey"),
-        nested.get("externalProductKey"),
-        raw.get("externalVariantKey"),
-        raw.get("variantKey"),
-        raw.get("externalProductKey"),
-        raw.get("sku"),
-        raw.get("SKU"),
-        raw.get("sellerSku"),
-    ):
-        nk = _norm_match_key(key)
+    keys, title = _line_item_match_keys(item)
+    for nk in keys:
         if nk and nk in by_variant:
             return by_variant[nk]
         if nk and nk in by_sku:
             return by_sku[nk]
-    title = _norm_match_key(item.get("title") or item.get("name") or raw.get("title") or raw.get("productName"))
     if title and title in by_title:
         return by_title[title]
     return None
 
 
-def listing_lookup_cache(store):
+def listing_lookup_cache(store, orders=None):
     """Return a callable giving the store's listing indexes, built at most once.
 
     Pass it as ``indexes`` to ``enrich_order_line_items`` when enriching many
     orders of one store, so the store's listings are read once per request
-    instead of once per order.
+    instead of once per order. With ``orders``, only the listings that can match
+    those orders' lines are read (a store can have tens of thousands of listings).
     """
     built = []
 
     def get():
         if not built:
-            built.append(_listing_lookup_indexes(store))
+            if orders is None:
+                built.append(_listing_lookup_indexes(store))
+            else:
+                keys, titles = set(), set()
+                for order in orders:
+                    details = build_order_details(
+                        order.raw_response_json,
+                        customer_info=order.customer_info_json,
+                        line_items=order.line_items_json,
+                        total_cents=order.total_amount_cents,
+                    )
+                    for item in details.get("lineItems") or []:
+                        if isinstance(item, dict):
+                            item_keys, title = _line_item_match_keys(item)
+                            keys.update(item_keys)
+                            titles.add(title)
+                built.append(_listing_lookup_indexes(store, keys=keys, titles=titles))
         return built[0]
 
     return get

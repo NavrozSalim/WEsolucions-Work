@@ -5,6 +5,8 @@ import {
     Ban,
     CheckCircle2,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     ChevronUp,
     ExternalLink,
     FileDown,
@@ -61,6 +63,22 @@ import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSu
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
+
+// Last orders list of each store, kept while the app is open: coming back to Orders shows it
+// at once and refreshes it quietly, instead of an empty page behind "Loading orders…".
+const ordersCache = new Map();
+const PAGE_SIZES = [25, 50, 100, 200];
+const PAGE_SIZE_KEY = 'ordersPageSize';
+
+function pageNumbers(current, total) {
+    // 1 … 4 5 6 … 20: first, last, and two either side of the current page.
+    const out = [];
+    for (let n = 1; n <= total; n += 1) {
+        if (n === 1 || n === total || Math.abs(n - current) <= 1) out.push(n);
+        else if (out[out.length - 1] !== '…') out.push('…');
+    }
+    return out;
+}
 
 const STATUS_STYLES = {
     new: 'bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300',
@@ -1300,6 +1318,22 @@ export default function Orders() {
     // show under another.
     const storeRef = useRef(selectedStore);
     storeRef.current = selectedStore;
+    const listStoreRef = useRef('');
+    const [updating, setUpdating] = useState(false);
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(() => {
+        try {
+            const saved = Number(window.localStorage.getItem(PAGE_SIZE_KEY));
+            return PAGE_SIZES.includes(saved) ? saved : 50;
+        } catch {
+            return 50;
+        }
+    });
+    const choosePageSize = (n) => {
+        setPageSize(n);
+        setPage(1);
+        try { window.localStorage.setItem(PAGE_SIZE_KEY, String(n)); } catch { /* not saved: fine */ }
+    };
     const isCurrentStore = (storeId) => storeRef.current === storeId;
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -1348,7 +1382,8 @@ export default function Orders() {
         (refresh = false) => {
             if (!selectedStore) return;
             const store = selectedStore;
-            const setter = refresh ? setRefreshing : setLoading;
+            const quiet = !refresh && ordersCache.has(store);
+            const setter = refresh ? setRefreshing : quiet ? setUpdating : setLoading;
             setter(true);
             getOrders(store, { refresh })
                 .then((res) => {
@@ -1397,13 +1432,16 @@ export default function Orders() {
     };
 
     useEffect(() => {
-        setOrders([]);
+        setOrders((selectedStore && ordersCache.get(selectedStore)) || []);
+        listStoreRef.current = selectedStore;
+        setPage(1);
         setMessage(null);
         setExpandedId(null);
         setSelectedIds([]);
         // A load still running for the previous store no longer clears these itself.
         setRefreshing(false);
         setLoading(false);
+        setUpdating(false);
         if (selectedStore) {
             setSearchParams((prev) => {
                 const next = new URLSearchParams(prev);
@@ -1413,6 +1451,10 @@ export default function Orders() {
             loadOrders(false);
         }
     }, [selectedStore, loadOrders, setSearchParams]);
+    // Keep the store's latest list for the next visit (only after it belongs to the selected store).
+    useEffect(() => {
+        if (listStoreRef.current && orders.length) ordersCache.set(listStoreRef.current, orders);
+    }, [orders]);
 
     // Auto Purchasing: while any order is still being checked, refresh quietly every 5s.
     const anyChecking = orders.some((o) => o.purchase_check?.status === 'checking'
@@ -2098,13 +2140,27 @@ export default function Orders() {
     const denseTable = showTracking && (showVendorPo || showTicketCol);
     const desktopColCount = 6 + (canSelect ? 1 : 0) + (showVendorPo ? 1 : 0) + (showTracking ? 1 : 0) + (showTicketCol ? 1 : 0);
 
-    // Select all: every order the filter shows.
-    const visibleIds = filteredOrders.map((o) => o.id);
+    // Paging: the table draws one page; filters, counts, Process all and Export still use every order.
+    const pageCount = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
+    const currentPage = Math.min(page, pageCount);
+    const pageStart = (currentPage - 1) * pageSize;
+    const pagedOrders = filteredOrders.slice(pageStart, pageStart + pageSize);
+    // Select all: every order on this page (the bulk bar offers all matching orders).
+    const visibleIds = pagedOrders.map((o) => o.id);
     const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id));
     const someVisibleSelected = !allVisibleSelected && visibleIds.some((id) => selectedSet.has(id));
     const toggleAllVisible = () => setSelectedIds((prev) => (allVisibleSelected
         ? prev.filter((id) => !visibleIds.includes(id))
         : [...new Set([...prev, ...visibleIds])]));
+
+    useEffect(() => {
+        setPage(1);
+    }, [statusFilter, customerSearch, vendorFilter, pageSize]);
+    useEffect(() => {
+        if (!expandedId) return;
+        const i = filteredOrders.findIndex((o) => o.id === expandedId);
+        if (i >= 0) setPage(Math.floor(i / pageSize) + 1);
+    }, [expandedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const statusFilterOptions = useMemo(() => {
         const present = new Set(orders.map((o) => o.status).filter(Boolean));
@@ -2603,6 +2659,15 @@ export default function Orders() {
                         <span className="mr-1 font-medium text-slate-800 dark:text-slate-100">
                             {selectedIds.length} selected
                         </span>
+                        {filteredOrders.length > selectedIds.length && filteredOrders.length > pagedOrders.length && (
+                            <button
+                                type="button"
+                                onClick={() => setSelectedIds(filteredOrders.map((o) => o.id))}
+                                className="rounded-lg px-2 py-1.5 text-xs font-medium text-accent-600 hover:bg-slate-100 dark:text-accent-400 dark:hover:bg-slate-700"
+                            >
+                                Select all {filteredOrders.length}
+                            </button>
+                        )}
                         <Button
                             variant="primary"
                             size="sm"
@@ -2648,7 +2713,18 @@ export default function Orders() {
             {selectedStore && (
                 <div className="rounded-xl border border-slate-200 bg-white shadow-card dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
                     {loading ? (
-                        <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">Loading orders…</p>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800" aria-busy="true" aria-label="Loading orders">
+                            {[0, 1, 2, 3, 4, 5].map((n) => (
+                                <div key={n} className="flex animate-pulse items-center gap-4 px-4 py-4">
+                                    <div className="h-4 w-4 rounded bg-slate-200 dark:bg-slate-800" />
+                                    <div className="w-28 space-y-2"><div className="h-3.5 rounded bg-slate-200 dark:bg-slate-800" /><div className="h-3 w-20 rounded bg-slate-100 dark:bg-slate-800/60" /></div>
+                                    <div className="w-40 space-y-2"><div className="h-3.5 rounded bg-slate-200 dark:bg-slate-800" /><div className="h-3 w-16 rounded bg-slate-100 dark:bg-slate-800/60" /></div>
+                                    <div className="hidden h-3.5 w-20 rounded bg-slate-200 sm:block dark:bg-slate-800" />
+                                    <div className="ml-auto hidden h-5 w-24 rounded-full bg-slate-200 md:block dark:bg-slate-800" />
+                                    <div className="hidden h-3.5 w-28 rounded bg-slate-200 md:block dark:bg-slate-800" />
+                                </div>
+                            ))}
+                        </div>
                     ) : filteredOrders.length === 0 ? (
                         <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">
                             {orders.length === 0
@@ -2665,7 +2741,7 @@ export default function Orders() {
                         <>
                             {/* Mobile cards */}
                             <ul className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
-                                {filteredOrders.map((o) => {
+                                {pagedOrders.map((o) => {
                                     const currency = o.details?.totals?.currency || 'AUD';
                                     const orderedAt = o.details?.dates?.orderedAt || o.created_at;
                                     const tickets = Array.isArray(o.related_tickets) ? o.related_tickets : [];
@@ -2845,7 +2921,7 @@ export default function Orders() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {filteredOrders.map((o) => {
+                                        {pagedOrders.map((o) => {
                                             const currency = o.details?.totals?.currency || 'AUD';
                                             const orderedAt = o.details?.dates?.orderedAt || o.created_at;
                                             const tickets = Array.isArray(o.related_tickets) ? o.related_tickets : [];
@@ -3004,6 +3080,69 @@ export default function Orders() {
                                         })}
                                     </tbody>
                                 </table>
+                            </div>
+                            <div className="flex flex-col gap-3 border-t border-slate-100 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between dark:border-slate-800">
+                                <p className="text-slate-500 dark:text-slate-400">
+                                    Showing <span className="font-medium tabular-nums text-slate-800 dark:text-slate-200">{pageStart + 1}–{pageStart + pagedOrders.length}</span>
+                                    {' '}of <span className="font-medium tabular-nums text-slate-800 dark:text-slate-200">{filteredOrders.length}</span> orders
+                                    {updating && (
+                                        <span className="ml-3 inline-flex items-center gap-1 text-xs text-slate-400">
+                                            <RefreshCw className="h-3 w-3 animate-spin" /> Updating…
+                                        </span>
+                                    )}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <label className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                                        Rows
+                                        <div className="w-20">
+                                            <Select
+                                                aria-label="Orders per page"
+                                                value={String(pageSize)}
+                                                onChange={(e) => choosePageSize(Number(e.target.value))}
+                                                options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))}
+                                            />
+                                        </div>
+                                    </label>
+                                    {pageCount > 1 && (
+                                        <nav className="flex items-center gap-1" aria-label="Pages">
+                                            <button
+                                                type="button"
+                                                onClick={() => setPage(currentPage - 1)}
+                                                disabled={currentPage === 1}
+                                                aria-label="Previous page"
+                                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent dark:text-slate-300 dark:hover:bg-slate-800"
+                                            >
+                                                <ChevronLeft className="h-4 w-4" />
+                                            </button>
+                                            {pageNumbers(currentPage, pageCount).map((n, i) => (n === '…' ? (
+                                                <span key={`gap${i}`} className="px-1 text-slate-400">…</span>
+                                            ) : (
+                                                <button
+                                                    key={n}
+                                                    type="button"
+                                                    onClick={() => setPage(n)}
+                                                    aria-current={n === currentPage ? 'page' : undefined}
+                                                    className={`h-8 min-w-8 rounded-lg px-2 text-sm font-medium tabular-nums ${
+                                                        n === currentPage
+                                                            ? 'bg-accent-600 text-white'
+                                                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                                                    }`}
+                                                >
+                                                    {n}
+                                                </button>
+                                            )))}
+                                            <button
+                                                type="button"
+                                                onClick={() => setPage(currentPage + 1)}
+                                                disabled={currentPage === pageCount}
+                                                aria-label="Next page"
+                                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent dark:text-slate-300 dark:hover:bg-slate-800"
+                                            >
+                                                <ChevronRight className="h-4 w-4" />
+                                            </button>
+                                        </nav>
+                                    )}
+                                </div>
                             </div>
                         </>
                     )}

@@ -415,11 +415,34 @@ class MarketplaceOrderSerializer(serializers.ModelSerializer):
             'purchase_check', 'is_history', 'tracking', 'vendor_pos',
         ]
 
+    def _list_orders(self, store_id):
+        """The orders of this store being serialized together (a list response), else None."""
+        rows = getattr(getattr(self, 'parent', None), 'instance', None)
+        if isinstance(rows, (list, tuple)):
+            return [o for o in rows if getattr(o, 'store_id', None) == store_id]
+        return None
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if self.context.get('slim_raw'):
+            # The orders page only reads raw_response_json.source; the full marketplace
+            # payload of every order made the list response much bigger than needed.
+            raw = data.get('raw_response_json')
+            data['raw_response_json'] = {'source': raw['source']} if isinstance(raw, dict) and raw.get('source') else {}
+        return data
+
     def get_vendor_pos(self, obj):
-        from .vendor_orders import associated_lines, catalog_index, ensure_vendor_pos
+        from .vendor_orders import associated_lines, catalog_index, ensure_vendor_pos, orders_catalog_index
         caches = self.context.setdefault('vendor_catalog_indexes', {})
         if obj.store_id not in caches:
-            caches[obj.store_id] = catalog_index(obj.store) if obj.store_id else ({}, {}, {}, {})
+            scope = self._list_orders(obj.store_id)
+            if not obj.store_id:
+                caches[obj.store_id] = ({}, {}, {}, {})
+            elif scope is not None:
+                # A list: read only the catalog rows these orders can match, not the whole catalog.
+                caches[obj.store_id] = orders_catalog_index(obj.store, scope)
+            else:
+                caches[obj.store_id] = catalog_index(obj.store)
         _, grouped = associated_lines(obj, caches[obj.store_id])
         return [{'vendor_id': str(po.vendor_id), 'number': po.number,
                  'vendor_reference': po.vendor_reference, 'tracking_number': po.tracking_number,
@@ -464,7 +487,7 @@ class MarketplaceOrderSerializer(serializers.ModelSerializer):
         # reading every listing for every order made the orders list take minutes.
         caches = self.context.setdefault('listing_lookup_by_store', {})
         if obj.store_id not in caches:
-            caches[obj.store_id] = listing_lookup_cache(obj.store)
+            caches[obj.store_id] = listing_lookup_cache(obj.store, orders=self._list_orders(obj.store_id))
         return enrich_order_line_items(details, obj.store, indexes=caches[obj.store_id])
 
     def get_shopify_admin_url(self, obj):
