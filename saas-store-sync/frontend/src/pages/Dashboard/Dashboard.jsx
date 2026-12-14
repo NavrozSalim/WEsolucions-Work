@@ -35,6 +35,7 @@ import {
 import { Badge, EmptyState, KPICard, PageHeader } from '../../components/design';
 import { useSidebarActivity } from '../../context/SidebarActivityContext';
 import { ThemeContext } from '../../context/ThemeContext';
+import ThemedSelect from '../../components/ui/ThemedSelect';
 
 function catalogLink({ storeId, status } = {}) {
     const params = new URLSearchParams();
@@ -405,7 +406,7 @@ export default function Dashboard() {
                 description="Inventory and orders — counts, trends, and store detail in one place."
                 actions={
                     <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-                        <select
+                        <ThemedSelect
                             value={selectedStore}
                             onChange={(e) => setSelectedStore(e.target.value)}
                             className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 sm:w-auto sm:min-w-[160px] sm:py-1.5"
@@ -416,7 +417,7 @@ export default function Dashboard() {
                                     {s.name}
                                 </option>
                             ))}
-                        </select>
+                        </ThemedSelect>
                         <div className="flex w-full gap-1 sm:w-auto">
                             {['7', '30'].map((r) => (
                                 <button

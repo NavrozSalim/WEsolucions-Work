@@ -22,6 +22,7 @@ import {
 } from '../../services/listingService';
 import ListingFormModal from './ListingFormModal';
 import VendorScopeMenu from '../catalog/VendorScopeMenu';
+import ThemedSelect from '../ui/ThemedSelect';
 
 const PAGE_SIZE = 10;
 
@@ -787,7 +788,7 @@ export default function InventoryManagementPanel({ storeId, marketplaceCode = ''
                         onSelectScope={handleResetOption}
                     />
                     <div className="flex items-center gap-1.5">
-                        <select
+                        <ThemedSelect
                             className="max-w-40 rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-2 text-xs text-slate-900 dark:text-slate-100"
                             value={exportScope}
                             onChange={(e) => setExportScope(e.target.value)}
@@ -796,7 +797,7 @@ export default function InventoryManagementPanel({ storeId, marketplaceCode = ''
                             <option value="all">Export: all products</option>
                             <option value="filter">Export: current filter</option>
                             <option value="failed">Export: failed only</option>
-                        </select>
+                        </ThemedSelect>
                         <Button variant="secondary" size="sm" onClick={handleExport} disabled={exporting || !storeId}>
                             <FileDown className="mr-1.5 h-4 w-4" />
                             {exporting ? 'Exporting…' : 'Export'}
@@ -846,7 +847,7 @@ export default function InventoryManagementPanel({ storeId, marketplaceCode = ''
                         onChange={(e) => setSearch(e.target.value)}
                         className="min-w-48 flex-1 rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100"
                     />
-                    <select
+                    <ThemedSelect
                         className="rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-2 text-xs text-slate-900 dark:text-slate-100"
                         value={syncFilter}
                         onChange={(e) => setSyncFilter(e.target.value)}
@@ -856,7 +857,7 @@ export default function InventoryManagementPanel({ storeId, marketplaceCode = ''
                         <option value="scraped">Scraped</option>
                         <option value="synced">Synced</option>
                         <option value="failed">Failed</option>
-                    </select>
+                    </ThemedSelect>
                     <Button variant="secondary" size="sm" onClick={load} disabled={loading}>
                         <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                     </Button>

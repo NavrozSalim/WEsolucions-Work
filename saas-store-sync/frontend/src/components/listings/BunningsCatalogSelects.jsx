@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Loader2, Search } from 'lucide-react';
 import { getBunningsAttributes, getBunningsCategories, getBunningsLogistics } from '../../services/listingService';
+import ThemedSelect from '../ui/ThemedSelect';
 
 /**
  * Searchable Bunnings (Mirakl H11) category picker. Value stored is the hierarchy code.
@@ -323,7 +324,7 @@ export function BunningsLogisticSelect({ storeId, value, onChange, required = fa
             <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                 logistic-class {required ? <span className="text-rose-500">*</span> : null}
             </label>
-            <select
+            <ThemedSelect
                 value={value || ''}
                 onChange={(e) => {
                     const code = e.target.value;
@@ -338,7 +339,7 @@ export function BunningsLogisticSelect({ storeId, value, onChange, required = fa
                         {opt.label}
                     </option>
                 ))}
-            </select>
+            </ThemedSelect>
             {error && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{error}</p>}
         </div>
     );
@@ -485,7 +486,7 @@ export function BunningsAttributeFields({ storeId, hierarchy, value, onChange })
                         return (
                             <div key={field.code}>
                                 {nameEl}
-                                <select
+                                <ThemedSelect
                                     value={selectedCode}
                                     required={!!field.required}
                                     onChange={(e) => setCode(field.code, e.target.value)}
@@ -497,7 +498,7 @@ export function BunningsAttributeFields({ storeId, hierarchy, value, onChange })
                                             {opt.label || opt.code}
                                         </option>
                                     ))}
-                                </select>
+                                </ThemedSelect>
                             </div>
                         );
                     }

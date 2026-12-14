@@ -1,5 +1,6 @@
 import { AlertTriangle, Clock, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import Select from '../ui/Select';
+import ThemedSelect from '../ui/ThemedSelect';
 
 /**
  * Auto Scheduling step (store wizards): the Auto Scraping and Scheduled Updates cards.
@@ -263,13 +264,13 @@ export function RunTimesEditor({ times, onChange, maxTimes, defaultTime, label =
                     const minuteOptions = MINUTES.includes(m) ? MINUTES : [...MINUTES, m].sort();
                     return (
                         <div key={idx} className="flex gap-1.5 items-center">
-                            <select value={h} onChange={(e) => setTime(idx, 'h', e.target.value)} className={SELECT_CLASS} aria-label={`${idPrefix} run time ${idx + 1} hour`}>
+                            <ThemedSelect value={h} onChange={(e) => setTime(idx, 'h', e.target.value)} className={SELECT_CLASS} aria-label={`${idPrefix} run time ${idx + 1} hour`}>
                                 {HOURS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                            </select>
+                            </ThemedSelect>
                             <span className="text-slate-500 dark:text-slate-400">:</span>
-                            <select value={m} onChange={(e) => setTime(idx, 'm', e.target.value)} className={SELECT_CLASS} aria-label={`${idPrefix} run time ${idx + 1} minute`}>
+                            <ThemedSelect value={m} onChange={(e) => setTime(idx, 'm', e.target.value)} className={SELECT_CLASS} aria-label={`${idPrefix} run time ${idx + 1} minute`}>
                                 {minuteOptions.map((o) => <option key={o} value={o}>{o}</option>)}
-                            </select>
+                            </ThemedSelect>
                             {times.length > 1 && (
                                 <button
                                     type="button"

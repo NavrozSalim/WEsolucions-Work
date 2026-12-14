@@ -1,3 +1,4 @@
+import ThemedSelect from './ThemedSelect';
 export default function Select({ label, options, className = '', ...props }) {
     return (
         <div className={className}>
@@ -6,7 +7,7 @@ export default function Select({ label, options, className = '', ...props }) {
                     {label}
                 </label>
             )}
-            <select
+            <ThemedSelect
                 className="block w-full rounded-lg border border-slate-200 bg-white text-slate-900 shadow-card [color-scheme:light] focus:border-accent-500 focus:ring-2 focus:ring-accent-500/20 px-3 py-2 text-sm outline-hidden dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 {...props}
             >
@@ -26,7 +27,7 @@ export default function Select({ label, options, className = '', ...props }) {
                         ? <optgroup key={`${block.group}-${i}`} label={block.group}>{items}</optgroup>
                         : items;
                 })}
-            </select>
+            </ThemedSelect>
         </div>
     );
 }

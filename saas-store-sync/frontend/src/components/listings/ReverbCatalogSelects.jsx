@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Loader2, Search } from 'lucide-react';
 import { getReverbCategories, getReverbConditions } from '../../services/listingService';
+import ThemedSelect from '../ui/ThemedSelect';
 
 /**
  * Searchable Reverb category picker. Value stored is the category UUID (or name if unresolved).
@@ -158,7 +159,7 @@ export function ReverbConditionSelect({ storeId, value, onChange, required = fal
             <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Condition {required ? <span className="text-rose-500">*</span> : null}
             </label>
-            <select
+            <ThemedSelect
                 value={value || ''}
                 onChange={(e) => {
                     const uuid = e.target.value;
@@ -173,7 +174,7 @@ export function ReverbConditionSelect({ storeId, value, onChange, required = fal
                         {opt.label}
                     </option>
                 ))}
-            </select>
+            </ThemedSelect>
             {error && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{error}</p>}
         </div>
     );

@@ -80,6 +80,7 @@ import {
 import { getListingUploads, downloadListingUploadErrors, exportListingUpload, deleteListingUpload } from '../../services/listingService';
 import { useSidebarActivity } from '../../context/SidebarActivityContext';
 import { placeFixedMenu } from '../../utils/fixedMenuPosition';
+import ThemedSelect from '../../components/ui/ThemedSelect';
 
 const syncStatusVariant = {
     synced: 'success',
@@ -3382,7 +3383,7 @@ export default function Catalog() {
                                     onSelectScope={handleResetPendingOption}
                                 />
                                 <div className="flex items-center gap-1.5">
-                                    <select
+                                    <ThemedSelect
                                         className="rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-2 text-xs text-slate-900 dark:text-slate-100 max-w-40"
                                         value={exportScope}
                                         onChange={(e) => setExportScope(e.target.value)}
@@ -3391,7 +3392,7 @@ export default function Catalog() {
                                         <option value="all">Export: all products</option>
                                         <option value="filter">Export: current filter</option>
                                         <option value="failed">Export: failed only</option>
-                                    </select>
+                                    </ThemedSelect>
                                     <Button
                                         variant="secondary"
                                         size="sm"
@@ -3526,7 +3527,7 @@ export default function Catalog() {
                                     onChange={(e) => setSearch(e.target.value)}
                                 />
                             </div>
-                            <select
+                            <ThemedSelect
                                 className="rounded-md border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-accent-500 focus:ring-1 focus:ring-accent-500 outline-hidden"
                                 value={statusFilter}
                                 onChange={(e) => {
@@ -3540,7 +3541,7 @@ export default function Catalog() {
                                 <option value="needs_attention">Needs attention</option>
                                 <option value="pending">Pending</option>
                                 <option value="failed">Failed</option>
-                            </select>
+                            </ThemedSelect>
                         </div>
                     </div>
 
@@ -4057,7 +4058,7 @@ export default function Catalog() {
                 {storeVendors.length > 1 ? (
                     <label className="block space-y-1">
                         <span className="text-xs font-medium text-slate-700 dark:text-slate-300">Vendor</span>
-                        <select
+                        <ThemedSelect
                             className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
                             value={resetPendingVendorId}
                             onChange={(e) => setResetPendingVendorId(e.target.value)}
@@ -4069,7 +4070,7 @@ export default function Catalog() {
                                     {v.name || v.code || 'Vendor'}
                                 </option>
                             ))}
-                        </select>
+                        </ThemedSelect>
                         <span className="block text-xs text-slate-500 dark:text-slate-400">
                             {resetPendingVendorId
                                 ? 'Only this vendor\'s listings are reset; other vendors stay as they are.'
