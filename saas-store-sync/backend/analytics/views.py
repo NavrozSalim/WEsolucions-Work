@@ -107,7 +107,7 @@ class DashboardSummaryView(APIView):
     def get(self, request):
         user = request.user
         store_id = request.query_params.get('store_id')
-        cache_key = f'analytics:dashboard:v4:user={user.id}:store={store_id or "all"}'
+        cache_key = f'analytics:dashboard:v5:user={user.id}:store={store_id or "all"}'
         cached = cache.get(cache_key)
         if cached is not None:
             return Response(cached)
@@ -119,10 +119,18 @@ class DashboardSummaryView(APIView):
         )
         if store_id:
             stores = stores.filter(id=store_id)
+        # Same counting rules as the Catalog store list, so both pages show the same number:
+        # only active mappings, and fully managed stores count their managed listings.
+        stores = stores.annotate(managed_listing_total=Count('managed_listings'))
         store_ids = list(stores.values_list('id', flat=True))
 
-        mappings = ProductMapping.objects.filter(store_id__in=store_ids)
-        total_products = mappings.count()
+        mappings = ProductMapping.objects.filter(store_id__in=store_ids, is_active=True)
+        managed_total = sum(
+            int(getattr(s, 'managed_listing_total', 0) or 0)
+            for s in stores
+            if (s.management_mode or '') == 'full_store'
+        )
+        total_products = mappings.count() + managed_total
         out_of_stock_count = mappings.filter(
             Q(store_stock=0) | Q(store_stock__isnull=True)
         ).count()
@@ -199,7 +207,11 @@ class DashboardSummaryView(APIView):
                 'marketplace_name': store.marketplace.name if store.marketplace_id else None,
                 'connection_status': store.connection_status,
                 'is_active': store.is_active,
-                'product_count': row.get('product_count', 0) or 0,
+                'product_count': (
+                    int(getattr(store, 'managed_listing_total', 0) or 0)
+                    if (store.management_mode or '') == 'full_store'
+                    else (row.get('product_count', 0) or 0)
+                ),
                 'synced_count': synced,
                 'needs_attention_count': needs_attention,
                 'pending_count': pending,

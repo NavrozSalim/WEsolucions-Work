@@ -6,6 +6,7 @@ import Select from '../../components/ui/Select';
 import PageHeader from '../../components/design/PageHeader';
 import Badge from '../../components/design/Badge';
 import EmptyState from '../../components/design/EmptyState';
+import { formatDateTime } from '../../utils/format';
 import {
     cancelAutoBotJob,
     createAutoBotJob,
@@ -54,7 +55,42 @@ function hintFor(jobType) {
 }
 
 function formatTime(value) {
-    return value ? new Date(value).toLocaleString() : '';
+    return value ? formatDateTime(value) : '';
+}
+
+// Windows exit codes the bot can end with, in plain words.
+const EXIT_CODE_TEXT = {
+    3221225786: 'The bot window was closed before it finished.',
+    3221225477: 'The bot crashed.',
+};
+
+/** Short summary first; the full bot log (tracebacks and all) sits behind a toggle. */
+function JobNote({ note }) {
+    const [open, setOpen] = useState(false);
+    const lines = String(note || '').split('\n');
+    const first = lines[0].trim();
+    const exit = first.match(/exited with code (\d+)/i);
+    const summary = exit && EXIT_CODE_TEXT[Number(exit[1])]
+        ? `${EXIT_CODE_TEXT[Number(exit[1])]} (code ${exit[1]})`
+        : first;
+    const hasMore = lines.length > 1 || summary !== first;
+    return (
+        <div className="mt-2 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+            <p className="whitespace-pre-line">{summary}</p>
+            {hasMore && (
+                <>
+                    <button
+                        type="button"
+                        onClick={() => setOpen((o) => !o)}
+                        className="mt-1 font-medium text-accent-600 hover:underline dark:text-accent-400"
+                    >
+                        {open ? 'Hide log' : 'Show log'}
+                    </button>
+                    {open && <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px]">{note}</pre>}
+                </>
+            )}
+        </div>
+    );
 }
 
 function errorText(err, fallback) {
@@ -272,6 +308,11 @@ export default function AutoBot() {
                             Any laptop can run any store it has set up. A store runs one job at a time (Etsy and Reverb together), oldest first.
                         </p>
                     </div>
+                    {laptops.length > 0 && !laptops.some((l) => l.last_used_at && now - Date.parse(l.last_used_at) < ONLINE_MS) && (
+                        <p className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                            Every laptop is offline. A job you send will wait until one comes back online.
+                        </p>
+                    )}
                     {laptops.length === 0 ? (
                         <p className="px-5 py-6 text-sm text-slate-500 dark:text-slate-400">
                             No laptop is set up yet. Jobs wait here until one starts.
@@ -377,11 +418,7 @@ export default function AutoBot() {
                                                 </span>
                                             </div>
                                         )}
-                                        {job.note && (
-                                            <p className="mt-2 whitespace-pre-line rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
-                                                {job.note}
-                                            </p>
-                                        )}
+                                        {job.note && <JobNote note={job.note} />}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2 lg:justify-end">
                                         {job.has_remaining_file && (

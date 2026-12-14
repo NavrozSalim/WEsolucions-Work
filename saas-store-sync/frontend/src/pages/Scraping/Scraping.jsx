@@ -505,17 +505,20 @@ export default function Scraping() {
                     {files.length > 0 ? ` Selected ${files.map((item) => item.name).join(', ')}.` : ''}
                 </p>
 
-                <label className="mt-4 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
-                    <input
-                        type="checkbox"
-                        className="mt-1"
-                        checked={useSample}
-                        onChange={(e) => setUseSample(e.target.checked)}
-                    />
-                    <span>
-                        Use local sample pages. Leave this off. When it is on, the file URLs are ignored and the table shows the fake list (B0SAMPLE01, Steel Cookware Set), not Amazon.
-                    </span>
-                </label>
+                {/* Developer-only switch: hidden on the live site. */}
+                {import.meta.env.DEV && (
+                    <label className="mt-4 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
+                        <input
+                            type="checkbox"
+                            className="mt-1"
+                            checked={useSample}
+                            onChange={(e) => setUseSample(e.target.checked)}
+                        />
+                        <span>
+                            Use local sample pages. Leave this off. When it is on, the file URLs are ignored and the table shows the fake list (B0SAMPLE01, Steel Cookware Set), not Amazon.
+                        </span>
+                    </label>
+                )}
 
                 <div className="mt-6 space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
                     <div>

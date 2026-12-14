@@ -15,8 +15,8 @@ export const CRITICAL_ACTION_OPTIONS = [
     },
     {
         id: 'full_critical',
-        label: 'Critical option',
-        modalTitle: 'Critical action',
+        label: 'Emergency stop: zero ALL inventory and deactivate store',
+        modalTitle: 'Emergency stop',
         modalMessage:
             'If you click Yes, all listing inventory for this store will be set to 0 on the marketplace (where possible), local stock will be cleared, and this store will be deactivated including its scheduled sync toggle. Only use this if something went wrong and you need an immediate stop.',
         confirmLabel: 'Yes, zero inventory and deactivate',
@@ -110,8 +110,13 @@ function useActionMenu() {
             if (triggerRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return;
             setOpen(false);
         };
+        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', handler);
+            document.removeEventListener('keydown', onKey);
+        };
     }, [open]);
 
     const toggle = () => {

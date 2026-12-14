@@ -2221,7 +2221,7 @@ export default function Orders() {
                     </div>
                 )}
                 {selectedStore && (
-                    <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:pb-0.5">
+                    <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:pb-0.5">
                         {isAutoPurchaseOnly ? (
                             <Button
                                 variant="primary"
@@ -2615,7 +2615,6 @@ export default function Orders() {
                                                     <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[o.status] || STATUS_STYLES.new}`}>
                                                         {STATUS_LABELS[o.status] || o.status}
                                                     </span>
-                                                    {o.purchase_check && <div><PurchaseCheckBadge check={o.purchase_check} /></div>}
                                                     {Number(o.refunded_amount_cents) > 0 && (
                                                         <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
                                                             {money(o.refunded_amount_cents, currency)} refunded
@@ -2623,6 +2622,12 @@ export default function Orders() {
                                                     )}
                                                 </div>
                                             </div>
+                                            {/* The purchase badge can be long, so it gets its own full-width row. */}
+                                            {o.purchase_check && (
+                                                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                                    <PurchaseCheckBadge check={o.purchase_check} />
+                                                </div>
+                                            )}
                                             <div className="mt-3 flex flex-wrap items-center gap-2">
                                                 {primaryTicket ? (
                                                     <button
@@ -2713,17 +2718,17 @@ export default function Orders() {
                                                     />
                                                 </th>
                                             )}
-                                            <th className="px-4 py-2.5">Ordered</th>
-                                            <th className="px-4 py-2.5">{orderIdLabel}</th>
-                                            <th className="px-4 py-2.5">Vendor PO</th>
-                                            <th className="px-4 py-2.5">Customer</th>
-                                            <th className="px-4 py-2.5">Items</th>
-                                            <th className="px-4 py-2.5">Source</th>
-                                            <th className="px-4 py-2.5">Total</th>
-                                            <th className="px-4 py-2.5">Status</th>
-                                            {showTracking && <th className="px-4 py-2.5">Tracking</th>}
-                                            <th className="px-4 py-2.5">Ticket</th>
-                                            <th className="px-4 py-2.5 text-right">Actions</th>
+                                            <th className="px-3 py-2.5">Ordered</th>
+                                            <th className="px-3 py-2.5">{orderIdLabel}</th>
+                                            <th className="px-3 py-2.5">Vendor PO</th>
+                                            <th className="px-3 py-2.5">Customer</th>
+                                            <th className="px-3 py-2.5">Items</th>
+                                            <th className="px-3 py-2.5">Source</th>
+                                            <th className="px-3 py-2.5">Total</th>
+                                            <th className="px-3 py-2.5">Status</th>
+                                            {showTracking && <th className="px-3 py-2.5">Tracking</th>}
+                                            <th className="px-3 py-2.5">Ticket</th>
+                                            <th className="sticky right-0 z-10 bg-slate-50 px-3 py-2.5 text-right shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-800">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2746,11 +2751,11 @@ export default function Orders() {
                                                                 />
                                                             </td>
                                                         )}
-                                                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                                                        <td className="whitespace-nowrap px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
                                                             {formatDate(orderedAt, orderDateTz)}
                                                             {o.is_history && <span className="mt-0.5 inline-block rounded-full bg-slate-100 px-1.5 py-px text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">History</span>}
                                                         </td>
-                                                        <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                                                        <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-slate-100">
                                                             {o.invoice_number || o.external_order_key || '—'}
                                                             <p className="text-[11px] font-normal capitalize text-slate-400">{o.environment}</p>
                                                             {o.shopify_admin_url && (
@@ -2765,21 +2770,21 @@ export default function Orders() {
                                                                 </a>
                                                             )}
                                                         </td>
-                                                        <td className="px-4 py-2.5 text-xs">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}{po.vendor_reference && <span className="block text-slate-500">Order: {po.vendor_reference}</span>}{po.tracking_number && <span className="block text-slate-500">Tracking: {po.tracking_number}</span>}</div>)}</td>
-                                                        <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
+                                                        <td className="px-3 py-2.5 text-xs">{(o.vendor_pos || []).map(po => <div key={po.vendor_id}>{po.number}{po.vendor_reference && <span className="block text-slate-500">Order: {po.vendor_reference}</span>}{po.tracking_number && <span className="block text-slate-500">Tracking: {po.tracking_number}</span>}</div>)}</td>
+                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
                                                             <p>{customerName(o)}</p>
                                                             {o.details?.customer?.email && (
                                                                 <p className="text-xs text-slate-500 dark:text-slate-400">{o.details.customer.email}</p>
                                                             )}
                                                         </td>
-                                                        <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">{itemsSummary(o)}</td>
-                                                        <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
+                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">{itemsSummary(o)}</td>
+                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
                                                             <SourceLinkCell order={o} />
                                                         </td>
-                                                        <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
+                                                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
                                                             {money(o.details?.totals?.totalCents ?? o.total_amount_cents, currency)}
                                                         </td>
-                                                        <td className="px-4 py-2.5">
+                                                        <td className="px-3 py-2.5">
                                                             <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[o.status] || STATUS_STYLES.new}`}>
                                                                 {STATUS_LABELS[o.status] || o.status}
                                                             </span>
@@ -2791,11 +2796,11 @@ export default function Orders() {
                                                             )}
                                                         </td>
                                                         {showTracking && (
-                                                            <td className="px-4 py-2.5 align-top">
+                                                            <td className="px-3 py-2.5 align-top">
                                                                 <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
                                                             </td>
                                                         )}
-                                                        <td className="px-4 py-2.5">
+                                                        <td className="px-3 py-2.5">
                                                             {primaryTicket ? (
                                                                 <button
                                                                     type="button"
@@ -2815,7 +2820,7 @@ export default function Orders() {
                                                                 <span className="text-xs text-slate-400">—</span>
                                                             )}
                                                         </td>
-                                                        <td className="px-4 py-2.5">
+                                                        <td className="sticky right-0 z-10 bg-white px-3 py-2.5 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.25)] dark:bg-slate-900">
                                                             <div className="flex items-center justify-end gap-1">
                                                                 {!isFileOrder(o) && (<>
                                                                 <button

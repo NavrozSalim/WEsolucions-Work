@@ -50,6 +50,14 @@ export default function TemporaryOfsModal({ open, onClose, storeId, onApplied })
         };
     }, [open, storeId]);
 
+    // Escape closes the dialog.
+    useEffect(() => {
+        if (!open) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
+
     if (!open) return null;
 
     const hasFile = !!status?.has_file;

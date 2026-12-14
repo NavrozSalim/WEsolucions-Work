@@ -58,6 +58,7 @@ import TemporaryOfsModal from '../../components/catalog/TemporaryOfsModal';
 import MydealMarketplaceUploadModal from '../../components/catalog/MydealMarketplaceUploadModal';
 import ListingFormModal from '../../components/listings/ListingFormModal';
 import VendorFileButton from '../../components/catalog/VendorFileButton';
+import { formatNumber, vendorName } from '../../utils/format';
 import BulkListingModal from '../../components/listings/BulkListingModal';
 import MarketplaceLookupModal from '../../components/listings/MarketplaceLookupModal';
 import CreatedProductsPanel from '../../components/listings/CreatedProductsPanel';
@@ -725,7 +726,7 @@ function vendorIngestQueue(vendor) {
  */
 function VendorProgressStrip({ vendor, tracking, onStopScrape, stopping, storeId, onFileUploaded }) {
     if (!vendor || !vendor.has_products) return null;
-    const label = vendor.label || (vendor.code || 'vendor').toUpperCase();
+    const label = vendorName(vendor.label || vendor.code) || 'Vendor';
     const runner = vendor.runner || 'live';
     const isFileVendor = runner === 'file' && Boolean(vendor.file);
     const runnerLabel = runner === 'desktop'
@@ -833,8 +834,13 @@ function VendorProgressStrip({ vendor, tracking, onStopScrape, stopping, storeId
                             {statusPill}
                         </h3>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                            {vendor.scraped || 0}/{vendor.total || 0} products populated · {isFileVendor ? 'stock updated' : 'last upload'} {lastAgo} · {recent5} in last 5 min · {recent24} in last 24 h
+                            {formatNumber(vendor.scraped || 0)}/{formatNumber(vendor.total || 0)} products populated · {isFileVendor ? 'stock updated' : 'last upload'} {lastAgo} · {recent5} in last 5 min · {recent24} in last 24 h
                         </p>
+                        {!isFileVendor && (vendor.total || 0) > 0 && !(vendor.scraped > 0) && recent24 === 0 && (
+                            <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                                Nothing populated in the last 24 h. If a scrape has run, open the Logs tab to see why it failed.
+                            </p>
+                        )}
                         {isFileVendor && (
                             <p className="text-xs text-slate-500 dark:text-slate-400">
                                 {vendor.file.has_file
@@ -1782,7 +1788,7 @@ export default function Catalog() {
             return;
         }
         const active = getActiveVendor(vendors);
-        const activeLabel = active?.label || (active?.code || 'vendor').toUpperCase();
+        const activeLabel = vendorName(active?.label || active?.code) || 'Vendor';
         const jobStatus = vendorIngestJob(active)?.status;
         if (jobStatus === 'cancelled') {
             setTrackingScrape(false);
@@ -1808,7 +1814,7 @@ export default function Catalog() {
             setTrackingScrape(false);
             setFlowStatus('success');
             const parts = vendors.map(
-                (v) => `${v.total} ${v.label || v.code.toUpperCase()}`,
+                (v) => `${v.total} ${vendorName(v.label || v.code)}`,
             );
             setMessage(
                 `Done. ${parts.join(' + ')} product(s) now have prices from your computer.`,
@@ -2168,7 +2174,7 @@ export default function Catalog() {
                     setFlowStatus('scraping');
                     const parts = pendingVendors.length > 0
                         ? pendingVendors.map((v) => {
-                            const lbl = v.label || (v.code || '').toUpperCase();
+                            const lbl = vendorName(v.label || v.code);
                             return `${lbl}: ${v.scraped || 0}/${v.total || 0} populated (${vendorSyncPending(v)} remaining)`;
                         })
                         : desktopJobsFromApi.map((j) =>
@@ -2813,7 +2819,7 @@ export default function Catalog() {
                                     <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                                         {selectedStoreData.marketplace_name || '—'}
                                         {selectedStoreData.product_count != null &&
-                                            ` · ${selectedStoreData.product_count} product${selectedStoreData.product_count !== 1 ? 's' : ''}`}
+                                            ` · ${formatNumber(selectedStoreData.product_count)} product${selectedStoreData.product_count !== 1 ? 's' : ''}`}
                                         {selectedStoreData.schedule_active === false && (
                                             <span className="text-amber-600 dark:text-amber-400"> · Schedule off</span>
                                         )}
@@ -3032,7 +3038,7 @@ export default function Catalog() {
                                 ? 'Bulk Create / Mapped / Delete files and single Create / Delete. Edit, publish, and inventory push are under Logs.'
                                 : catalogIngestPending
                                     ? 'Reading the file and saving rows. This list updates on its own — you can stay on this page.'
-                                    : 'Files uploaded for this store; sync or scrape per row.'}
+                                    : 'Files uploaded for this store. Use the row menu to scrape, download or delete a file.'}
                         </p>
                     </div>
 
@@ -3444,7 +3450,7 @@ export default function Catalog() {
                                     titleText = 'Choose one vendor, or all vendors, to refresh price and stock.';
                                 } else if (vendorList.length > 0) {
                                     const labels = vendorList
-                                        .map((v) => v.label || (v.code || '').toUpperCase())
+                                        .map((v) => vendorName(v.label || v.code))
                                         .join(' / ');
                                     titleText = `Refresh vendor price and stock for all active listings (${labels} uses your computer for part of this).`;
                                 } else {
@@ -3621,7 +3627,16 @@ export default function Catalog() {
                                                 <td className="text-right font-mono text-sm align-middle whitespace-nowrap text-slate-600 dark:text-slate-400">
                                                     {formatPrice(product.vendor_price)}
                                                 </td>
-                                                <td className="text-right font-mono text-sm align-middle whitespace-nowrap">{formatPrice(product.store_price)}</td>
+                                                <td className="text-right font-mono text-sm align-middle whitespace-nowrap">
+                                                    {product.sync_status === 'failed' ? (
+                                                        <span
+                                                            className="text-slate-400 dark:text-slate-500"
+                                                            title="Placeholder price. The scrape failed, so this listing is held at stock 0 and the real price returns after a good scrape."
+                                                        >
+                                                            {formatPrice(product.store_price)}*
+                                                        </span>
+                                                    ) : formatPrice(product.store_price)}
+                                                </td>
                                                 <td className="text-right font-mono text-sm align-middle">{product.store_stock ?? '—'}</td>
                                                 {showFixedColumns && (
                                                     <>
@@ -3839,7 +3854,7 @@ export default function Catalog() {
                         {storeList.map((s) => (
                             <div
                                 key={s.id}
-                                className={`flex w-full items-center justify-between gap-3 rounded-lg border p-4 transition cursor-pointer ${
+                                className={`group flex w-full items-center justify-between gap-3 rounded-lg border p-4 transition cursor-pointer ${
                                     selectedStore === s.id
                                         ? 'border-accent-500 dark:border-accent-500 bg-accent-50/50 dark:bg-accent-900/20 ring-1 ring-accent-500/20'
                                         : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/50 hover:border-slate-300 dark:hover:border-slate-600'
@@ -3849,7 +3864,7 @@ export default function Catalog() {
                                     type="button"
                                     onClick={() => {
                                         setSelectedStore(s.id);
-                                        setViewMode('history');
+                                        setViewMode('products');
                                         setCurrentPage(1);
                                     }}
                                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
@@ -3860,7 +3875,7 @@ export default function Catalog() {
                                     <div className="min-w-0">
                                         <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{s.name}</p>
                                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                                            {s.product_count} product{s.product_count !== 1 ? 's' : ''}
+                                            {formatNumber(s.product_count)} product{s.product_count !== 1 ? 's' : ''}
                                             {s.marketplace_name && ` · ${s.marketplace_name}`}
                                             {s.schedule_active === false && (
                                                 <span className="text-amber-600 dark:text-amber-400"> · Schedule off</span>
@@ -3875,7 +3890,7 @@ export default function Catalog() {
                                         setDeleteStoreConfirm(s);
                                     }}
                                     disabled={deletingStoreId === s.id}
-                                    className="shrink-0 rounded-md p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-900/20 dark:hover:text-rose-400 transition"
+                                    className="shrink-0 rounded-md p-2 text-slate-400 lg:opacity-0 focus:opacity-100 lg:group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-900/20 dark:hover:text-rose-400 transition"
                                     title="Delete store"
                                 >
                                     <Trash2 className="h-4 w-4" />
@@ -4023,6 +4038,7 @@ export default function Catalog() {
                 confirmLabel={criticalChoice?.confirmLabel || 'Confirm'}
                 cancelLabel="Cancel"
                 variant="danger"
+                requireText={criticalChoice?.id === 'full_critical' ? (selectedStoreData?.name || '') : ''}
                 loading={criticalLoading}
                 onConfirm={handleCriticalActionConfirm}
                 onCancel={() => !criticalLoading && setCriticalModalOpen(false)}

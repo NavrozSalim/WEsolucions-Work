@@ -6,6 +6,14 @@ export default function Modal({ open, onClose, title, children }) {
         return () => { document.body.style.overflow = ''; };
     }, [open]);
 
+    // Escape closes the dialog.
+    useEffect(() => {
+        if (!open || !onClose) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
+
     if (!open) return null;
 
     return (

@@ -57,8 +57,13 @@ function ActionsDropdown({ store, conn, validatingId, updatingId, stoppingId, on
             ) return;
             setOpen(false);
         };
+        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', handler);
+            document.removeEventListener('keydown', onKey);
+        };
     }, [open]);
 
     const items = [
@@ -72,7 +77,7 @@ function ActionsDropdown({ store, conn, validatingId, updatingId, stoppingId, on
                 : 'text-amber-600 dark:text-amber-400',
         },
         {
-            label: 'Update',
+            label: 'Update catalog from marketplace',
             icon: <RefreshCw className={`h-4 w-4 shrink-0 ${updatingId === store.id ? 'animate-spin' : ''}`} />,
             onClick: () => onUpdate(store),
             disabled: updatingId === store.id || conn !== 'connected' || store.management_mode === 'full_store',
@@ -86,7 +91,7 @@ function ActionsDropdown({ store, conn, validatingId, updatingId, stoppingId, on
             className: 'text-rose-600 dark:text-rose-400',
         }] : []),
         {
-            label: 'Edit',
+            label: 'Edit settings',
             icon: <Pencil className="h-4 w-4 shrink-0" />,
             onClick: () => onEdit(store),
             className: 'text-accent-700 dark:text-accent-400',
@@ -210,6 +215,8 @@ export default function StoreSettings() {
 
     useEffect(() => refresh(), [refresh]);
 
+    // Schedules only run for active stores, so a scheduled store that is off is silently paused.
+    const pausedScheduleStores = stores.filter((s) => s.is_active === false && s.sync_schedule?.enabled);
     const filteredStores = stores.filter((s) =>
         !search || (s.name || '').toLowerCase().includes(search.toLowerCase())
     );
@@ -342,7 +349,7 @@ export default function StoreSettings() {
             {/* Header */}
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Store Settings</h1>
+                    <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Stores</h1>
                     <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                         Manage your connected stores, pricing rules, and inventory settings.
                     </p>
@@ -352,6 +359,17 @@ export default function StoreSettings() {
                     Create New Store
                 </Button>
             </div>
+
+            {pausedScheduleStores.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                    <strong>
+                        {pausedScheduleStores.length === 1
+                            ? `${pausedScheduleStores[0].name} has a schedule but is switched off.`
+                            : `${pausedScheduleStores.length} stores have a schedule but are switched off.`}
+                    </strong>{' '}
+                    Scheduled syncs only run for active stores. Turn the Active switch on to resume them.
+                </div>
+            )}
 
             {/* Table card */}
             <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
@@ -451,9 +469,16 @@ export default function StoreSettings() {
                                             </td>
                                             <td className="align-middle text-sm text-slate-500 dark:text-slate-400">
                                                 {schedLabel ? (
-                                                    <span className="inline-flex items-center gap-1">
-                                                        <Clock className="h-3 w-3" />
-                                                        {schedLabel}
+                                                    <span className="inline-flex flex-col gap-0.5">
+                                                        <span className="inline-flex items-center gap-1">
+                                                            <Clock className="h-3 w-3" />
+                                                            {schedLabel}
+                                                        </span>
+                                                        {store.is_active === false && (
+                                                            <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                                                                Paused: store is off
+                                                            </span>
+                                                        )}
                                                     </span>
                                                 ) : '—'}
                                             </td>
@@ -514,6 +539,7 @@ export default function StoreSettings() {
                 open={!!deleteConfirm}
                 title="Delete store"
                 message={`Delete "${deleteConfirm?.name}"? All products, mappings, and settings will be permanently removed. This cannot be undone.`}
+                requireText={deleteConfirm?.name || ''}
                 confirmLabel="Delete"
                 variant="danger"
                 loading={deletingId === deleteConfirm?.id}

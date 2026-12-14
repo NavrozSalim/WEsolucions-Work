@@ -82,7 +82,7 @@ export function SellerPilotHubLogo({ compact = false, iconOnly = false }) {
                         dark ? 'text-slate-500' : 'text-slate-400'
                     }`}
                 >
-                    Store Sync
+                    Marketplace automation
                 </p>
             </div>
         </div>

@@ -10,6 +10,7 @@ import {
     Send,
     User,
 } from 'lucide-react';
+import { AuthContext } from '../../context/AuthContext';
 import Button from '../../components/ui/Button';
 import Select from '../../components/ui/Select';
 import PageHeader from '../../components/design/PageHeader';
@@ -40,6 +41,9 @@ function formatDate(value) {
 }
 
 export default function Tickets() {
+    const { user } = useContext(AuthContext);
+    // The test-ticket button is a developer tool: shown on a dev build only.
+    const isAdmin = Boolean(import.meta.env.DEV);
     const [searchParams, setSearchParams] = useSearchParams();
     const initialStore = searchParams.get('store') || '';
     const initialTicket = searchParams.get('ticket') || null;
@@ -240,6 +244,9 @@ export default function Tickets() {
                         options={storeOptions}
                         disabled={storesLoading}
                     />
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        Only full-store (messaging) stores are listed. Inventory-only stores have no customer messages here.
+                    </p>
                 </div>
                 <Button
                     variant="secondary"
@@ -259,7 +266,7 @@ export default function Tickets() {
                     <FileDown className={`mr-2 h-4 w-4 ${exporting ? 'opacity-50' : ''}`} />
                     {exporting ? 'Exporting…' : 'Export Excel'}
                 </Button>
-                {!isBunnings && (
+                {isAdmin && !isBunnings && (
                 <Button
                     variant="secondary"
                     type="button"

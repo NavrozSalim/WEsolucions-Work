@@ -55,8 +55,11 @@ function ordersLink({ storeId, status } = {}) {
 function storeHealth(store) {
     const failed = store.failed_count || 0;
     const attention = store.needs_attention_count || 0;
-    if (failed > 0 || attention > 0) {
+    if (attention > 0) {
         return { label: 'Needs attention', variant: 'error' };
+    }
+    if (failed > 0) {
+        return { label: 'Has failed rows', variant: 'error' };
     }
     if ((store.pending_count || 0) > 0) {
         return { label: 'Pending', variant: 'warning' };
@@ -78,7 +81,7 @@ function storeHealth(store) {
 
 function formatCount(n) {
     if (n == null || Number.isNaN(n)) return '–';
-    return Number(n).toLocaleString();
+    return Number(n).toLocaleString('en-AU');
 }
 
 function formatRelativeTime(iso) {
@@ -326,7 +329,7 @@ export default function Dashboard() {
         {
             label: 'Needs attention',
             value: dash(needsAttention + failed),
-            sub: failed > 0 ? `${formatCount(failed)} failed · open in catalog` : 'Failed or blocked listings',
+            sub: `${formatCount(needsAttention)} need attention · ${formatCount(failed)} failed (opens the larger group)`,
             icon: AlertTriangle,
             tone: needsAttention + failed > 0 ? 'error' : 'default',
             to: catalogLink({
@@ -1017,12 +1020,12 @@ export default function Dashboard() {
                                         <th className="text-right">Listings</th>
                                         <th className="text-right">Synced</th>
                                         <th className="text-right">Pending</th>
-                                        <th className="text-right">Scraped</th>
+                                        <th className="hidden text-right 2xl:table-cell">Scraped</th>
                                         <th className="text-right">Attention</th>
                                         <th className="text-right">Failed</th>
                                         <th className="text-right">OOS</th>
-                                        <th className="text-right">Open orders</th>
-                                        <th className="text-right">Orders 30d</th>
+                                        <th className="text-right" title="Open orders">Open</th>
+                                        <th className="text-right" title="Orders in the last 30 days">30d</th>
                                         <th>Last sync</th>
                                         <th />
                                     </tr>
@@ -1054,7 +1057,7 @@ export default function Dashboard() {
                                                 <td className="text-right tabular-nums text-amber-600 dark:text-amber-400">
                                                     {formatCount(s.pending_count)}
                                                 </td>
-                                                <td className="text-right tabular-nums text-sky-600 dark:text-sky-400">
+                                                <td className="hidden text-right tabular-nums text-sky-600 dark:text-sky-400 2xl:table-cell">
                                                     {formatCount(s.scraped_count)}
                                                 </td>
                                                 <td className="text-right tabular-nums text-rose-600 dark:text-rose-400">

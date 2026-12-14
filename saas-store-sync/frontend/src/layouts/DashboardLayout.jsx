@@ -1,4 +1,4 @@
-import { useState, useContext, useEffect, useCallback } from 'react';
+import { useState, useContext, useEffect, useCallback, useRef } from 'react';
 import { Link, useLocation, Outlet } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AuthContext } from '../context/AuthContext';
@@ -51,6 +51,7 @@ function DashboardLayoutInner() {
     const [mobileOpen, setMobileOpen] = useState(false);
     const [desktopCollapsed, setDesktopCollapsed] = useState(false);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
+    const userMenuRef = useRef(null);
 
     const closeMobileSidebar = useCallback(() => setMobileOpen(false), []);
 
@@ -62,6 +63,24 @@ function DashboardLayoutInner() {
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, []);
+
+    // User menu: close on a click outside it, or on Escape. (A full-screen backdrop does not
+    // work here: the header's backdrop-blur makes it the containing block of fixed children.)
+    useEffect(() => {
+        if (!userMenuOpen) return undefined;
+        const onDown = (e) => {
+            if (userMenuRef.current && !userMenuRef.current.contains(e.target)) setUserMenuOpen(false);
+        };
+        const onKey = (e) => {
+            if (e.key === 'Escape') setUserMenuOpen(false);
+        };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [userMenuOpen]);
 
     // Prevent body scroll when mobile sidebar open
     useEffect(() => {
@@ -77,7 +96,10 @@ function DashboardLayoutInner() {
     const [isDesktop, setIsDesktop] = useState(false);
     useEffect(() => {
         const mq = window.matchMedia('(min-width: 1024px)');
-        const handler = () => setIsDesktop(mq.matches);
+        const handler = () => {
+            setIsDesktop(mq.matches);
+            if (mq.matches) setMobileOpen(false); // the drawer must not stay open over the desktop layout
+        };
         handler();
         mq.addEventListener('change', handler);
         return () => mq.removeEventListener('change', handler);
@@ -183,27 +205,6 @@ function DashboardLayoutInner() {
                     {user?.account_type !== 'vendor' && <SidebarActivityPanel activities={activities} desktopCollapsed={desktopCollapsed} />}
                 </nav>
 
-                <div
-                    className={`shrink-0 border-t p-3 ${dark ? 'border-slate-800' : 'border-slate-200'}`}
-                >
-                    <button
-                        type="button"
-                        onClick={toggleTheme}
-                        className={`flex w-full items-center gap-3 rounded-md text-sm font-medium transition-colors ${
-                            desktopCollapsed ? 'lg:justify-center lg:px-0' : 'px-3 py-2'
-                        } py-2 ${
-                            dark
-                                ? 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
-                                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                        }`}
-                        aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-                    >
-                        {dark ? <Sun className="h-5 w-5 shrink-0" /> : <Moon className="h-5 w-5 shrink-0" />}
-                        {!desktopCollapsed && (
-                            <span>{dark ? 'Light mode' : 'Dark mode'}</span>
-                        )}
-                    </button>
-                </div>
             </aside>
 
             {/* Main content — padding matches sidebar width on desktop */}
@@ -244,7 +245,7 @@ function DashboardLayoutInner() {
                     >
                         {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
                     </button>
-                    <div className="relative">
+                    <div className="relative" ref={userMenuRef}>
                             <button
                                 type="button"
                                 className={`flex items-center gap-2 px-2 py-1.5 rounded-md transition-colors ${
@@ -270,11 +271,6 @@ function DashboardLayoutInner() {
                             </button>
                             {userMenuOpen && (
                                 <>
-                                    <div
-                                        className="fixed inset-0 z-10"
-                                        onClick={() => setUserMenuOpen(false)}
-                                        aria-hidden="true"
-                                    />
                                     <div
                                         className={`absolute right-0 mt-1 w-56 z-20 rounded-lg border py-1 shadow-dropdown ${
                                             dark

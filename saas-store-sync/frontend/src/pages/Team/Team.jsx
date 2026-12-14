@@ -6,6 +6,7 @@ import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import Select from '../../components/ui/Select';
 import Modal from '../../components/ui/Modal';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import {
     createTeamMember,
     deleteTeamMember,
@@ -131,8 +132,9 @@ export default function Team() {
         }
     };
 
+    const [removeTarget, setRemoveTarget] = useState(null);
     const removeMember = async (member) => {
-        if (!window.confirm(`Remove ${member.login_id || member.email}?`)) return;
+        setRemoveTarget(null);
         try {
             await deleteTeamMember(member.id);
             await load();
@@ -174,6 +176,7 @@ export default function Team() {
                             occupied: org.occupied_seats,
                             limit: org.seat_limit,
                         })}
+                        <span className="ml-1 text-xs text-slate-400">(vendor logins are not counted)</span>
                     </p>
                 </div>
             )}
@@ -227,7 +230,7 @@ export default function Team() {
                                             <Button type="button" size="sm" variant="secondary" onClick={() => openEdit(m)}>
                                                 Edit
                                             </Button>
-                                            <Button type="button" size="sm" variant="danger" onClick={() => removeMember(m)}>
+                                            <Button type="button" size="sm" variant="danger" onClick={() => setRemoveTarget(m)}>
                                                 {t('team.delete')}
                                             </Button>
                                         </div>
@@ -349,6 +352,15 @@ export default function Team() {
                     </div>
                 </form>
             </Modal>
+            <ConfirmModal
+                open={Boolean(removeTarget)}
+                title="Remove user"
+                message={`Remove ${removeTarget?.login_id || removeTarget?.email || 'this user'}? They will no longer be able to sign in.`}
+                confirmLabel="Remove"
+                variant="danger"
+                onCancel={() => setRemoveTarget(null)}
+                onConfirm={() => removeMember(removeTarget)}
+            />
         </div>
     );
 }

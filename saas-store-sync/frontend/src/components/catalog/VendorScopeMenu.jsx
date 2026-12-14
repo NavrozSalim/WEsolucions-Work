@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import { placeFixedMenu } from '../../utils/fixedMenuPosition';
+import { vendorName } from '../../utils/format';
 
 /**
  * Start Scraping / Manual sync menu when a store has more than one vendor.
@@ -51,15 +52,20 @@ export default function VendorScopeMenu({
             if (triggerRef.current?.contains(e.target) || menuRef.current?.contains(e.target)) return;
             setOpen(false);
         };
+        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
         document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', handler);
+            document.removeEventListener('keydown', onKey);
+        };
     }, [open]);
 
     const items = [
         { key: 'all', name: allLabel, vendor: null },
         ...vendors.map((v) => ({
             key: String(v.id || v.code),
-            name: v.name || v.code || 'Vendor',
+            name: vendorName(v.name || v.code) || 'Vendor',
             vendor: v,
         })),
     ];
