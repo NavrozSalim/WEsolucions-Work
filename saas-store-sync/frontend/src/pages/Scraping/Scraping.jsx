@@ -146,6 +146,8 @@ function RuleRow({ label, hint, value, onChange }) {
 }
 
 export default function Scraping() {
+    const [rulesOpen, setRulesOpen] = useState(false);
+    const [columnsOpen, setColumnsOpen] = useState(false);
     const [options, setOptions] = useState(null);
     const [jobs, setJobs] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -450,6 +452,23 @@ export default function Scraping() {
         </div>
     );
     const rulesOn = [rating, reviews, price].filter((r) => r.op).length + (wantCategories.trim() ? 1 : 0);
+    const foldTitle = (n, text, summary, open, setOpen) => (
+        <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="-my-1 flex w-full items-center justify-between gap-2 rounded-lg py-1 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
+        >
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent-50 text-xs text-accent-700 dark:bg-accent-900/40 dark:text-accent-300">{n}</span>
+                {text}
+            </h3>
+            <span className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                {summary}
+                <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+            </span>
+        </button>
+    );
     const linkBtn = 'text-xs font-medium text-accent-600 hover:underline dark:text-accent-400';
 
     return (
@@ -545,7 +564,9 @@ export default function Scraping() {
                     </div>
 
                     <div className="border-b border-slate-100 min-w-0 px-4 py-4 dark:border-slate-800 @min-[43rem]/form:border-r">
-                        {sectionTitle(3, 'Rules', <Badge variant={rulesOn ? 'accent' : 'default'}>{rulesOn ? `${rulesOn} on` : 'Off'}</Badge>)}
+                        {foldTitle(3, 'Rules', <Badge variant={rulesOn ? 'accent' : 'default'}>{rulesOn ? `${rulesOn} on` : 'Off'}</Badge>, rulesOpen, setRulesOpen)}
+                        {rulesOpen && (
+                        <div className="mt-3">
                         <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
                             A product must pass every rule. Duplicates are always removed.
                         </p>
@@ -564,16 +585,19 @@ export default function Scraping() {
                             />
                             <span className="mt-1 block text-xs font-normal text-slate-500 dark:text-slate-400">Leave empty to keep every category. Separate names with commas.</span>
                         </label>
+                        </div>
+                        )}
                     </div>
 
                     <div className="border-b border-slate-100 min-w-0 px-4 py-4 dark:border-slate-800">
-                        {sectionTitle(4, 'Columns', (
-                            <span className="text-xs text-slate-400">
+                        {foldTitle(4, 'Columns', <span>{columns.length} of {availableColumns.length}</span>, columnsOpen, setColumnsOpen)}
+                        {columnsOpen && (
+                        <div className="mt-3">
+                            <p className="mb-2 text-xs text-slate-400">
                                 <button type="button" className={linkBtn} onClick={() => setColumns(defaultColumns)}>Essentials</button>
                                 {' · '}
                                 <button type="button" className={linkBtn} onClick={() => setColumns(availableColumns)}>All</button>
-                            </span>
-                        ))}
+                            </p>
                         <div className="flex flex-wrap gap-1.5">
                             {availableColumns.map((column) => {
                                 const on = columns.includes(column);
@@ -595,11 +619,13 @@ export default function Scraping() {
                             })}
                         </div>
                         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">The product id and URL are always in the file.</p>
+                        </div>
+                        )}
                     </div>
 
                     </div>
 
-                    <div className="min-w-0 px-4 py-4">
+                    <div className="min-w-0 rounded-b-xl bg-white px-4 py-3.5 @min-[80rem]/page:sticky @min-[80rem]/page:bottom-0 @min-[80rem]/page:border-t @min-[80rem]/page:border-slate-100 dark:bg-slate-900 @min-[80rem]/page:dark:border-slate-800">
                         {/* Developer-only switch: hidden on the live site. */}
                         {import.meta.env.DEV && (
                             <label className="mb-3 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
@@ -712,10 +738,15 @@ export default function Scraping() {
                                         ].filter(Boolean).join(' · ');
                                         const errOpen = openErrors.has(job.id);
                                         return (
-                                            <tr key={job.id} className="border-t border-slate-100 align-middle transition-colors hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-800/30 @min-[43rem]/jobs:h-[7.5rem] @max-[43rem]/jobs:grid @max-[43rem]/jobs:grid-cols-[minmax(0,1fr)_11.25rem]">
+                                            <tr key={job.id} className="border-t border-slate-100 align-middle transition-colors hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-800/30 @min-[43rem]/jobs:h-[5.75rem] @max-[43rem]/jobs:grid @max-[43rem]/jobs:grid-cols-[minmax(0,1fr)_11.25rem]">
                                                 <td className="min-w-0 wrap-anywhere px-2 py-2 @min-[58rem]/jobs:px-3 @max-[43rem]/jobs:col-span-full">
                                                     <p className="font-semibold text-slate-900 dark:text-slate-100 @max-[58rem]/jobs:text-[13px]">{jobTitle}</p>
                                                     <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400" title={metadata}>{metadata}</p>
+                                                    {live && (
+                                                        <div className="mt-1.5 h-1 w-full max-w-[14rem] overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700" role="progressbar" aria-label="Scraping in progress">
+                                                            <div className="h-full w-2/5 animate-pulse rounded-full bg-accent-500" />
+                                                        </div>
+                                                    )}
                                                     {job.error_message && (
                                                         <div className={`mt-1 flex items-baseline gap-2 rounded-lg px-2 py-0.5 text-xs ${job.status === 'cancelled'
                                                             ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
@@ -732,7 +763,10 @@ export default function Scraping() {
                                                     ))}
                                                 </td>
                                                 <td className="px-2 py-2 @max-[43rem]/jobs:pl-3">
-                                                    <Badge variant={STATUS_VARIANT[job.status] || 'default'}>{job.status}</Badge>
+                                                    <Badge variant={STATUS_VARIANT[job.status] || 'default'}>
+                                                        {live && <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />}
+                                                        {job.status}
+                                                    </Badge>
                                                     {job.status === 'queued' && job.queue_position > 0 && (
                                                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                                                             {job.queue_position === 1 ? 'Next in line' : `${job.queue_position - 1} ahead`}
