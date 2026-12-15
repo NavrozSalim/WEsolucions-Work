@@ -2046,6 +2046,11 @@ export default function Orders() {
     // its orders are fetched by the worker laptop, so the API fetch button is replaced.
     const isAutoPurchaseOnly = !!selectedStoreData?.auto_buy_vendor
         && selectedStoreData?.management_mode !== 'full_store';
+    // The worker laptop can download the orders file from Kogan and BigW (MyDeal) portals only.
+    // Other auto-purchase stores (US Reverb / Etsy) get their orders from Upload today's orders,
+    // and Fetch there loads the orders saved on the server.
+    const laptopFetch = isAutoPurchaseOnly && ['kogan', 'mydeal', 'bigw'].includes(marketplaceCode);
+    const uploadOnly = isAutoPurchaseOnly && !laptopFetch;
     // Any store with an Auto buying vendor (also API-connected ones): bot status line and Tracking Bot.
     const isAutoBuyStore = !!selectedStoreData?.auto_buy_vendor;
 
@@ -2401,7 +2406,19 @@ export default function Orders() {
                 {selectedStore && (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-4 [&_button>svg]:mx-0 [&_button]:whitespace-nowrap @max-[71rem]/orders:[&_button]:px-2 @max-[71rem]/orders:[&_button]:text-[13px]">
                         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-                        {isAutoPurchaseOnly ? (
+                        {uploadOnly ? (
+                            <Button
+                                variant="primary"
+                                size="sm"
+                                className="w-full justify-center sm:w-auto"
+                                onClick={() => loadOrders(false)}
+                                disabled={loading || updating}
+                                title="Show the orders saved for this store. Add today's orders with Upload orders → Upload today's orders."
+                            >
+                                <RefreshCw className={`mr-1.5 h-4 w-4 ${loading || updating ? 'animate-spin' : ''}`} />
+                                {loading || updating ? 'Fetching…' : 'Fetch'}
+                            </Button>
+                        ) : isAutoPurchaseOnly ? (
                             <Button
                                 variant="primary"
                                 size="sm"
@@ -2804,7 +2821,9 @@ export default function Orders() {
                     ) : filteredOrders.length === 0 && !sheetFilterOn ? (
                         <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">
                             {orders.length === 0
-                                ? isAutoPurchaseOnly
+                                ? uploadOnly
+                                    ? `No orders yet. This is an auto-purchase store (Auto buy: ${autoBuyVendorsLabel(selectedStoreData?.auto_buy_vendors?.length ? selectedStoreData.auto_buy_vendors : [selectedStoreData?.auto_buy_vendor])}). Use Upload orders → Upload today's orders with the ${selectedStoreData?.marketplace_name || 'marketplace'} orders file.`
+                                    : isAutoPurchaseOnly
                                     ? `No orders yet. This is an auto-purchase store (Auto buy: ${autoBuyVendorsLabel(selectedStoreData?.auto_buy_vendors?.length ? selectedStoreData.auto_buy_vendors : [selectedStoreData?.auto_buy_vendor])}). Click Fetch to download the orders file with the worker laptop, or use Upload orders to upload today's orders or your order history.`
                                     : 'No orders yet. Use “Fetch from marketplace” to pull the latest orders.'
                                 : customerSearch.trim() && statusFilter && statusFilter !== 'all'

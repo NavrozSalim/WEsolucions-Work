@@ -93,7 +93,7 @@ class ParseTests(TestCase):
         self.assertEqual(nappies.ordered_at, '2026-11-10')
 
     def test_unknown_file_rejected(self):
-        with self.assertRaisesMessage(OrderFileError, 'not a Kogan or BigW'):
+        with self.assertRaisesMessage(OrderFileError, 'not a Kogan, BigW, Reverb or Etsy'):
             parse_order_file('x.csv', b'a,b,c\n1,2,3\n')
 
     def test_missing_price_column_rejected(self):
@@ -199,7 +199,7 @@ class ImportApiTests(TestCase):
         store = self._store(self.kogan)
         res = self._upload(store, 'a.csv', b'x,y\n1,2\n')
         self.assertEqual(res.status_code, 400)
-        self.assertIn('not a Kogan or BigW', res.data['detail'])
+        self.assertIn('not a Kogan, BigW, Reverb or Etsy', res.data['detail'])
 
     def test_other_users_store_not_found(self):
         other = User.objects.create_user(username='other', email='o@example.com', password='pass12345')

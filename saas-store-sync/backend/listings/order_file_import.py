@@ -1,4 +1,4 @@
-"""Read Kogan / BigW order exports into MarketplaceOrder rows (Auto Purchasing).
+"""Read Kogan / BigW / Reverb / Etsy order exports into MarketplaceOrder rows (Auto Purchasing).
 
 Auto-purchase stores get their orders from the marketplace's order file, not an API:
 the worker laptop downloads it (Fetch) or the user uploads it. This module reads the
@@ -11,7 +11,9 @@ Kogan ``ItemPrice`` is read as the price of one unit.
 from __future__ import annotations
 
 import csv
+import html
 import io
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -19,6 +21,10 @@ from decimal import Decimal, InvalidOperation
 DETECT = {
     'kogan': ['OrderID', 'ProductCode', 'DeliveryName', 'DeliverySuburb'],
     'bigw': ['Order No', 'SKU', 'Order Group No', 'Source'],
+    # Reverb "Export orders" CSV (same detection columns as the order bot).
+    'reverb': ['Order ID', 'SKU', 'Buyer Name', 'Order Source'],
+    # Etsy orders CSV with the ship-to address (an export without Street Address cannot be bought).
+    'etsy': ['Order ID', 'Ship By Date', 'Street Address', 'ZIP Code'],
 }
 REQUIRED = {
     'kogan': DETECT['kogan'] + [
@@ -29,8 +35,28 @@ REQUIRED = {
         'Quantity', 'Product Name', 'Status', 'Name', 'Company Name', 'Address', 'Address 2',
         'Suburb', 'Postcode', 'State', 'Phone', 'Price(Per Unit)', 'Commission Fee',
     ],
+    # Buyer Address 2 and Buyer Phone are read when present and left blank when not.
+    'reverb': DETECT['reverb'] + [
+        'Date', 'Quantity', 'Title', 'Order Status', 'Buyer Address 1', 'Buyer City', 'Buyer State',
+        'Buyer Postal Code', 'Buyer Country', 'Product Price',
+    ],
+    # The Etsy file has no phone and no second address line: both stay blank on the order.
+    'etsy': DETECT['etsy'] + [
+        'Order Date', 'Status', 'Buyer Name', 'City', 'State', 'Country', 'Item Title', 'SKU', 'Quantity',
+        'Item Price',
+    ],
 }
-FORMAT_LABEL = {'kogan': 'Kogan', 'bigw': 'BigW'}
+FORMAT_LABEL = {'kogan': 'Kogan', 'bigw': 'BigW', 'reverb': 'Reverb', 'etsy': 'Etsy'}
+FORMAT_CURRENCY = {'kogan': 'AUD', 'bigw': 'AUD', 'reverb': 'USD', 'etsy': 'USD'}
+# Reverb fee columns added up as the order's commission (tax is not a fee).
+REVERB_FEE_COLUMNS = (
+    'Payment Processing Fee', 'Cross Border Fee', 'Payout Currency Exchange Fee', 'Selling Fee', 'Bump Fee',
+    '0% Financing Fee', 'Shipping Label Fee',
+)
+# Open lines: Reverb "paid" (waiting to ship), Etsy "Open". Other statuses are skipped.
+REVERB_OPEN_STATUS = 'paid'
+ETSY_OPEN_STATUS = 'open'
+US_COUNTRY_NAMES = {'united states', 'united states of america', 'usa', 'us'}
 # Order history files: optional columns with what was done for the order (first name found is used).
 # BigW exports already carry Tracking Code / Courier.
 HISTORY_COLUMNS = {
@@ -43,7 +69,7 @@ HISTORY_COLUMNS = {
 STORE_TIMEZONES = {'AU': 'Australia/Sydney', 'USA': 'America/New_York'}
 # Marketplace kinds (stores.credentials.marketplace_kind) each file format belongs to.
 # BigW orders come from MyDeal stores (MyDeal lists on BigW and Everyday Market).
-FORMAT_MARKETPLACES = {'kogan': ('kogan',), 'bigw': ('mydeal', 'bigw')}
+FORMAT_MARKETPLACES = {'kogan': ('kogan',), 'bigw': ('mydeal', 'bigw'), 'reverb': ('reverb',), 'etsy': ('etsy',)}
 # BigW lines in any other status are not open orders and are skipped.
 BIGW_OPEN_STATUS = 'purchased'
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -62,6 +88,7 @@ class ParsedOrder:
     lines: list = field(default_factory=list)
     ordered_at: str | None = None
     status_raw: str = ''
+    currency: str = 'AUD'
     extra: dict = field(default_factory=dict)
     # Order history files only: vendor order numbers and (tracking, carrier) pairs, in file order.
     vendor_orders: list = field(default_factory=list)
@@ -199,9 +226,15 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False) 
     headers, rows = _read_rows(filename, data)
     fmt = detect_format(headers)
     if fmt is None:
+        have = {h.casefold() for h in headers if h}
+        if {'order id', 'item title', 'sku'} <= have:
+            raise OrderFileError(
+                'This Etsy orders file has no shipping address. Upload the Etsy export that has the '
+                'Street Address, City, State and ZIP Code columns.'
+            )
         raise OrderFileError(
-            'This is not a Kogan or BigW orders file (expected the OrderID / ProductCode or '
-            'Order No / SKU columns).'
+            'This is not a Kogan, BigW, Reverb or Etsy orders file (expected the OrderID / ProductCode, '
+            'Order No / SKU, Order ID / Order Source or Order ID / Street Address columns).'
         )
     index = {h.casefold(): i for i, h in enumerate(headers) if h}
     missing = [c for c in REQUIRED[fmt] if c.casefold() not in index]
@@ -221,6 +254,10 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False) 
 
         if fmt == 'kogan':
             parsed = _kogan_row(g, rownum, skipped)
+        elif fmt == 'reverb':
+            parsed = _reverb_row(g, rownum, skipped, all_statuses=all_statuses)
+        elif fmt == 'etsy':
+            parsed = _etsy_row(g, rownum, skipped, all_statuses=all_statuses)
         else:
             parsed = _bigw_row(g, rownum, skipped, all_statuses=all_statuses)
         if parsed is None:
@@ -228,7 +265,12 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False) 
         order_id, base, line = parsed
         order = orders.get(order_id)
         if order is None:
-            order = orders[order_id] = ParsedOrder(order_id=order_id, **base)
+            order = orders[order_id] = ParsedOrder(order_id=order_id, currency=FORMAT_CURRENCY[fmt], **base)
+        elif fmt in ('reverb', 'etsy'):
+            # Order-level shipping (and Reverb's fees) repeat on every row of the order: count them once.
+            line['shipping'] = None
+            if fmt == 'reverb':
+                line['commission'] = None
         order.lines.append(line)
         line_count += 1
         _add_history_values(order, g, history_cols)
@@ -335,6 +377,122 @@ def _bigw_row(g, rownum, skipped, *, all_statuses=False):
     return order_id, base, line
 
 
+def _text(raw: str) -> str:
+    """Marketplace text with HTML codes turned back into characters (Etsy titles carry &quot; and &#39;)."""
+    return ' '.join(html.unescape(raw or '').split())
+
+
+def _us_phone(raw: str) -> str:
+    """Reverb writes some phones as '+1 203-640-0800' with stray quotes: drop the quotes, keep the rest."""
+    return (raw or '').strip().strip("'\"").strip()
+
+
+def _us_zip(raw: str) -> str:
+    """Keep the ZIP as text: 06511 keeps its leading zero (Excel may give 6511), 93103-3005 stays whole."""
+    s = (raw or '').strip()
+    if re.fullmatch(r'\d{1,4}', s):
+        return s.zfill(5)
+    if re.fullmatch(r'\d{9}', s):
+        return f'{s[:5]}-{s[5:]}'
+    return s
+
+
+def _us_country(raw: str) -> str:
+    s = (raw or '').strip()
+    return 'US' if s.casefold() in US_COUNTRY_NAMES else s
+
+
+def _reverb_row(g, rownum, skipped, *, all_statuses=False):
+    order_id, sku = g('Order ID'), g('SKU')
+    if not order_id or not sku:
+        raise OrderFileError(f'Row {rownum}: Order ID or SKU is blank.')
+    status = g('Order Status')
+    if status.casefold() != REVERB_OPEN_STATUS and not all_statuses:
+        skipped.append((rownum, f'Order {order_id} status is "{status or "blank"}", not paid'))
+        return None
+    qty = _qty(g('Quantity'), rownum)
+    # What the buyer paid for the item after any discount code; the listing price when it is blank.
+    subtotal = _money(g('Order Subtotal'), 'Order Subtotal', rownum, required=False)
+    if subtotal is not None:
+        unit_price = (subtotal / qty).quantize(Decimal('0.01'))
+    else:
+        unit_price = _money(g('Product Price'), 'Product Price', rownum)
+    fees = [_money(g(c), c, rownum, required=False) for c in REVERB_FEE_COLUMNS]
+    fees = [f for f in fees if f is not None]
+    name = _text(g('Buyer Name'))
+    first, last = _split_name(name)
+    customer = {
+        'firstName': first, 'lastName': last, 'name': name,
+        'email': '', 'phone': _us_phone(g('Buyer Phone')), 'company': '',
+        'shippingAddress': {
+            'line1': _text(g('Buyer Address 1')), 'line2': _text(g('Buyer Address 2')),
+            'city': _text(g('Buyer City')), 'state': g('Buyer State'),
+            'postcode': _us_zip(g('Buyer Postal Code')), 'country': _us_country(g('Buyer Country')) or 'US',
+            'company': '',
+        },
+    }
+    line = {
+        'sku': sku,
+        'title': _text(g('Title')),
+        'quantity': qty,
+        'unit_price': unit_price,
+        'commission': sum(fees, Decimal('0')) if fees else None,
+        'shipping': _money(g('Shipping Cost'), 'Shipping Cost', rownum, required=False),
+        'line_ref': '',
+    }
+    base = {
+        'marketplace': 'Reverb',
+        'customer': customer,
+        'ordered_at': _day(g('Date')),
+        'status_raw': status,
+        'extra': {'discountCode': g('Discount Code'), 'taxAmount': g('Tax Amount') or None,
+                  'orderTotalWithTax': g('Order Total') or None, 'payout': g('Order Payout') or None},
+    }
+    return order_id, base, line
+
+
+def _etsy_row(g, rownum, skipped, *, all_statuses=False):
+    order_id, sku = g('Order ID'), g('SKU')
+    if not order_id or not sku:
+        raise OrderFileError(f'Row {rownum}: Order ID or SKU is blank.')
+    status = g('Status')
+    if status.casefold() != ETSY_OPEN_STATUS and not all_statuses:
+        skipped.append((rownum, f'Order {order_id} status is "{status or "blank"}", not Open'))
+        return None
+    name = _text(g('Buyer Name'))
+    first, last = _split_name(name)
+    # Not in the Etsy file, so left blank (the fields stay on the order and can be typed in the Sheet).
+    customer = {
+        'firstName': first, 'lastName': last, 'name': name,
+        'email': '', 'phone': '', 'company': '',
+        'shippingAddress': {
+            'line1': _text(g('Street Address')), 'line2': '',
+            'city': _text(g('City')), 'state': g('State'),
+            'postcode': _us_zip(g('ZIP Code')), 'country': _us_country(g('Country')) or 'US', 'company': '',
+        },
+    }
+    line = {
+        'sku': sku,
+        'title': _text(g('Item Title')),
+        'quantity': _qty(g('Quantity'), rownum),
+        'unit_price': _money(g('Item Price'), 'Item Price', rownum),
+        'commission': None,
+        'shipping': _money(g('Shipping Cost'), 'Shipping Cost', rownum, required=False),
+        'line_ref': '',
+        'variations': _text(g('Variations')),
+        'personalization': _text(g('Personalization')),
+    }
+    base = {
+        'marketplace': 'Etsy',
+        'customer': customer,
+        'ordered_at': _day(g('Order Date')),  # day first: 14/12/2026
+        'status_raw': status,
+        'extra': {'shipBy': _day(g('Ship By Date')) or g('Ship By Date') or None,
+                  'buyerNote': _text(g('Buyer Note')), 'orderTotalWithTax': g('Order Total') or None},
+    }
+    return order_id, base, line
+
+
 # --------------------------------------------------------------------------- saving
 
 def _cents(value: Decimal | None) -> int | None:
@@ -351,7 +509,7 @@ def _raw_order(order: ParsedOrder, fmt: str, filename: str) -> dict:
         'marketplace': order.marketplace,
         'status': order.status_raw,
         'orderDate': order.ordered_at,
-        'currency': 'AUD',
+        'currency': order.currency,
         'customer': order.customer,
         'lineItems': [
             {
@@ -362,6 +520,8 @@ def _raw_order(order: ParsedOrder, fmt: str, filename: str) -> dict:
                 'commissionFee': None if ln['commission'] is None else str(ln['commission']),
                 'shipping': None if ln['shipping'] is None else str(ln['shipping']),
                 'lineRef': ln.get('line_ref') or '',
+                **({'variations': ln['variations']} if ln.get('variations') else {}),
+                **({'personalization': ln['personalization']} if ln.get('personalization') else {}),
             }
             for ln in order.lines
         ],
@@ -391,6 +551,8 @@ def _line_items(order: ParsedOrder) -> list:
             'shippingCents': _cents(ln['shipping']),
             'lineItemId': ln.get('line_ref') or None,
             'imageUrl': None,
+            **({'variations': ln['variations']} if ln.get('variations') else {}),
+            **({'personalization': ln['personalization']} if ln.get('personalization') else {}),
         }
         for ln in order.lines
     ]
@@ -574,6 +736,8 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         )
     if parsed.skipped:
         msg += f' {len(parsed.skipped)} row(s) skipped (not open orders).'
+    if parsed.file_format == 'etsy' and orders:
+        msg += ' The Etsy file has no phone numbers: add one in the Sheet if a vendor asks for it.'
     if history and (numbers_saved or trackings_added):
         msg += f' Saved {numbers_saved} vendor order ID(s) and {trackings_added} tracking number(s).'
     return {

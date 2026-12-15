@@ -59,13 +59,23 @@ def _bot():
 def bot_marketplace_or_error(store) -> str:
     mp = _bot().bot_marketplace(store)
     if mp not in SUPPORTED_MARKETPLACES:
-        raise AutoPurchaseError('Auto Purchasing fetches and buys Kogan and BigW (MyDeal) orders only for now.')
+        raise AutoPurchaseError(
+            'The worker laptop fetches Kogan and BigW (MyDeal) orders files only. For Reverb and Etsy stores use '
+            "Upload orders, then Upload today's orders."
+        )
     return mp
 
 
-# API stores whose orders come from the marketplace API (no portal file to fetch). Process
-# writes their one-order file in the Kogan layout, which the bot reads as plain columns.
-API_PURCHASE_LAYOUT = {('lasoo', 'AU'): 'kogan'}
+# Stores the laptop cannot fetch a portal file for: their orders come from the marketplace API or
+# an uploaded orders file. Process writes their one-order file in a layout the bot already reads:
+# Kogan for AU, Reverb for US (Etsy orders too; the bot buys them like Reverb ones).
+API_PURCHASE_LAYOUT = {
+    ('lasoo', 'AU'): 'kogan',
+    ('reverb', 'USA'): 'reverb',
+    ('etsy', 'USA'): 'reverb',
+}
+# Store marketplace code -> "Order Source" written in the Reverb-layout file.
+ORDER_SOURCE = {'reverb': 'reverb', 'etsy': 'etsy'}
 
 
 def purchase_marketplace_or_error(store) -> str:
@@ -77,7 +87,9 @@ def purchase_marketplace_or_error(store) -> str:
     layout = API_PURCHASE_LAYOUT.get((code, store.region))
     if layout:
         return layout
-    raise AutoPurchaseError('Auto Purchasing buys Kogan, BigW (MyDeal) and Lasoo orders only for now.')
+    raise AutoPurchaseError(
+        'Auto Purchasing buys Kogan, BigW (MyDeal) and Lasoo orders (AU) and Reverb and Etsy orders (US) only for now.'
+    )
 
 
 def _new_run(store, user, *, kind, marketplace, account_name='', vendor='', order_id=None, place=False):
@@ -212,6 +224,19 @@ def write_order_file(order, marketplace: str, path: Path, skus: list | None = No
             ws.append([order.invoice_number, it.get('sku'), cust.get('name'), addr.get('city'), it.get('quantity'),
                        it.get('title'), addr.get('line1'), addr.get('line2'), addr.get('state'), addr.get('postcode'),
                        addr.get('country') or 'AU', cust.get('phone')])
+    elif marketplace == 'reverb':
+        # The order bot's Reverb columns; only "paid" lines are bought. A blank phone or second address
+        # line stays blank (the Etsy file has neither).
+        code = str(getattr(order.store.marketplace, 'code', '') or '').strip().lower()
+        headers = ['Order ID', 'SKU', 'Buyer Name', 'Order Source', 'Quantity', 'Title', 'Order Status',
+                   'Buyer Address 1', 'Buyer Address 2', 'Buyer City', 'Buyer State', 'Buyer Postal Code',
+                   'Buyer Country', 'Buyer Phone']
+        ws.append(headers)
+        for it in items:
+            ws.append([order.invoice_number, it.get('sku'), cust.get('name'), ORDER_SOURCE.get(code, 'reverb'),
+                       it.get('quantity'), it.get('title'), 'paid', addr.get('line1'), addr.get('line2') or '',
+                       addr.get('city'), addr.get('state'), str(addr.get('postcode') or ''),
+                       addr.get('country') or 'US', cust.get('phone') or ''])
     else:  # bigw
         headers = ['Order No', 'SKU', 'Order Group No', 'Source', 'Quantity', 'Product Name', 'Status', 'Name',
                    'Company Name', 'Address', 'Address 2', 'Suburb', 'Postcode', 'State', 'Phone']
