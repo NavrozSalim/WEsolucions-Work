@@ -18,11 +18,25 @@ per server, nginx serves `frontend/dist`.
 - UI work starts from an HTML mockup in `mockup/`, then gets implemented. `mockup/` is untracked: never commit it
   unless asked.
 
-## Repo map
+## Where everything lives (folders and git roots)
+
+### This repo: the git root is the PARENT folder
+- Git root: `G:\All Tools Created\Wesolucions Work`. The project is the folder inside it, `saas-store-sync\`.
+  Every tracked file is under `saas-store-sync/`, so git paths read `saas-store-sync/backend/...`.
+  Remote: `NavrozSalim/WEsolucions-Work`, work branch `stg`.
+- The parent folder (outside `saas-store-sync/`) holds **untracked credential and data files** (text files with
+  logins and links, spreadsheets with credentials, a cookies json, a Google service-account json). There is no
+  `.gitignore` at the git root, so they show as untracked (`??`) in `git status`.
+  **Never open, print, copy or commit them. Never run `git add .` or `git add -A`.** Add named files only.
+- Inside `saas-store-sync/` the real `.env`, `.env.prod` and `.env for us` are git-ignored secrets. Stray xlsx and
+  other data files there are not part of the app.
+- Run commands from `G:\All Tools Created\Wesolucions Work\saas-store-sync` unless a step says otherwise.
+
+### Inside `saas-store-sync/`
 - `backend/` Django, settings `core.settings`. Apps:
   - `listings` (biggest): StoreListing, MarketplaceOrder, OrderPurchaseCheck (Auto Purchasing), OrderTracking,
     support tickets, Orders Sheet (`order_sheet.py`), per-marketplace subpackages (bunnings, etsy, lasoo, mydeal,
-    reverb, shopify, temu).
+    reverb, shopify, temu). `auto_purchase_jobs.py` queues jobs for the Order bot.
   - `catalog`: ProductMapping (store to vendor URL), uploads, scrape state and watchdog, marketplace push,
     Temporary OFS (hold chosen SKUs at stock 0), Auto Bot views, `celery_routing.py`.
   - `scrapers`: Amazon US/AU, eBay US/AU, Costco AU, AliExpress, and feed ingests (Costway, Vevor, Nora, V8, Wallkoala).
@@ -34,22 +48,48 @@ per server, nginx serves `frontend/dist`.
   Shared UI in `components/ui` and `components/design`. API calls in `src/services/*Service.js`.
   Dark mode is the `.dark` class on `<html>`.
 - `docker-compose*.prod.yml` one per server role (main, US/AU scraper, US/AU orders, US/AU Data-scraper).
-- `mockup/`, `docs/`, `UI-review-2026-12-14.md` design and review material.
+- `scripts/` deploy scripts, proxy checker, security audit. `scripts/listing-runner/` is a **stale snapshot** of
+  the Listing Runner (see below): do not edit it.
+- `mockup/` HTML mockups (untracked), `docs/` plans and PDFs, `UI-review-2026-12-14.md` review list,
+  `.github/workflows/ci.yml` CI.
 
-## Bots outside this repo (separate repos on the owner's laptops)
-These poll this app for jobs. Changes to them are committed in their own repos, not here.
-- **Order bot** (`NavrozSalim/Order-Bot`, branch `main`): buys orders. Laptop copy is `C:\OrderBot`; update with
-  `git pull` and restart `run_agent.bat`. Local copy on the dev PC: `G:\All Tools Created\Order bot`.
-- **Tracking Bot** (`G:\All Tools Created\Tracking Bot`): standalone, job kind "tracking".
-- **Listing Runner** (`G:\All Tools Created\Listing Runner`): polls this app for Reverb and Etsy listing jobs and
-  starts the bots in `C:\Listing Bot\Reverb` and `C:\Listing Bot\Etsy` on the laptop.
-- **Reverb listing bot** (`NavrozSalim/Selimum-Reverb-Listing-Automation`, branch `main`, local copy
-  `G:\All Tools Created\Selimum Reverb Listing Automation`): Selenium bot. It is paced like a person (random gaps,
-  cool-down on Reverb's "please wait" page, `REVERB_PACE` in its `.env`). Never add fingerprint spoofing or CAPTCHA
-  solving to it; a real captcha is left for the owner to click.
+### The bots and helper tools: separate folders, separate git repos
+The bots are NOT part of this repo. Each is its own folder under `G:\All Tools Created\` on the dev PC with its
+own GitHub repo and its own commits. On the owner's laptops they live at other paths. Commit and push inside the
+bot's own folder. All bots work by polling this app with an ingest token; they never open the database.
+
+| Bot | Dev PC folder (own git repo) | GitHub repo, branch | Laptop folder | What it does |
+|---|---|---|---|---|
+| Order bot | `G:\All Tools Created\Order bot` | `NavrozSalim/Order-Bot`, `main` | `C:\OrderBot` | Buys marketplace orders at the vendor (Amazon, eBay, Costco AU, Costway AU, Vevor AU) with Playwright. `agent.py` polls `ingest/order-bot/next-job/` and runs `run_au.py` / `run_us.py`. Start with `run_agent.bat`. Tests: `python -m pytest --ignore=tests/test_real_browser.py --ignore=tests/test_real_checkout.py --ignore=tests/test_real_ebay.py`. |
+| Tracking Bot | `G:\All Tools Created\Tracking Bot` | `NavrozSalim/Tracking-Bot`, `main` | not recorded here, ask | Reads the vendor's tracking number of bought orders (Amazon AU, eBay AU) and sends it to the Orders page. Standalone (own `tracking.json`, Chrome profile, VPN). `tracking_agent.py`, `run_tracking.bat`. Job kinds `tracking` and `upload_tracking`. |
+| Inventory bot | `G:\All Tools Created\Inventory bot` | `NavrozSalim/Inventory-bot`, `main` | not recorded here, ask | Uploads the MyDeal stock/status and price files to the Woolworths MarketPlus portal one vendor at a time, then checks the import dashboard. Polls `ingest/inventory-bot/next-job/`. Needs its VPN. |
+| Listing Runner | `G:\All Tools Created\Listing Runner` | `NavrozSalim/Listing-Runner`, `main` | `C:\Listing Runner` (example) | Not a lister itself. Polls `reverb/next-job/` and `etsy/next-job/` for the Auto Bot page and starts the two listing bots below as `python <script> <excel>`. Config in `ingest.env` (token, `REVERB_BOT_DIR`, `ETSY_BOT_DIR`). `poller.py`, `start.bat`. |
+| Reverb listing bot | `G:\All Tools Created\Selimum Reverb Listing Automation` | `NavrozSalim/Selimum-Reverb-Listing-Automation`, `main` | `C:\Listing Bot\Reverb` (is it a git clone? unconfirmed) | Selenium bot: create listings (`create_listing\`), price and stock (`price_stock\`), SKU replace (`sku_replace\`), shared code in `shared\`. Stores in `stores.json`. Paced like a person (random gaps, cool-down on Reverb's "please wait" page, `REVERB_PACE` in its `.env`). |
+| Etsy listing bot | `G:\All Tools Created\Selimum Etsy Listing Automation` | `NavrozSalim/Selimum-Etsy-Listing-Automation`, `main` | `C:\Listing Bot\Etsy` | Selenium Etsy bot, same layout idea as the Reverb bot (create, stock, SKU). Per-store VPN and Chrome profile. |
+
+Which copy is the real one:
+- **Listing Runner:** the real one is `G:\All Tools Created\Listing Runner` (its own repo, newer). The copy at
+  `saas-store-sync/scripts/listing-runner/poller.py` is an older snapshot kept inside this repo. Edit the
+  standalone repo only. Do not edit the snapshot unless the owner asks; if the owner agrees it is stale, it can
+  be deleted from this repo.
+- **Reverb bot:** use `Selimum Reverb Listing Automation`. The folder `Reverb Lisitng Automation` (no git) is an
+  older API-based tool and not the browser bot. The zip `Selimum Reverb Listing Automation.zip` is an old snapshot.
+- Bot code is never in `saas-store-sync/backend`. The web app only queues and receives jobs (for example
+  `stores/auto_order_bot.py`, `listings/auto_purchase_jobs.py`, the `ingest/...` URLs in `backend/*/urls.py`).
+
+Rules for the listing bots (Reverb and Etsy): never add fingerprint spoofing, stealth patches or CAPTCHA solving.
+A real captcha is left for the owner to click in Chrome. Slow, human-paced behaviour is fine.
+
+Other folders next to them, so nobody is confused:
+- `Claude Free Fallback`: local proxy and `claude-auto.cmd` that sends Claude Code requests to free OpenRouter
+  models when Anthropic answers 429. Owner tooling, not part of the app.
+- `Agents-Wesol` (repo `NavrozSalim/Agent-wesol`): a separate agent platform. Not part of this app; ask before
+  touching.
+- `Wesol-Projects`, `Wordpress Websites`, `Shopify Websites`: storefront and website projects (no git).
+- Most other folders (`Scrapers`, `US Scraper`, `Ebay Scraper`, `Costco Scraper`, `Sears ...`, `Mydeal Management`,
+  zips and rars, ...) are older side projects. Do not use or change them unless the owner points at one.
 
 ## Common commands
-Run from the repo folder `saas-store-sync`.
 - Backend tests: `python backend/manage.py test listings users stores catalog` (or one module, e.g.
   `listings.test_order_sheet`). CI runs pre-commit and `manage.py test`.
 - Frontend build (needs the API base): `cd frontend && VITE_API_URL=/api/v1 npm run build`.
@@ -69,14 +109,16 @@ Run from the repo folder `saas-store-sync`.
   Costco proxies). Never use `--remove-orphans` on the AU servers.
 - Celery queues: main runs `celery`, `ingest`, `sync`, `light` and beat; `heavy-us`, `heavy-au`, `feed-au`,
   `orders-us`, `orders-au`, `discover-us`, `discover-au` run on the other servers.
+- Bots update on the laptop with `git pull` inside the bot's own folder (not the Listing Runner folder for the
+  Reverb bot), then restart the bot's start script.
 
 ## Rules to keep
-- Secrets: the repo folder holds real `.env`, `.env.prod`, `.env for us`, credential spreadsheets, cookie files
-  and proxy lists. Never print, commit or paste them. Never print proxy URLs. Use `git add <file>` for specific
-  files only, never `git add .` or `-A`.
+- Secrets: never print, commit or paste `.env` files, the parent-folder credential files, cookie files, tokens or
+  proxy lists. Never print proxy URLs. `git add <file>` for named files only.
 - Commit and push only when asked. Commit style: one plain-English sentence on the user-visible effect, often
   prefixed by area ("Orders:", "Auto Purchasing:"), "Frontend only." when no backend changed. End the message with
-  the Co-Authored-By line the session gives you.
+  the Co-Authored-By line the session's attribution reminder gives. Its model name changes between sessions
+  (Opus or Sonnet); use whatever the current session says.
 - Do not delete Chrome profiles. Do not click data-changing things on the live site. Dry-run before zeroing
   marketplace stock. Do not fake a feature that has no backend.
 - Do not type passwords or sign in for the owner; they sign in themselves.
@@ -91,11 +133,13 @@ Run from the repo folder `saas-store-sync`.
   address (saved per order in `MarketplaceOrder.edits_json`, survives Fetch), copy/paste/fill/undo, column
   filters, and the processing buttons after Notes. Needs `migrate listings` on first deploy.
 - Auto Purchasing: check on `heavy-au`, retries on proxy and refused pages, one job per store, laptops declare
-  their stores, the bot's own "STOPPED" line is shown as the error.
+  their stores, the bot's own "STOPPED" line is shown as the error. Order bot now retries Chrome start once and
+  says which Chrome holds the profile when it still fails.
 - Other recent streams: Temporary OFS, vendor portal (inventory upload, Vendor POs), vendor feeds (V8, Nora,
   Wallkoala, Costway), Reverb listing bot pacing.
 - `UI-review-2026-12-14.md` lists review items; some are already fixed. Check before assuming one is open.
 
 ## Handing over between accounts
-Before the owner switches account: commit or say what is uncommitted, and update the "Where things stand" section
-above in plain words. The new account should start with `git log --oneline -20` and `git status`.
+Before the owner switches account: commit or say what is uncommitted (in this repo and in any bot repo that was
+touched), and update the "Where things stand" section above in plain words. The new account should start with
+`git log --oneline -20` and `git status` here, and `git status` in a bot's folder if the work is about a bot.
