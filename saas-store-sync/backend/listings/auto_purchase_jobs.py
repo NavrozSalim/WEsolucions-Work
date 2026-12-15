@@ -728,6 +728,14 @@ def _apply_delivery(check, by_sku) -> list:
     return notes
 
 
+def _bot_tail(stdout, limit=400) -> str:
+    """The bot's last words for an error message: its own STOPPED / REJECTED / FAILED line when it printed one
+    (a raw tail of the last log lines can cut a multi-line message in the middle), else the last 3 lines."""
+    lines = [ln.strip() for ln in (stdout or '').strip().splitlines() if ln.strip()]
+    marked = [ln for ln in lines if any(m in ln for m in ('STOPPED', 'REJECTED', 'FAILED at step'))]
+    return ' / '.join(marked[-2:] or lines[-3:])[:limit]
+
+
 def apply_purchase_result(run) -> None:
     """Called when a purchase job finishes: copy the bot's per-line result onto the order."""
     from .models import MarketplaceOrder, OrderPurchaseCheck, PurchaseStatus
@@ -748,7 +756,7 @@ def apply_purchase_result(run) -> None:
     for s in bought:
         numbers += [n for n in split_order_numbers(by_sku[s].get('vendor_order_number')) if n not in numbers]
     problems = []
-    tail = ' / '.join((run.stdout or '').strip().splitlines()[-3:])
+    tail = _bot_tail(run.stdout)
     for s in wanted:
         r = by_sku.get(s)
         if r is None:

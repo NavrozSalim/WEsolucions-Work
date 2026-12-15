@@ -429,6 +429,21 @@ class AutoPurchaseJobTests(TestCase):
         self.assertIn('stopped before finishing', c.purchase_error)
         self.assertIn('Target page has been closed', c.purchase_error)
 
+    def test_chrome_start_failure_shows_the_bots_one_line_reason(self):
+        order = self.buyable_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        self.complete(self.claim(), 3, done=[], remaining=[
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': ''},
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-2-New', 'status': ''},
+        ], stdout='order TJPQ6RDG sku TFS-KAZ-1-New\n'
+                  '2026-12-15 STOPPED: Chrome did not start: could not start Chrome on profile P (Error: closed). '
+                  '2 Chrome process(es) are already open on this profile.\n'
+                  '2026-12-15 15:28:33,467 run finished, exit code 3')
+        err = self.check(order).purchase_error
+        self.assertIn('Chrome did not start', err)
+        self.assertIn('2 Chrome process(es) are already open', err)
+        self.assertNotIn('run finished', err)
+
     def test_stop_before_the_laptop_starts(self):
         order = self.buyable_order()
         self.c.post(self.url(f'{order.id}/process/'))
