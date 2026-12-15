@@ -109,6 +109,9 @@ Other folders next to them, so nobody is confused:
   Costco proxies). Never use `--remove-orphans` on the AU servers.
 - Celery queues: main runs `celery`, `ingest`, `sync`, `light` and beat; `heavy-us`, `heavy-au`, `feed-au`,
   `orders-us`, `orders-au`, `discover-us`, `discover-au` run on the other servers.
+- Order bot: one laptop per country. Each laptop's `agent.json` has `"regions": ["au"]` or `["us"]`; the server
+  (`stores/auto_order_bot_ingest.py`) then hands it only that country's store jobs. The US laptop has
+  `"vpn_account": ""`.
 - Bots update on the laptop with `git pull` inside the bot's own folder (not the Listing Runner folder for the
   Reverb bot), then restart the bot's start script.
 

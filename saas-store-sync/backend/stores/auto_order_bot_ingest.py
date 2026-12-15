@@ -3,6 +3,7 @@
 Token scope: "order-bot". A token with an owner only sees that owner's runs.
 
   GET  /api/v1/ingest/order-bot/next-job/                    claim the oldest pending run
+                                                             (?kinds=..., ?regions=us|au|us,au)
   GET  /api/v1/ingest/order-bot/jobs/<id>/                   status probe (cancelled -> stop)
   GET  /api/v1/ingest/order-bot/jobs/<id>/file/<orders|mapping|accounts>/
   POST /api/v1/ingest/order-bot/jobs/<id>/progress/          multipart: done, remaining, log (optional)
@@ -63,10 +64,23 @@ def _agent_kinds(request) -> list[str]:
     return [k for k in kinds if k in AutoOrderRun.Kind.values]
 
 
+def _agent_regions(request) -> list[str]:
+    """Store regions this laptop buys for (``?regions=us`` / ``au`` / ``us,au``), as ``Store.region`` values.
+
+    The AU laptop and the US laptop each set ``regions`` in their agent.json, so a laptop is never given
+    an order of the other country (it has neither that country's Chrome profiles nor its VPN).
+    Nothing sent (an older agent): every region, as before.
+    """
+    raw = (request.query_params.get('regions') or '').strip().lower()
+    by_key = {key: region for region, (_, key) in bot.REGIONS.items()}  # 'us' -> 'USA', 'au' -> 'AU'
+    return [by_key[k] for k in (p.strip() for p in raw.split(',')) if k in by_key]
+
+
 class NextJobView(_Base):
     def get(self, request):
         token = self.token(request)
         kinds = _agent_kinds(request)
+        regions = _agent_regions(request)
         bot.note_poll(token, kinds)  # the Orders page shows which agent is online
         with transaction.atomic():
             qs = AutoOrderRun.objects.select_for_update(skip_locked=True).filter(
@@ -74,6 +88,8 @@ class NextJobView(_Base):
             )
             if token.created_by_id:
                 qs = qs.filter(store__user_id=token.created_by_id)
+            if regions:
+                qs = qs.filter(store__region__in=regions)
             run = qs.select_related('store').order_by('started_at').first()
             if run is not None:
                 run.status = AutoOrderRun.Status.RUNNING
