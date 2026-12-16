@@ -194,7 +194,7 @@ def normalize_line_items(node: dict) -> list:
     return out
 
 
-def to_ui_raw_shape(node: dict) -> dict:
+def to_ui_raw_shape(node: dict, *, customer_hidden: bool = False) -> dict:
     shipping_titles = [
         (s or {}).get("title") for s in ((node.get("shippingLines") or {}).get("nodes") or []) if s
     ]
@@ -211,20 +211,28 @@ def to_ui_raw_shape(node: dict) -> dict:
         "taxCents": _cents(node.get("totalTaxSet")),
         "currency": node.get("currencyCode") or "AUD",
         "shippingMethod": ", ".join(t for t in shipping_titles if t),
-        "customer": normalize_customer(node),
+        "customer": None if customer_hidden else normalize_customer(node),
+        # True when Shopify hid buyer details (protected customer data not approved yet):
+        # such orders are fetched again once the details are allowed.
+        "customerHidden": bool(customer_hidden),
         "lineItems": normalize_line_items(node),
         "orderSource": "Shopify",
         "tags": node.get("tags") or [],
     }
 
 
-def upsert_order(user, store, node: dict) -> MarketplaceOrder | None:
+def upsert_order(user, store, node: dict, *, customer_hidden: bool = False) -> MarketplaceOrder | None:
     gid = (node or {}).get("id") or ""
     if not gid or is_copied_order(node):
         return None
     numeric = numeric_id_from_gid(gid)
     status, shipping_status = map_status(node)
-    ui = to_ui_raw_shape(node)
+    if not customer_hidden:
+        # Without approved customer fields Shopify may send them empty instead of refusing.
+        # An online order always has a buyer, so all-empty means hidden; a POS sale may not.
+        source = str(node.get("sourceName") or "").strip().lower()
+        customer_hidden = source != "pos" and _customer_blank(normalize_customer(node))
+    ui = to_ui_raw_shape(node, customer_hidden=customer_hidden)
     order, _created = persist_marketplace_order(
         store=store,
         external_order_key=numeric,
@@ -273,14 +281,61 @@ def _is_customer_access_error(exc: Exception) -> bool:
     return "customer" in text and ("not approved" in text or "access" in text or "protected" in text)
 
 
+REFILL_DAYS = 60  # Shopify serves orders this old without read_all_orders
+
+
+def _customer_blank(customer) -> bool:
+    if not isinstance(customer, dict):
+        return True
+    ship = customer.get("shippingAddress") if isinstance(customer.get("shippingAddress"), dict) else {}
+    return not any(customer.get(k) for k in ("name", "firstName", "lastName", "email", "phone")) and not any(
+        ship.values()
+    )
+
+
+def _refill_since(store):
+    """Oldest Shopify ``createdAt`` of an open order saved without buyer details.
+
+    An order fetched while Shopify hid buyer details is read again once, so the
+    details fill in after protected customer data is approved. Orders saved by a
+    full read (``customerHidden`` False) are left alone, so an order that really
+    has no buyer (point of sale) is not re-read on every fetch.
+    """
+    cutoff = timezone.now() - timedelta(days=REFILL_DAYS)
+    rows = (
+        MarketplaceOrder.objects.filter(store=store, environment=Environment.PRODUCTION, created_at__gte=cutoff)
+        .exclude(status__in=[OrderStatus.SHIPPING_SUBMITTED, OrderStatus.SHIPPING_COMPLETE,
+                             OrderStatus.CANCELLED, OrderStatus.REFUNDED])
+        .values_list("customer_info_json", "raw_response_json")
+    )
+    oldest = None
+    for customer, raw in rows:
+        raw = raw if isinstance(raw, dict) else {}
+        if raw.get("customerHidden") is False or not _customer_blank(customer):
+            continue
+        created = parse_datetime(str(raw.get("createdAt") or ""))
+        if not created:
+            continue
+        if timezone.is_naive(created):
+            created = timezone.make_aware(created, dt_timezone.utc)
+        if oldest is None or created < oldest:
+            oldest = created
+    if oldest is None:
+        return None
+    return max(oldest - timedelta(minutes=5), cutoff)
+
+
 def fetch(user, store, *, page: int = 1, take: int = PAGE_SIZE) -> dict:
     """Pull orders changed since the last fetch (first fetch: last 30 days)."""
     since = _since(store)
+    refill = _refill_since(store)
+    if refill and refill < since:
+        since = refill
     since_utc = since.astimezone(dt_timezone.utc)
     query = f"updated_at:>='{since_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}'"
     gql = ORDERS_QUERY
     warning = ""
-    saved = skipped_copies = 0
+    saved = skipped_copies = hidden = 0
     after = None
     try:
         for _ in range(MAX_PAGES):
@@ -302,8 +357,11 @@ def fetch(user, store, *, page: int = 1, take: int = PAGE_SIZE) -> dict:
                 if is_copied_order(node or {}):
                     skipped_copies += 1
                     continue
-                if upsert_order(user, store, node):
+                order = upsert_order(user, store, node, customer_hidden=gql is ORDERS_QUERY_NO_CUSTOMER)
+                if order:
                     saved += 1
+                    if (order.raw_response_json or {}).get("customerHidden"):
+                        hidden += 1
             info = conn.get("pageInfo") or {}
             if not info.get("hasNextPage"):
                 break
@@ -316,6 +374,12 @@ def fetch(user, store, *, page: int = 1, take: int = PAGE_SIZE) -> dict:
             return {"ok": False, "message": message[:400], "fetched": 0}
         warning = f" Stopped early: {message[:200]}" + warning
     message = f"Retrieved {saved} Shopify order(s)."
+    if hidden and not warning:
+        warning = (
+            f" {hidden} order(s) came without buyer name and address: in the Shopify Dev Dashboard, "
+            "Protected customer data access, select Level 2 fields (name, email, phone, address). "
+            "The next Fetch fills them in."
+        )
     if skipped_copies:
         message += f" Skipped {skipped_copies} order(s) this app had copied into Shopify from other marketplaces."
     return {"ok": True, "message": message + warning, "fetched": saved}

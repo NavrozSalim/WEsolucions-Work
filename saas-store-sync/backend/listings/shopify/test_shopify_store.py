@@ -416,3 +416,113 @@ class TokenRequestMessageTests(TestCase):
             403, "<!DOCTYPE html><title>Verifying your connection...</title>", {"Content-Type": "text/html"}))
         self.assertIn("bot check", msg)
         self.assertNotIn("<!DOCTYPE", msg)
+
+
+def _iso(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _blank_buyer(node):
+    node = dict(node)
+    node.update({"email": None, "phone": None, "customer": None, "shippingAddress": None})
+    return node
+
+
+@override_settings(ENCRYPTION_KEY=Fernet.generate_key().decode())
+class HiddenBuyerDetailsTests(TestCase):
+    """Orders fetched before Level 2 customer fields are approved get their buyer later."""
+
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        mp, _ = Marketplace.objects.get_or_create(code="shopify", defaults={"name": "Shopify"})
+        self.user = User.objects.create_user(username="hb", email="hb@example.com", password="pw12345")
+        self.store = Store.objects.create(
+            user=self.user, name="Hidden", region="AU", api_token="", marketplace=mp,
+            management_mode="full_store", shopify_shop_domain="h.myshopify.com", shopify_client_id="cid",
+            shopify_client_secret="sec", shopify_location_id="77", connection_status="connected",
+        )
+        now = timezone.now().replace(microsecond=0)
+        self.created = now - timedelta(days=3)
+        self.updated = now - timedelta(days=3) + timedelta(hours=1)
+
+    def _node(self, num, **kw):
+        node = _order_node(num, **kw)
+        node["createdAt"] = _iso(self.created)
+        node["updatedAt"] = _iso(self.updated)
+        return node
+
+    def _fetch(self, nodes):
+        fake = FakeShopify(orders=nodes)
+        with patch(GQL, side_effect=fake):
+            res = order_service.fetch(self.user, self.store)
+        return res, fake
+
+    def _make_newer_order(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        newer = self._node(9999)
+        newer["updatedAt"] = _iso(timezone.now().replace(microsecond=0) - timedelta(minutes=10))
+        return newer
+
+    def test_empty_buyer_is_flagged_and_the_message_says_what_to_turn_on(self):
+        res, _ = self._fetch([_blank_buyer(self._node(5001))])
+        self.assertTrue(res["ok"], res)
+        self.assertIn("Level 2", res["message"])
+        order = MarketplaceOrder.objects.get(external_order_key="5001")
+        self.assertTrue(order.raw_response_json["customerHidden"])
+        self.assertIsNone(order.customer_info_json)
+
+    def test_next_fetch_reaches_back_and_fills_the_buyer(self):
+        from datetime import timedelta
+
+        # A newer order saved in the same fetch moves the normal cutoff past order 5002.
+        self._fetch([_blank_buyer(self._node(5002)), self._make_newer_order()])
+        res, fake = self._fetch([self._node(5002)])
+        query = fake.named("ShopOrders")[0]["query"]
+        self.assertEqual(query, f"updated_at:>='{_iso(self.created - timedelta(minutes=5))}'")
+        order = MarketplaceOrder.objects.get(external_order_key="5002")
+        self.assertEqual(order.customer_info_json["name"], "Sam Lee")
+        self.assertEqual(order.customer_info_json["shippingAddress"]["postcode"], "2000")
+        self.assertFalse(order.raw_response_json["customerHidden"])
+        self.assertNotIn("Level 2", res["message"])
+
+    def test_refused_customer_fields_are_flagged_too(self):
+        from listings.shopify.client import ShopifyError
+
+        fake = FakeShopify(orders=[self._node(5003)])
+
+        def answer(store, query, variables=None, **kw):
+            if "ShopOrders" in query and "shippingAddress" in query:
+                raise ShopifyError("This app is not approved to access the Customer object.")
+            return fake(store, query, variables, **kw)
+
+        with patch(GQL, side_effect=answer):
+            res = order_service.fetch(self.user, self.store)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(MarketplaceOrder.objects.get(external_order_key="5003").raw_response_json["customerHidden"])
+
+    def test_point_of_sale_order_without_buyer_is_not_re_read(self):
+        self._fetch([_blank_buyer(self._node(5004, source="pos"))])
+        order = MarketplaceOrder.objects.get(external_order_key="5004")
+        self.assertFalse(order.raw_response_json["customerHidden"])
+        from listings.shopify.store_orders import _refill_since
+        self.assertIsNone(_refill_since(self.store))
+
+    def test_order_saved_before_this_fix_is_re_read(self):
+        from listings.shopify.store_orders import _refill_since
+
+        MarketplaceOrder.objects.create(
+            store=self.store, user=self.user, external_order_key="5005", environment="production",
+            status=OrderStatus.PAID,
+            customer_info_json={"firstName": "", "lastName": "", "name": "", "email": "", "phone": ""},
+            raw_response_json={"createdAt": _iso(self.created), "updatedAt": _iso(self.updated)},
+        )
+        self.assertIsNotNone(_refill_since(self.store))
+        self._fetch([self._node(5005)])
+        order = MarketplaceOrder.objects.get(external_order_key="5005")
+        self.assertEqual(order.customer_info_json["email"], "buyer@example.com")
+        self.assertEqual(order.customer_info_json["shippingAddress"]["city"], "Sydney")
+        self.assertIsNone(_refill_since(self.store))
