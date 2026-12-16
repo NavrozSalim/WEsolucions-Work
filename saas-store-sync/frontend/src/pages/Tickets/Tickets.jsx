@@ -64,8 +64,10 @@ export default function Tickets() {
     useEffect(() => {
         getCatalogStores()
             .then((res) => {
+                // Shopify has no API for customer messages, so its stores have no tickets.
                 const managed = (Array.isArray(res.data) ? res.data : []).filter(
                     (s) => s.management_mode === 'full_store'
+                        && (s.marketplace_code || s.marketplace_name || '').toString().trim().toLowerCase() !== 'shopify'
                 );
                 setStores(managed);
                 if (initialStore && managed.some((s) => s.id === initialStore)) {
