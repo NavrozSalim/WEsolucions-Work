@@ -403,6 +403,36 @@ class ManagedShopifyTests(TestCase):
         )
 
 
+class BuyerFromOrderTests(TestCase):
+    """Buyer details come from the order, so read_customers is not needed."""
+
+    def test_query_does_not_ask_for_the_customer_record(self):
+        self.assertNotIn("customer {", store_orders.ORDERS_QUERY)
+        self.assertIn("shippingAddress", store_orders.ORDERS_QUERY)
+        self.assertIn("email", store_orders.ORDERS_QUERY)
+
+    def test_buyer_is_read_from_order_fields(self):
+        node = _order_node(7001)
+        node.pop("customer")
+        node["shippingAddress"]["firstName"] = "Sam"
+        node["shippingAddress"]["lastName"] = "Lee"
+        out = store_orders.normalize_customer(node)
+        self.assertEqual((out["firstName"], out["lastName"], out["name"]), ("Sam", "Lee", "Sam Lee"))
+        self.assertEqual(out["email"], "buyer@example.com")
+        self.assertEqual(out["phone"], "0400000000")
+        self.assertEqual(out["shippingAddress"]["postcode"], "2000")
+
+    def test_billing_name_is_used_when_there_is_no_shipping_address(self):
+        node = _order_node(7002)
+        node.pop("customer")
+        node["shippingAddress"] = None
+        node["billingAddress"] = {"name": "Ana Ruiz", "firstName": "Ana", "lastName": "Ruiz", "phone": "0411"}
+        out = store_orders.normalize_customer(node)
+        self.assertEqual(out["name"], "Ana Ruiz")
+        self.assertEqual(out["phone"], "0411")
+        self.assertNotIn("shippingAddress", out)
+
+
 class TokenRequestMessageTests(TestCase):
     """The token request must explain what Shopify sent instead of showing raw HTML."""
 

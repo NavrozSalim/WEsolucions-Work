@@ -32,10 +32,12 @@ MAX_PAGES = 40
 COPY_SOURCE = "sellerpilot"
 COPY_ATTRIBUTE = "marketplace_order_key"
 
+# Buyer details come from the order itself (protected customer fields), not from the
+# linked Customer record, which would also need the read_customers permission.
 _CUSTOMER_FIELDS = """
       email
       phone
-      customer { firstName lastName email phone }
+      billingAddress { name firstName lastName phone }
       shippingAddress {
         name firstName lastName company address1 address2 city province provinceCode
         zip country countryCodeV2 phone
@@ -146,11 +148,17 @@ def _address(addr: dict | None) -> dict | None:
 
 
 def normalize_customer(node: dict) -> dict:
-    cust = node.get("customer") or {}
-    addr = _address(node.get("shippingAddress"))
-    first = (cust.get("firstName") or "").strip()
-    last = (cust.get("lastName") or "").strip()
-    name = (addr or {}).get("name") or " ".join(p for p in (first, last) if p)
+    cust = node.get("customer") or {}  # only present in older saved payloads
+    ship_raw = node.get("shippingAddress") if isinstance(node.get("shippingAddress"), dict) else {}
+    bill_raw = node.get("billingAddress") if isinstance(node.get("billingAddress"), dict) else {}
+    addr = _address(ship_raw or None)
+    first = (ship_raw.get("firstName") or bill_raw.get("firstName") or cust.get("firstName") or "").strip()
+    last = (ship_raw.get("lastName") or bill_raw.get("lastName") or cust.get("lastName") or "").strip()
+    name = (
+        (addr or {}).get("name")
+        or (bill_raw.get("name") or "").strip()
+        or " ".join(p for p in (first, last) if p)
+    )
     if not first and name:
         first, _, last = name.partition(" ")
     out = {
@@ -158,7 +166,9 @@ def normalize_customer(node: dict) -> dict:
         "lastName": last,
         "name": name,
         "email": (node.get("email") or cust.get("email") or "").strip(),
-        "phone": (node.get("phone") or cust.get("phone") or (addr or {}).get("phone") or "").strip(),
+        "phone": (
+            node.get("phone") or (addr or {}).get("phone") or bill_raw.get("phone") or cust.get("phone") or ""
+        ).strip(),
     }
     if addr:
         out["shippingAddress"] = addr
