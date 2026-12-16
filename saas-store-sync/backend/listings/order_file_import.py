@@ -159,12 +159,16 @@ def _qty(raw: str, rownum: int) -> int:
     return int(f)
 
 
-def _day(raw: str) -> str | None:
-    """Order dates are day-first in both exports (Kogan 30-10-2026, BigW 09/11/2026)."""
+def _day(raw: str, month_first: bool = False) -> str | None:
+    """Order dates are day-first in the Kogan, BigW and Etsy exports (30-10-2026, 09/11/2026, 14/12/2026).
+    The Reverb export is month-first (12/16/2026 is 16 December): pass month_first=True for it."""
     s = (raw or '').strip()
     if not s:
         return None
-    for fmt in ('%d-%m-%Y', '%d/%m/%Y', '%Y-%m-%d', '%Y-%m-%dT%H:%M:%S', '%d/%m/%Y %H:%M', '%d-%m-%Y %H:%M'):
+    formats = ['%d-%m-%Y', '%d/%m/%Y', '%Y-%m-%d', '%Y-%m-%dT%H:%M:%S', '%d/%m/%Y %H:%M', '%d-%m-%Y %H:%M']
+    if month_first:
+        formats = ['%m/%d/%Y', '%m-%d-%Y', '%m/%d/%Y %H:%M', '%m-%d-%Y %H:%M', '%Y-%m-%d', '%Y-%m-%dT%H:%M:%S']
+    for fmt in formats:
         try:
             return datetime.strptime(s, fmt).date().isoformat()
         except ValueError:
@@ -443,7 +447,7 @@ def _reverb_row(g, rownum, skipped, *, all_statuses=False):
     base = {
         'marketplace': 'Reverb',
         'customer': customer,
-        'ordered_at': _day(g('Date')),
+        'ordered_at': _day(g('Date'), month_first=True),  # Reverb: month first, 12/16/2026
         'status_raw': status,
         'extra': {'discountCode': g('Discount Code'), 'taxAmount': g('Tax Amount') or None,
                   'orderTotalWithTax': g('Order Total') or None, 'payout': g('Order Payout') or None},

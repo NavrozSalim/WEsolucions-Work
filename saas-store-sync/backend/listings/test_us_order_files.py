@@ -65,6 +65,14 @@ def csv_bytes(header, *rows):
 
 
 class ParseUsFilesTests(TestCase):
+    def test_reverb_dates_are_month_first(self):
+        # The real Reverb export writes 12/16/2026 (16 December); a day-first reader could not read it.
+        parsed = parse_order_file('orders_export.csv', csv_bytes(
+            REVERB_HEADER, reverb_row(order_id='90000001', day='12/16/2026'),
+            reverb_row(order_id='90000002', day='12/12/2026'),
+        ))
+        self.assertEqual([o.ordered_at for o in parsed.orders], ['2026-12-16', '2026-12-12'])
+
     def test_reverb_file_reads_address_phone_and_fees(self):
         parsed = parse_order_file('orders_export.csv', csv_bytes(
             REVERB_HEADER, reverb_row(), reverb_row(order_id='90000002', status='shipped'),
