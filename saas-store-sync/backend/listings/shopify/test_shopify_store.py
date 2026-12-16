@@ -311,14 +311,13 @@ class ManagedShopifyTests(TestCase):
         self.assertEqual(last_query, "updated_at:>='2026-12-15T00:00:00Z'")  # 02:00 less 2 hours
 
     def test_fetch_without_customer_access_still_loads_orders(self):
+        from listings.shopify.client import ShopifyError
+
         fake = FakeShopify(orders=[_order_node(2001)])
-        state = {"first": True}
 
         def answer(store, query, variables=None, **kw):
-            if "ShopOrders" in query and "shippingAddress" in query and state["first"]:
-                state["first"] = False
-                from listings.shopify.client import ShopifyError
-                raise ShopifyError("This app is not approved to access the Customer object.")
+            if "ShopOrders" in query and "shippingAddress" in query:
+                raise ShopifyError("Shopify GraphQL error: This app is not approved to access the Customer object.")
             return fake(store, query, variables, **kw)
 
         with patch(GQL, side_effect=answer):
@@ -326,6 +325,36 @@ class ManagedShopifyTests(TestCase):
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["fetched"], 1)
         self.assertIn("Protected customer data", res["message"])
+        self.assertIn('Shopify said: "This app is not approved to access the Customer object."', res["message"])
+
+    def test_refused_customer_data_retries_once_with_a_fresh_token(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from listings.shopify.client import ShopifyError
+
+        Store.objects.filter(pk=self.store.pk).update(
+            shopify_access_token="old-token", shopify_token_expires_at=timezone.now() + timedelta(hours=10))
+        self.store.refresh_from_db()
+        fake = FakeShopify(orders=[_order_node(2002)])
+        seen_tokens = []
+
+        def answer(store, query, variables=None, **kw):
+            if "ShopOrders" in query and "shippingAddress" in query:
+                seen_tokens.append(store.shopify_access_token)
+                if store.shopify_access_token == "old-token":
+                    raise ShopifyError("This app is not approved to access the Customer object.")
+            return fake(store, query, variables, **kw)
+
+        with patch(GQL, side_effect=answer):
+            res = order_service.fetch(self.user, self.store)
+        self.assertEqual(seen_tokens, ["old-token", ""])
+        self.assertNotIn("Protected customer data", res["message"])
+        order = MarketplaceOrder.objects.get(external_order_key="2002")
+        self.assertEqual(order.customer_info_json["name"], "Sam Lee")
+        self.store.refresh_from_db()
+        self.assertEqual(self.store.shopify_access_token, "")
 
     def test_ship_sends_tracking_and_notifies_customer(self):
         fake = FakeShopify(orders=[_order_node(3001)])

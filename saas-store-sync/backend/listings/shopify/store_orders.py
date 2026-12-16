@@ -325,6 +325,22 @@ def _refill_since(store):
     return max(oldest - timedelta(minutes=5), cutoff)
 
 
+def _drop_cached_token(store) -> None:
+    """Forget the saved Admin API token so the next call asks Shopify for a new one."""
+    store.shopify_access_token = ""
+    store.shopify_token_expires_at = None
+    if getattr(store, "pk", None):
+        store.save(update_fields=["shopify_access_token", "shopify_token_expires_at", "updated_at"])
+
+
+def _shopify_reason(exc: Exception) -> str:
+    text = str(exc).strip()
+    for prefix in ("Shopify GraphQL error:", "Shopify GraphQL errors:"):
+        if text.startswith(prefix):
+            text = text[len(prefix):].strip()
+    return text[:240]
+
+
 def fetch(user, store, *, page: int = 1, take: int = PAGE_SIZE) -> dict:
     """Pull orders changed since the last fetch (first fetch: last 30 days)."""
     since = _since(store)
@@ -335,6 +351,7 @@ def fetch(user, store, *, page: int = 1, take: int = PAGE_SIZE) -> dict:
     query = f"updated_at:>='{since_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}'"
     gql = ORDERS_QUERY
     warning = ""
+    token_renewed = False
     saved = skipped_copies = hidden = 0
     after = None
     try:
@@ -343,15 +360,29 @@ def fetch(user, store, *, page: int = 1, take: int = PAGE_SIZE) -> dict:
             try:
                 data = shop._gql(store, gql, variables)
             except ShopifyError as exc:
-                if gql is ORDERS_QUERY and _is_customer_access_error(exc):
+                if not (gql is ORDERS_QUERY and _is_customer_access_error(exc)):
+                    raise
+                refused = exc
+                data = None
+                if not token_renewed:
+                    # A token made before customer data was approved may still be refused.
+                    token_renewed = True
+                    _drop_cached_token(store)
+                    try:
+                        data = shop._gql(store, gql, variables)
+                    except ShopifyError as again:
+                        if not _is_customer_access_error(again):
+                            raise
+                        refused = again
+                if data is None:
                     gql = ORDERS_QUERY_NO_CUSTOMER
                     warning = (
-                        " Customer names and addresses were not loaded: in the Shopify Dev Dashboard, "
-                        "turn on Protected customer data (name, email, phone, address) for the app."
+                        " Customer names and addresses were not loaded. Shopify said: "
+                        f'"{_shopify_reason(refused)}". In the Shopify Dev Dashboard, Protected customer data '
+                        "access must have Level 1 and the Level 2 fields (name, email, phone, address) selected "
+                        "and saved; a change can take a few minutes."
                     )
                     data = shop._gql(store, gql, variables)
-                else:
-                    raise
             conn = data.get("orders") or {}
             for node in conn.get("nodes") or []:
                 if is_copied_order(node or {}):
