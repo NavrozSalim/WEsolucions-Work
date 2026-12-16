@@ -372,3 +372,47 @@ class ManagedShopifyTests(TestCase):
                                  "write_merchant_managed_fulfillment_orders"], managed=True),
             [],
         )
+
+
+class TokenRequestMessageTests(TestCase):
+    """The token request must explain what Shopify sent instead of showing raw HTML."""
+
+    def _store(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            shopify_shop_domain="t.myshopify.com", shopify_client_id="cid", shopify_client_secret="sec",
+            shopify_access_token="", shopify_token_expires_at=None, save=lambda **kw: None,
+        )
+
+    def _resp(self, status, body="", headers=None):
+        from unittest.mock import MagicMock
+        r = MagicMock(status_code=status, text=body, headers=headers or {})
+        r.json.side_effect = ValueError("no json")
+        return r
+
+    def _error(self, resp):
+        from listings.shopify.client import ShopifyError, get_access_token
+        with patch("listings.shopify.client.requests.post", return_value=resp) as post:
+            with self.assertRaises(ShopifyError) as ctx:
+                get_access_token(self._store())
+        self.assertFalse(post.call_args.kwargs["allow_redirects"])
+        return str(ctx.exception)
+
+    def test_redirect_names_the_target_and_asks_for_myshopify_domain(self):
+        msg = self._error(self._resp(301, headers={"Location": "https://www.myshop.com/admin"}))
+        self.assertIn("https://www.myshop.com/admin", msg)
+        self.assertIn(".myshopify.com", msg)
+
+    def test_html_page_shows_title_not_markup(self):
+        msg = self._error(self._resp(
+            200, "<!DOCTYPE html><html><head><title>Shop is unavailable</title></head></html>",
+            {"Content-Type": "text/html"}))
+        self.assertIn("web page instead of a token", msg)
+        self.assertIn("Shop is unavailable", msg)
+        self.assertNotIn("<html", msg)
+
+    def test_bot_check_page_has_plain_message(self):
+        msg = self._error(self._resp(
+            403, "<!DOCTYPE html><title>Verifying your connection...</title>", {"Content-Type": "text/html"}))
+        self.assertIn("bot check", msg)
+        self.assertNotIn("<!DOCTYPE", msg)

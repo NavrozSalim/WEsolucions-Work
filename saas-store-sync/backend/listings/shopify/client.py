@@ -6,6 +6,7 @@ client_id + client_secret and request a ~24h access token as needed.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from datetime import timedelta
 
@@ -95,6 +96,25 @@ def _graphql_url(domain: str, api_version: str | None = None) -> str:
     return f"https://{normalize_shop_domain(domain)}/admin/api/{version}/graphql.json"
 
 
+def _describe_body(resp) -> str:
+    """Short, readable reason from an error or non-JSON body (never raw HTML)."""
+    text = (resp.text or "").strip()
+    low = text.lower()
+    if "verifying your connection" in low or "checkpoint" in low:
+        return (
+            "Shopify's bot check blocked this request. Wait a minute and try again; if it keeps happening "
+            "from this server, Shopify is challenging the server's address."
+        )
+    ctype = (resp.headers.get("Content-Type") or "").lower()
+    if "html" in ctype or low.startswith("<!doctype") or low.startswith("<html"):
+        match = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+        title = re.sub(r"\s+", " ", match.group(1)).strip()[:120] if match else ""
+        return f'Page title: "{title}". Check the shop domain is the .myshopify.com address.' if title else (
+            "Check the shop domain is the .myshopify.com address."
+        )
+    return text[:240]
+
+
 def get_access_token(store) -> str:
     """Return a valid Admin API token, refreshing when expired."""
     existing = (getattr(store, "shopify_access_token", None) or "").strip()
@@ -117,22 +137,34 @@ def get_access_token(store) -> str:
                 "client_id": client_id,
                 "client_secret": client_secret,
             },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
             timeout=HTTP_TIMEOUT,
+            allow_redirects=False,  # a redirect would turn this POST into a page fetch
         )
     except requests.RequestException as exc:
         raise ShopifyError(f"Could not reach Shopify token endpoint: {exc}") from exc
 
-    if resp.status_code >= 400:
-        detail = (resp.text or "")[:240]
+    if 300 <= resp.status_code < 400:
+        target = (resp.headers.get("Location") or "").strip()
         raise ShopifyError(
-            f"Shopify token request failed ({resp.status_code}). {detail}".strip(),
+            f"Shopify redirected the token request to {target or 'another address'}. "
+            "Use the shop's .myshopify.com address as the shop domain, exactly as Shopify shows it "
+            "(Settings > Domains), and check the shop is not paused or closed.",
+            status_code=resp.status_code,
+        )
+    if resp.status_code >= 400:
+        raise ShopifyError(
+            f"Shopify token request failed ({resp.status_code}). {_describe_body(resp)}".strip(),
             status_code=resp.status_code,
         )
     try:
         payload = resp.json()
     except ValueError as exc:
-        raise ShopifyError("Shopify token response was not JSON.") from exc
+        raise ShopifyError(
+            f"Shopify answered the token request ({resp.status_code}) with a web page instead of a token. "
+            f"{_describe_body(resp)}",
+            status_code=resp.status_code,
+        ) from exc
     token = str(payload.get("access_token") or "").strip()
     if not token:
         raise ShopifyError("Shopify did not return an access token. Install the app on the shop first.")
