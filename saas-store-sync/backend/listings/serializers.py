@@ -104,6 +104,10 @@ class StoreListingSerializer(serializers.ModelSerializer):
 
         return bunnings_products.parse_extras(obj)
 
+    def _shopify_extras(self, obj):
+        from .shopify import products as shopify_products
+        return shopify_products.parse_extras(obj)
+
     def _offer_extras(self, obj):
         return self._mydeal_extras(obj) or self._bunnings_extras(obj)
 
@@ -132,6 +136,9 @@ class StoreListingSerializer(serializers.ModelSerializer):
         return bool(self._extras(obj).get('upc_does_not_apply', False))
 
     def get_publish_status(self, obj):
+        shopify = self._shopify_extras(obj)
+        if shopify:
+            return shopify.get('publish_status') or 'draft'
         extras = self._extras(obj)
         if extras.get('publish_status') is not None or extras.get('marketplace') == 'reverb':
             return reverb_listings.normalize_publish_status(extras.get('publish_status'))
@@ -171,6 +178,9 @@ class StoreListingSerializer(serializers.ModelSerializer):
         return raw if isinstance(raw, dict) else {}
 
     def get_tags(self, obj):
+        shopify = self._shopify_extras(obj)
+        if shopify:
+            return shopify.get('tags') or ''
         return self._mydeal_extras(obj).get('tags') or ''
 
     def get_specifications(self, obj):

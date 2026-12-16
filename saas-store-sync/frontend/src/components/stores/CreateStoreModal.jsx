@@ -28,6 +28,10 @@ import ShopifyConnectFields, {
     emptyShopifyFields,
     validateShopifyFields,
 } from './ShopifyConnectFields';
+import ShopifyStoreFields, {
+    buildShopifyStorePayload,
+    validateShopifyStoreFields,
+} from './ShopifyStoreFields';
 import FileDropzone from '../ui/FileDropzone';
 
 const emptyPriceRange = () => ({ from_value: 0, to_value: null, margin_type: 'percentage', margin_percentage: 25 });
@@ -51,7 +55,9 @@ const TIMEZONE_OPTIONS = {
 const DEFAULT_TZ = { USA: 'America/New_York', AU: 'Australia/Sydney' };
 
 // Marketplaces where we can create listings + manage orders (managed store mode).
-const FULL_STORE_MARKETPLACES = ['reverb', 'lasoo', 'mydeal', 'etsy', 'bunnings', 'temu'];
+const FULL_STORE_MARKETPLACES = ['reverb', 'lasoo', 'mydeal', 'etsy', 'bunnings', 'temu', 'shopify'];
+// Managed stores whose orders can also be copied into a Shopify shop (not Shopify itself).
+const SHOPIFY_COPY_MARKETPLACES = ['reverb', 'lasoo', 'mydeal', 'etsy', 'bunnings', 'temu'];
 const LASOO_DEFAULT_STAGING_URL = 'https://stage.api.lasoo.com.au';
 const LASOO_DEFAULT_PRODUCTION_URL = 'https://api.lasoo.com.au';
 const BUNNINGS_DEFAULT_PRODUCTION_URL = 'https://bunnings-prod.mirakl.net';
@@ -344,7 +350,8 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
     const isLasoo = (selectedMarketplace?.code || selectedMarketplace?.name || '').toString().trim().toLowerCase() === 'lasoo';
     const isBunnings = (selectedMarketplace?.code || selectedMarketplace?.name || '').toString().trim().toLowerCase() === 'bunnings';
     const isTemu = (selectedMarketplace?.code || selectedMarketplace?.name || '').toString().trim().toLowerCase() === 'temu';
-    const showShopifyConnect = isFullStore && selectedMarketplace && FULL_STORE_MARKETPLACES.includes(marketplaceCode(selectedMarketplace));
+    const isShopify = (selectedMarketplace?.code || selectedMarketplace?.name || '').toString().trim().toLowerCase() === 'shopify';
+    const showShopifyConnect = isFullStore && selectedMarketplace && SHOPIFY_COPY_MARKETPLACES.includes(marketplaceCode(selectedMarketplace));
     const showRrpDiscount = isMydeal || isSears || isKogan;
     const credentialsLabel = isSears
         ? 'Sears credentials (JSON)'
@@ -490,7 +497,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
         if (!form.name?.trim()) errs.push('Store name is required');
         if (!form.marketplace_id) errs.push('Marketplace is required');
         if (isFullStore && selectedMarketplace && !FULL_STORE_MARKETPLACES.includes(marketplaceCode(selectedMarketplace))) {
-            errs.push('Managed stores are only available for Reverb, Lasoo, MyDeal, Etsy, Bunnings, and Temu right now');
+            errs.push('Managed stores are only available for Reverb, Lasoo, MyDeal, Etsy, Bunnings, Temu, and Shopify right now');
         }
         if (showShopifyConnect) {
             errs.push(...validateShopifyFields(form, { requireSecrets: true }));
@@ -519,6 +526,10 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
         }
         if (isTemu) {
             errs.push(...validateTemuFields(form));
+            return errs;
+        }
+        if (isShopify) {
+            errs.push(...validateShopifyStoreFields(form, { requireSecrets: true }));
             return errs;
         }
         if (isKogan) {
@@ -759,6 +770,8 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                         ? buildBunningsPayload()
                     : isTemu
                         ? buildTemuPayload(form)
+                    : isShopify
+                        ? buildShopifyStorePayload(form)
                     : { api_token: form.api_token }),
                 region: form.region,
                 ...buildShopifyPayload(form),
@@ -872,6 +885,8 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                     ? buildBunningsPayload()
                 : isTemu
                     ? buildTemuPayload(form)
+                : isShopify
+                    ? buildShopifyStorePayload(form)
                 : { api_token: form.api_token }),
             region: form.region,
             ...buildAutoBuyPayload(form),
@@ -1112,6 +1127,8 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                                     )}
                                                 </div>
                                             </div>
+                                        ) : isShopify ? (
+                                            <ShopifyStoreFields form={form} setForm={setForm} mode="create" />
                                         ) : isMydeal ? (
                                             <MydealSetupFields
                                                 setupMethod={isFullStore ? 'api' : mydealSetup}

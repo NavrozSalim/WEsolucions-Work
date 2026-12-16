@@ -589,7 +589,12 @@ def _ensure_shipping_line(order, store, gid: str, current: dict) -> None:
 
 
 def _fulfill_existing(order, store, *, tracking_number: str, carrier: str = "",
-                      tracking_url: str = "") -> None:
+                      tracking_url: str = "", notify_customer: bool = False) -> str:
+    """Fulfil what is still open on the order with this tracking.
+
+    Returns "fulfilled", "already" (Shopify says it is already fulfilled) or
+    "nothing_open" (no open fulfillment order with items left).
+    """
     gid = _order_gid(order)
     data = graphql(store, ORDER_FULFILLMENT_ORDERS_QUERY, {"id": gid})
     nodes = ((((data.get("order") or {}).get("fulfillmentOrders") or {}).get("nodes")) or [])
@@ -616,7 +621,7 @@ def _fulfill_existing(order, store, *, tracking_number: str, carrier: str = "",
                 "fulfillmentOrderLineItems": remaining,
             })
     if not line_items_by_fo:
-        return
+        return "nothing_open"
     tracking = {"number": tracking_number[:255]}
     if (carrier or "").strip():
         tracking["company"] = (carrier or "").strip()[:255]
@@ -625,7 +630,7 @@ def _fulfill_existing(order, store, *, tracking_number: str, carrier: str = "",
     data = graphql(store, FULFILLMENT_CREATE_MUTATION, {
         "fulfillment": {
             "lineItemsByFulfillmentOrder": line_items_by_fo,
-            "notifyCustomer": False,
+            "notifyCustomer": bool(notify_customer),
             "trackingInfo": tracking,
         }
     })
@@ -636,8 +641,9 @@ def _fulfill_existing(order, store, *, tracking_number: str, carrier: str = "",
         message = str(first.get("message") or "Shopify fulfillmentCreate failed.")
         lowered = message.lower()
         if "already" in lowered and "fulfill" in lowered:
-            return
+            return "already"
         raise ShopifyError(message)
+    return "fulfilled"
 
 
 def _find_existing(store, tag: str = "", *, order_key: str = "") -> dict | None:

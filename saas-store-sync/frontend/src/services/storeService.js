@@ -1,4 +1,5 @@
 import api from './api';
+import { apiDownload } from '../utils/downloadFile';
 
 export const getStores = () => api.get('/stores/');
 export const createStore = (data) => api.post('/stores/', data);
@@ -28,6 +29,25 @@ export const testEtsyConnection = (data) => api.post('/stores/test-etsy-connecti
 
 /** Test Temu App Key / Secret / Access Token before creating a store. */
 export const testTemuConnection = (data) => api.post('/stores/test-temu-connection/', data);
+
+/** Test Shopify shop domain + Client ID/secret before creating a Shopify store (returns locations). */
+export const testShopifyConnection = (data) => api.post('/stores/test-shopify-connection/', data);
+
+/** Saved Shopify store: shop name, locations and missing app permissions. */
+export const shopifyCheck = (id) => api.post(`/stores/${id}/shopify-check/`);
+
+/** Link catalog rows to Shopify variants by SKU and preview the next price/stock push. */
+export const shopifyMatch = (id, { save = true } = {}) =>
+    api.post(`/stores/${id}/shopify-match/`, { save }, { timeout: 150000 });
+
+/** Download Shopify variants as a catalog upload CSV (default: only those not in the catalog). */
+export const downloadShopifyProducts = (id, { all = false } = {}) =>
+    apiDownload(api, `/stores/${id}/shopify-export/`, {
+        params: all ? { all: 1 } : undefined,
+        fallbackFilename: 'shopify_products.csv',
+        mimeType: 'text/csv',
+        timeout: 150000,
+    });
 
 /** Build the AU Seller Center authorization URL for a Temu app. */
 export const getTemuAuthorizeUrl = (data) => api.post('/stores/temu-authorize-url/', data);

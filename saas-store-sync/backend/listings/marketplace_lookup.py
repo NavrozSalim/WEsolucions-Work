@@ -18,7 +18,7 @@ from .models import StoreListing
 
 logger = logging.getLogger("listings")
 
-LOOKUP_KINDS = ("lasoo", "reverb", "bunnings", "mydeal", "temu")
+LOOKUP_KINDS = ("lasoo", "reverb", "bunnings", "mydeal", "temu", "shopify")
 
 
 def _normalize_reverb_hit(row: dict) -> dict:
@@ -621,6 +621,46 @@ def _lookup_temu(store, sku: str) -> dict:
     }
 
 
+def _lookup_shopify(store, sku: str) -> dict:
+    """Match a Hub SKU against a Shopify variant SKU."""
+    from .shopify import products as shopify_products
+
+    found = shopify_products.lookup_sku(store, sku)
+    hit = None
+    domain = (getattr(store, "shopify_shop_domain", "") or "").strip()
+    if found:
+        hit = {
+            "product_key": found.get("product_id") or sku,
+            "variant_key": found.get("variant_id") or sku,
+            "sku": found.get("sku") or sku,
+            "title": found.get("title") or "",
+            "status": found.get("status") or "unknown",
+            "created_at": None,
+            "updated_at": None,
+            "published_at": None,
+            "marketplace_id": found.get("variant_id") or None,
+            "url": (
+                f"https://{domain}/admin/products/{found['product_id']}"
+                if domain and found.get("product_id") else None
+            ),
+        }
+    return {
+        "ok": True,
+        "found": bool(found),
+        "advertised": bool(found) and (found.get("status") == "active"),
+        "marketplace": "shopify",
+        "environment": "production",
+        "query": {"sku": sku},
+        "message": (
+            f'SKU "{sku}" found on Shopify ({found.get("status") or "unknown"}).'
+            if found
+            else f'SKU "{sku}" is not on this Shopify store.'
+        ),
+        "results": [hit] if hit else [],
+        "local_listing": _local_listing_summary(store, sku),
+    }
+
+
 def lookup_sku(store, sku: str) -> dict:
     """Search the store's marketplace for a SKU / variant key."""
     text = (sku or "").strip()
@@ -640,6 +680,8 @@ def lookup_sku(store, sku: str) -> dict:
         return _lookup_mydeal(store, text)
     if kind == "temu":
         return _lookup_temu(store, text)
+    if kind == "shopify":
+        return _lookup_shopify(store, text)
     raise MarketplaceError(
         f'Marketplace SKU check is not supported for "{kind or "this marketplace"}" yet.'
     )

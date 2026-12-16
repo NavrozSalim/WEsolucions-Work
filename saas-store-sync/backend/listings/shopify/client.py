@@ -6,6 +6,7 @@ client_id + client_secret and request a ~24h access token as needed.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 
 import requests
@@ -14,6 +15,10 @@ from django.utils import timezone
 logger = logging.getLogger("listings.shopify")
 
 API_VERSION = "2025-10"
+# Price/stock sync and product import. 2026-04 is the first version where
+# inventory mutations take ``changeFromQuantity`` and ``@idempotent``.
+CATALOG_API_VERSION = "2026-04"
+THROTTLE_RETRIES = 4
 TOKEN_SKEW = timedelta(minutes=2)
 HTTP_TIMEOUT = 30
 
@@ -85,8 +90,9 @@ def _token_url(domain: str) -> str:
     return f"https://{normalize_shop_domain(domain)}/admin/oauth/access_token"
 
 
-def _graphql_url(domain: str) -> str:
-    return f"https://{normalize_shop_domain(domain)}/admin/api/{API_VERSION}/graphql.json"
+def _graphql_url(domain: str, api_version: str | None = None) -> str:
+    version = api_version or API_VERSION
+    return f"https://{normalize_shop_domain(domain)}/admin/api/{version}/graphql.json"
 
 
 def get_access_token(store) -> str:
@@ -141,36 +147,74 @@ def get_access_token(store) -> str:
     return token
 
 
-def graphql(store, query: str, variables: dict | None = None) -> dict:
+def _is_throttled(payload: dict) -> bool:
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not isinstance(errors, list):
+        return False
+    for err in errors:
+        ext = err.get("extensions") if isinstance(err, dict) else None
+        if isinstance(ext, dict) and str(ext.get("code") or "").upper() == "THROTTLED":
+            return True
+    return False
+
+
+def _throttle_wait_seconds(payload: dict, attempt: int) -> float:
+    """Seconds until the cost bucket has room again (from Shopify's throttleStatus)."""
+    try:
+        cost = payload["extensions"]["cost"]
+        status = cost["throttleStatus"]
+        needed = float(cost.get("requestedQueryCost") or 0) - float(status.get("currentlyAvailable") or 0)
+        rate = float(status.get("restoreRate") or 0)
+        if needed > 0 and rate > 0:
+            return min(20.0, needed / rate + 0.5)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return min(20.0, 2.0 * (attempt + 1))
+
+
+def graphql(store, query: str, variables: dict | None = None, *, api_version: str | None = None) -> dict:
+    """Run one Admin GraphQL call. Waits and retries when Shopify throttles the app."""
     domain = normalize_shop_domain(getattr(store, "shopify_shop_domain", "") or "")
     token = get_access_token(store)
-    try:
-        resp = requests.post(
-            _graphql_url(domain),
-            json={"query": query, "variables": variables or {}},
-            headers={
-                "Content-Type": "application/json",
-                "X-Shopify-Access-Token": token,
-            },
-            timeout=HTTP_TIMEOUT,
-        )
-    except requests.RequestException as exc:
-        raise ShopifyError(f"Shopify GraphQL request failed: {exc}") from exc
-    if resp.status_code >= 400:
-        raise ShopifyError(
-            f"Shopify GraphQL HTTP {resp.status_code}: {(resp.text or '')[:240]}",
-            status_code=resp.status_code,
-        )
-    try:
-        payload = resp.json()
-    except ValueError as exc:
-        raise ShopifyError("Shopify GraphQL response was not JSON.") from exc
-    errors = payload.get("errors")
-    if errors:
-        first = errors[0] if isinstance(errors, list) and errors else errors
-        message = first.get("message") if isinstance(first, dict) else str(first)
-        raise ShopifyError(f"Shopify GraphQL error: {message}")
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        raise ShopifyError("Shopify GraphQL returned no data.")
-    return data
+    for attempt in range(THROTTLE_RETRIES + 1):
+        try:
+            resp = requests.post(
+                _graphql_url(domain, api_version),
+                json={"query": query, "variables": variables or {}},
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Shopify-Access-Token": token,
+                },
+                timeout=HTTP_TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise ShopifyError(f"Shopify GraphQL request failed: {exc}") from exc
+        if resp.status_code == 429 and attempt < THROTTLE_RETRIES:
+            try:
+                wait = float(resp.headers.get("Retry-After") or 0)
+            except (TypeError, ValueError):
+                wait = 0
+            time.sleep(min(20.0, wait or 2.0 * (attempt + 1)))
+            continue
+        if resp.status_code >= 400:
+            raise ShopifyError(
+                f"Shopify GraphQL HTTP {resp.status_code}: {(resp.text or '')[:240]}",
+                status_code=resp.status_code,
+            )
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise ShopifyError("Shopify GraphQL response was not JSON.") from exc
+        if _is_throttled(payload) and attempt < THROTTLE_RETRIES:
+            time.sleep(_throttle_wait_seconds(payload, attempt))
+            continue
+        errors = payload.get("errors")
+        if errors:
+            first = errors[0] if isinstance(errors, list) and errors else errors
+            message = first.get("message") if isinstance(first, dict) else str(first)
+            raise ShopifyError(f"Shopify GraphQL error: {message}")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise ShopifyError("Shopify GraphQL returned no data.")
+        return data
+    raise ShopifyError("Shopify kept throttling this app. Try again in a minute.", status_code=429)

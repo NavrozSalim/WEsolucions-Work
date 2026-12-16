@@ -17,7 +17,7 @@ def marketplace_kind(marketplace) -> str:
         return ''
     code = (getattr(marketplace, 'code', None) or '').strip().lower()
     name = (getattr(marketplace, 'name', None) or '').strip().lower()
-    if code in ('sears', 'walmart', 'kogan', 'mydeal', 'reverb', 'lasoo', 'bunnings', 'etsy', 'temu'):
+    if code in ('sears', 'walmart', 'kogan', 'mydeal', 'reverb', 'lasoo', 'bunnings', 'etsy', 'temu', 'shopify'):
         return code
     if 'walmart' in name:
         return 'walmart'
@@ -37,6 +37,8 @@ def marketplace_kind(marketplace) -> str:
         return 'etsy'
     if 'temu' in name:
         return 'temu'
+    if 'shopify' in name:
+        return 'shopify'
     return code or name
 
 
@@ -261,6 +263,60 @@ def exchange_temu_code(
     return True, 'Temu store authorized.', {'access_token': token, 'mall_id': mall_id}
 
 
+def verify_shopify_connection(store) -> tuple[bool, str | None]:
+    """Shopify store: shop reachable, app has product/inventory/location permissions,
+    and a stock location is chosen (the only location is picked and saved)."""
+    from listings.shopify.catalog import check_connection
+
+    result = check_connection(store)
+    if result.get('ok'):
+        locations = result.get('locations') or []
+        if (
+            len(locations) == 1
+            and not (getattr(store, 'shopify_location_id', None) or '').strip()
+        ):
+            store.shopify_location_id = locations[0]['id']
+            if getattr(store, 'pk', None):
+                try:
+                    store.save(update_fields=['shopify_location_id'])
+                except Exception:  # noqa: BLE001
+                    pass
+        return True, result.get('message') or 'Shopify connection successful.'
+    return False, result.get('message') or 'Shopify rejected these credentials.'
+
+
+def verify_shopify_credentials(
+    shop_domain: str,
+    client_id: str,
+    client_secret: str,
+    location_id: str = '',
+    management_mode: str = '',
+) -> dict:
+    """Test Shopify credentials before a store is saved (create flow).
+
+    Returns the full check (shop, locations, missing permissions) so the form can
+    offer a location picker.
+    """
+    from listings.shopify.catalog import check_connection
+    from listings.shopify.client import normalize_location_id, normalize_shop_domain
+
+    store = SimpleNamespace(
+        name='Shopify (unsaved)',
+        marketplace=SimpleNamespace(code='shopify', name='Shopify'),
+        shopify_shop_domain=normalize_shop_domain(shop_domain),
+        shopify_client_id=(client_id or '').strip(),
+        shopify_client_secret=(client_secret or '').strip(),
+        shopify_access_token='',
+        shopify_token_expires_at=None,
+        shopify_location_id=normalize_location_id(location_id),
+        management_mode=(management_mode or '').strip(),
+        id=None,
+        pk=None,
+        save=lambda **kwargs: None,
+    )
+    return check_connection(store)
+
+
 def verify_mydeal_connection(store) -> tuple[bool, str | None]:
     """Verify MyDeal (WMP) client + seller credentials via token + products list."""
     from listings.errors import MarketplaceError
@@ -298,6 +354,8 @@ def verify_store_connection(store) -> tuple[bool, str | None]:
         return verify_bunnings_connection(store)
     if kind == 'temu':
         return verify_temu_connection(store)
+    if kind == 'shopify':
+        return verify_shopify_connection(store)
 
     if requires_structured_credentials(marketplace):
         try:

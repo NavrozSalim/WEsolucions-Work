@@ -42,6 +42,13 @@ const EMPTY_LASOO = {
     sale_price: '',
 };
 
+const EMPTY_SHOPIFY = {
+    ...EMPTY_LASOO,
+    inventory: '1',
+    tags: '',
+    publish_status: 'draft',
+};
+
 const EMPTY_REVERB = {
     action: 'create',
     vendor_name: '',
@@ -372,6 +379,7 @@ export default function ListingFormModal({
     const isLasoo = code === 'lasoo';
     const isBunnings = code === 'bunnings';
     const isTemu = code === 'temu';
+    const isShopify = code === 'shopify';
     const willPushLasoo = Boolean(
         isLasoo
         && isEdit
@@ -390,7 +398,9 @@ export default function ListingFormModal({
               ? EMPTY_BUNNINGS
               : isTemu
                 ? EMPTY_TEMU
-                : EMPTY_LASOO;
+                : isShopify
+                  ? EMPTY_SHOPIFY
+                  : EMPTY_LASOO;
     const [form, setForm] = useState(emptyForm);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
@@ -662,6 +672,14 @@ export default function ListingFormModal({
                     sale_price: String(listing.sale_price ?? ''),
                     marketplace_name: listing.marketplace_name || defaults.marketplace_name,
                     store_name: listing.store_name || defaults.store_name,
+                    ...(isShopify
+                        ? {
+                            tags: listing.tags || '',
+                            publish_status: listing.publish_status === 'live' ? 'live' : 'draft',
+                            option_4_name: '',
+                            option_4_value: '',
+                        }
+                        : {}),
                 });
             }
         } else {
@@ -676,11 +694,13 @@ export default function ListingFormModal({
                           ? EMPTY_BUNNINGS
                           : isTemu
                             ? EMPTY_TEMU
-                            : EMPTY_LASOO),
+                            : isShopify
+                              ? EMPTY_SHOPIFY
+                              : EMPTY_LASOO),
                 ...defaults,
             });
         }
-    }, [open, listing, isReverb, isMydeal, isEtsy, isBunnings, isTemu, storeMeta.name, storeMeta.marketplace_name]);
+    }, [open, listing, isReverb, isMydeal, isEtsy, isBunnings, isTemu, isShopify, storeMeta.name, storeMeta.marketplace_name]);
 
     const vendorOptions = useMemo(() => {
         const opts = [{ value: '', label: storeVendors.length ? 'Select vendor…' : 'No vendors on store Price settings' }];
@@ -869,6 +889,20 @@ export default function ListingFormModal({
                 infinite_quantity: !!form.infinite_quantity,
                 publish_status: form.publish_status === 'live' ? 'live' : 'draft',
             };
+        } else if (isShopify) {
+            payload = {
+                ...form,
+                vendor_name: selectedVendorName || form.vendor_name || '',
+                source_vendor_code: form.source_vendor_code || '',
+                inventory: parseInt(form.inventory, 10) || 0,
+                // Blank Original Price means no compare-at price on Shopify.
+                original_price: form.original_price === '' ? '' : form.original_price,
+                sale_price: form.sale_price === '' ? 0 : form.sale_price,
+                option_4_name: '',
+                option_4_value: '',
+                tags: form.tags || '',
+                publish_status: form.publish_status === 'live' ? 'live' : 'draft',
+            };
         } else {
             payload = {
                 ...form,
@@ -935,6 +969,8 @@ export default function ListingFormModal({
                                   ? 'Create Bunnings listing'
                                 : isTemu
                                   ? 'Create Temu listing'
+                                : isShopify
+                                  ? 'Create Shopify listing'
                                 : 'Create listing'}
                     </h2>
                     <button type="button" className="rounded-md p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={onClose}>
@@ -1702,18 +1738,22 @@ export default function ListingFormModal({
                                     value={form.option_3_value}
                                     onChange={set('option_3_value')}
                                 />
-                                <Input
-                                    label="Option 4 Name (Optional)"
-                                    placeholder="Optional"
-                                    value={form.option_4_name}
-                                    onChange={set('option_4_name')}
-                                />
-                                <Input
-                                    label="Option 4 Value (Optional)"
-                                    placeholder="Optional"
-                                    value={form.option_4_value}
-                                    onChange={set('option_4_value')}
-                                />
+                                {!isShopify && (
+                                    <>
+                                        <Input
+                                            label="Option 4 Name (Optional)"
+                                            placeholder="Optional"
+                                            value={form.option_4_name}
+                                            onChange={set('option_4_name')}
+                                        />
+                                        <Input
+                                            label="Option 4 Value (Optional)"
+                                            placeholder="Optional"
+                                            value={form.option_4_value}
+                                            onChange={set('option_4_value')}
+                                        />
+                                    </>
+                                )}
                                 <div className="sm:col-span-2">
                                     <Input
                                         label="Variation Img URL (Optional)"
@@ -1726,16 +1766,16 @@ export default function ListingFormModal({
                                     <Input label="Title" value={form.title} onChange={set('title')} required />
                                 </div>
                                 <div className="sm:col-span-2">
-                                    <Textarea label="Description" rows={4} value={form.description} onChange={set('description')} required />
+                                    <Textarea label={isShopify ? 'Description (Optional)' : 'Description'} rows={4} value={form.description} onChange={set('description')} required={!isShopify} />
                                 </div>
-                                <Input label="Brand" value={form.brand} onChange={set('brand')} required />
-                                <Input label="Category (Optional)" placeholder="e.g. Apparel > T-Shirts" value={form.category} onChange={set('category')} />
+                                <Input label={isShopify ? 'Vendor / Brand (Optional)' : 'Brand'} value={form.brand} onChange={set('brand')} required={!isShopify} />
+                                <Input label={isShopify ? 'Product type (Optional)' : 'Category (Optional)'} placeholder="e.g. Apparel > T-Shirts" value={form.category} onChange={set('category')} />
                                 <Input label="Barcode (Optional)" value={form.barcode} onChange={set('barcode')} />
                                 <ListingPhotoUploader
                                     storeId={storeId}
                                     value={form.image_urls}
                                     onChange={(urls) => setForm((f) => ({ ...f, image_urls: urls }))}
-                                    required
+                                    required={!isShopify}
                                     label="Image URLs"
                                 />
                                 <Input
@@ -1757,7 +1797,7 @@ export default function ListingFormModal({
                                     Infinite Quantity (Optional)
                                 </label>
                                 <Input
-                                    label="Original Price (Optional)"
+                                    label={isShopify ? 'Original Price (Optional, compare-at)' : 'Original Price (Optional)'}
                                     type="number"
                                     min="0"
                                     step="0.01"
@@ -1773,6 +1813,25 @@ export default function ListingFormModal({
                                     onChange={set('sale_price')}
                                     required
                                 />
+                                {isShopify && (
+                                    <>
+                                        <Input
+                                            label="Tags (Optional)"
+                                            placeholder="e.g. summer, cotton"
+                                            value={form.tags}
+                                            onChange={set('tags')}
+                                        />
+                                        <Select
+                                            label="status (Optional)"
+                                            value={form.publish_status}
+                                            onChange={set('publish_status')}
+                                            options={[
+                                                { value: 'draft', label: 'draft — created hidden on Shopify' },
+                                                { value: 'live', label: 'live — Active and on the Online Store' },
+                                            ]}
+                                        />
+                                    </>
+                                )}
                             </div>
                         )}
                     </div>

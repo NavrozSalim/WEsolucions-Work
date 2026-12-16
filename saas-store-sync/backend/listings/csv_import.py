@@ -429,6 +429,15 @@ TEMU_EXPORT_FIELDS = [
     ("publish_status", "status (Optional)"),
 ]
 
+SHOPIFY_EXPORT_FIELDS = [
+    (key, header) for key, header in LASOO_EXPORT_FIELDS
+    if key not in ("option_4_name", "option_4_value")
+] + [
+    ("tags", "Tags (Optional)"),
+    ("publish_status", "status (Optional)"),
+]
+SHOPIFY_TEMPLATE_HEADERS = [header for _key, header in SHOPIFY_EXPORT_FIELDS]
+
 MYDEAL_TEMPLATE_HEADERS = [
     "Vendor Name (Optional)",
     "Vendor URL (Optional)",
@@ -685,6 +694,10 @@ def _is_bunnings_store(store) -> bool:
     return marketplace_kind(getattr(store, "marketplace", None)) == "bunnings"
 
 
+def _is_shopify_store(store) -> bool:
+    return marketplace_kind(getattr(store, "marketplace", None)) == "shopify"
+
+
 def _is_temu_store(store) -> bool:
     return marketplace_kind(getattr(store, "marketplace", None)) == "temu"
 
@@ -862,7 +875,7 @@ def parse_upload(filename: str, content: bytes) -> list[dict]:
         else:
             normalized["free_shipping"] = _coerce_bool(fs_raw)
         ps = str(normalized.get("publish_status") or "").strip().lower()
-        if ps in ("live", "published", "publish"):
+        if ps in ("live", "published", "publish", "active"):
             normalized["publish_status"] = "live"
         else:
             normalized["publish_status"] = "draft"
@@ -1341,6 +1354,26 @@ def build_template_csv(action: str = "create", store=None, hierarchies=None) -> 
         "Vendor ID (Optional)": "8FNZ100-DL-G2",
         "Barcode (Optional)": "123456789013",
     }
+    if _is_shopify_store(store):
+        rows = []
+        for sample in (sample_black, sample_red):
+            row = {h: sample.get(h, "") for h in SHOPIFY_TEMPLATE_HEADERS}
+            row["Marketplace Name (Optional)"] = marketplace_name or "Shopify"
+            row["Description"] = (
+                "Same Parent SKU makes one Shopify product with these as variants. "
+                "Sale Price is the price; a higher Original Price shows as compare-at."
+            )
+            row["Category (Optional)"] = "T-Shirts"
+            row["Tags (Optional)"] = "summer, cotton"
+            row["status (Optional)"] = "draft"
+            rows.append(row)
+        out = io.StringIO()
+        writer = csv.DictWriter(out, fieldnames=SHOPIFY_TEMPLATE_HEADERS, lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+        return out.getvalue()
+
     out = io.StringIO()
     writer = csv.DictWriter(out, fieldnames=LASOO_TEMPLATE_HEADERS, lineterminator="\n")
     writer.writeheader()
@@ -1383,4 +1416,6 @@ def export_field_specs(store=None) -> list[tuple[str, str]]:
         return list(BUNNINGS_EXPORT_FIELDS)
     if _is_temu_store(store):
         return list(TEMU_EXPORT_FIELDS)
+    if _is_shopify_store(store):
+        return list(SHOPIFY_EXPORT_FIELDS)
     return list(LASOO_EXPORT_FIELDS)

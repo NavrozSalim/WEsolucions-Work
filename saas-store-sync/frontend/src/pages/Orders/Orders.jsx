@@ -2158,8 +2158,9 @@ export default function Orders() {
     const isMydeal = marketplaceCode === 'mydeal';
     const isBunnings = marketplaceCode === 'bunnings';
     const canPartialRefund = supportsPartialRefund(marketplaceCode);
-    // Etsy's API has no seller cancel/refund; that is done in Etsy Shop Manager.
-    const canCancel = marketplaceCode !== 'etsy';
+    // Etsy's API has no seller cancel/refund (done in Etsy Shop Manager); Shopify
+    // orders are cancelled or refunded in Shopify admin.
+    const canCancel = marketplaceCode !== 'etsy' && marketplaceCode !== 'shopify';
     const orderIdLabel = isReverb || isBunnings ? 'Order ID' : 'Invoice';
     const orderDateTz = isMydeal ? MYDEAL_TZ : undefined;
 

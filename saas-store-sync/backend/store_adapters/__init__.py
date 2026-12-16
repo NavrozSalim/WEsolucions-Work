@@ -9,6 +9,7 @@ from .etsy_adapter import EtsyAdapter
 from .walmart_adapter import WalmartAdapter
 from .sears_adapter import SearsAdapter
 from .kogan_adapter import KoganAdapter
+from .shopify_adapter import ShopifyAdapter
 
 _REGISTRY = {
     'Reverb': ReverbAdapter,
@@ -17,6 +18,8 @@ _REGISTRY = {
     'Kogan': KoganAdapter,
     # MyDeal uses listings.mydeal.client (WMP Universal API), not ReverbAdapter.
     'Sears': SearsAdapter,
+    # Shopify as a store of its own (price/stock push via Admin GraphQL).
+    'Shopify': ShopifyAdapter,
 }
 
 

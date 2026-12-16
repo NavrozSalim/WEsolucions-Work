@@ -93,8 +93,12 @@ class StoreViewSet(viewsets.ModelViewSet):
                 'kogan_first_price_column',
             )
         )
+        shopify_updated = any(
+            k in self.request.data
+            for k in ('shopify_shop_domain', 'shopify_client_id', 'shopify_client_secret', 'shopify_location_id')
+        ) and (getattr(getattr(serializer.instance, 'marketplace', None), 'code', '') or '').lower() == 'shopify'
         store = serializer.save()
-        if token_updated or marketplace_updated or kogan_updated:
+        if token_updated or marketplace_updated or kogan_updated or shopify_updated:
             self._auto_validate_store_connection(store)
         if token_updated:
             try:
@@ -533,6 +537,137 @@ class StoreViewSet(viewsets.ModelViewSet):
             'temu_access_token': tokens.get('access_token') or '',
             'temu_mall_id': tokens.get('mall_id') or '',
         })
+
+    @action(detail=False, methods=['post'], url_path='test-shopify-connection')
+    def test_shopify_connection(self, request):
+        """Test Shopify credentials before saving a Shopify store (create flow).
+
+        Body: { "shopify_shop_domain", "shopify_client_id", "shopify_client_secret",
+        "shopify_location_id" (optional) }. Returns the shop name, active locations
+        (for the location picker) and any missing app permissions.
+        """
+        from stores.credentials import verify_shopify_credentials
+
+        domain = (request.data.get('shopify_shop_domain') or '').strip()
+        client_id = (request.data.get('shopify_client_id') or '').strip()
+        secret = (request.data.get('shopify_client_secret') or '').strip()
+        missing = [
+            label
+            for value, label in ((domain, 'shop domain'), (client_id, 'Client ID'), (secret, 'Client secret'))
+            if not value
+        ]
+        if missing:
+            return Response(
+                {'valid': False, 'message': f"Shopify {', '.join(missing)} is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        result = verify_shopify_credentials(
+            domain, client_id, secret, request.data.get('shopify_location_id') or '',
+            management_mode=request.data.get('management_mode') or '',
+        )
+        body = {
+            'valid': bool(result.get('ok')),
+            'message': result.get('message') or '',
+            'shop': result.get('shop') or {},
+            'locations': result.get('locations') or [],
+            'missing_scopes': result.get('missing_scopes') or [],
+        }
+        return Response(body, status=status.HTTP_200_OK if body['valid'] else status.HTTP_400_BAD_REQUEST)
+
+    def _shopify_store_or_400(self):
+        from listings.shopify.catalog import store_is_shopify
+
+        store = self.get_object()
+        if not store_is_shopify(store):
+            raise ValidationError({'detail': 'This action is only for Shopify stores.'})
+        return store
+
+    @action(detail=True, methods=['post'], url_path='shopify-check')
+    def shopify_check(self, request, pk=None):
+        """Saved Shopify store: shop, locations and permissions (no secrets needed in the form)."""
+        from django.utils import timezone as tz
+        from listings.shopify.catalog import check_connection
+
+        store = self._shopify_store_or_400()
+        result = check_connection(store)
+        store.connection_status = 'connected' if result.get('ok') else 'error'
+        store.last_validated_at = tz.now()
+        store.save(update_fields=['connection_status', 'last_validated_at'])
+        return Response({
+            'valid': bool(result.get('ok')),
+            'message': result.get('message') or '',
+            'shop': result.get('shop') or {},
+            'locations': result.get('locations') or [],
+            'location_id': store.shopify_location_id or '',
+            'missing_scopes': result.get('missing_scopes') or [],
+            'connection_status': store.connection_status,
+        })
+
+    @action(detail=True, methods=['post'], url_path='shopify-match')
+    def shopify_match(self, request, pk=None):
+        """Link catalog rows to Shopify variants by SKU and preview the next push.
+
+        Body: { "save": true } (default). Nothing is written to Shopify.
+        """
+        from listings.shopify.catalog import match_store_catalog
+        from listings.shopify.client import ShopifyError
+
+        store = self._shopify_store_or_400()
+        save_raw = request.data.get('save', True)
+        save = save_raw if isinstance(save_raw, bool) else str(save_raw).strip().lower() not in ('0', 'false', 'no')
+        try:
+            result = match_store_catalog(store, save=save)
+        except ShopifyError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            from catalog.activity_log import append_catalog_log
+
+            append_catalog_log(
+                store.id,
+                (
+                    f"Shopify match: {result['matched']:,} catalog rows linked to Shopify "
+                    f"({result['newly_linked']:,} new); {result['catalog_not_in_shopify']:,} not found in Shopify; "
+                    f"{result['shopify_not_in_catalog']:,} Shopify variants not in the catalog. "
+                    f"Next sync would change {result['price_changes']:,} prices and {result['stock_changes']:,} stock levels."
+                ),
+                action_type='info',
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return Response(result)
+
+    @action(detail=True, methods=['get'], url_path='shopify-export')
+    def shopify_export(self, request, pk=None):
+        """CSV of Shopify variants in the catalog upload layout.
+
+        ``?all=1`` lists every variant; default lists only variants not in the catalog.
+        Fill Vendor Name and Vendor URL, then upload it in Catalog.
+        """
+        import csv
+        import io
+
+        from django.http import HttpResponse
+        from listings.shopify.catalog import EXPORT_HEADERS, export_rows
+        from listings.shopify.client import ShopifyError
+
+        store = self._shopify_store_or_400()
+        only_missing = str(request.query_params.get('all') or '').strip().lower() not in ('1', 'true', 'yes')
+        try:
+            rows, complete = export_rows(store, only_missing=only_missing)
+        except ShopifyError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(EXPORT_HEADERS)
+        writer.writerows(rows)
+        safe_name = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in (store.name or 'shopify'))[:60]
+        suffix = 'all' if not only_missing else 'not_in_catalog'
+        resp = HttpResponse(buf.getvalue(), content_type='text/csv; charset=utf-8')
+        resp['Content-Disposition'] = f'attachment; filename="shopify_{safe_name}_{suffix}.csv"'
+        resp['X-Export-Complete'] = '1' if complete else '0'
+        resp['X-Export-Rows'] = str(len(rows))
+        resp['Access-Control-Expose-Headers'] = 'X-Export-Complete, X-Export-Rows, Content-Disposition'
+        return resp
 
     @action(detail=False, methods=['post'], url_path='test-temu-connection')
     def test_temu_connection(self, request):

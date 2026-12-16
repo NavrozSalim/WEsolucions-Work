@@ -15,6 +15,7 @@ MARKETPLACES = [
     ('lasoo', 'Lasoo'),
     ('bunnings', 'Bunnings'),
     ('temu', 'Temu'),
+    ('shopify', 'Shopify'),
 ]
 
 VENDORS = [

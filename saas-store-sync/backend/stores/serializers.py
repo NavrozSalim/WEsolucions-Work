@@ -389,6 +389,9 @@ class StoreSerializer(serializers.ModelSerializer):
         from stores.credentials import marketplace_kind
 
         req = self.context['request'].data
+        if marketplace_kind(marketplace) == 'shopify':
+            self._apply_shopify_store_fields(validated_data, instance=instance)
+            return
         touched = any(
             key in req
             for key in (
@@ -470,6 +473,46 @@ class StoreSerializer(serializers.ModelSerializer):
                 })
         validated_data['shopify_enabled'] = enabled
         if incoming_id or incoming_secret:
+            validated_data['shopify_access_token'] = ''
+            validated_data['shopify_token_expires_at'] = None
+
+    def _apply_shopify_store_fields(self, validated_data, *, instance=None):
+        """A Shopify store: the Shopify fields are the store's own connection.
+
+        Shop domain, Client ID and Client secret are required (blank secret on edit
+        keeps the saved one). The order copy (``shopify_enabled``) stays off: orders
+        are not copied into the same shop they would come from.
+        """
+        from listings.shopify.client import normalize_location_id, normalize_shop_domain
+
+        req = self.context['request'].data
+        validated_data['shopify_enabled'] = False
+        if 'shopify_shop_domain' in req or instance is None:
+            domain = normalize_shop_domain(req.get('shopify_shop_domain') or '')
+            validated_data['shopify_shop_domain'] = domain
+        else:
+            domain = normalize_shop_domain(instance.shopify_shop_domain or '')
+        if not domain.endswith('.myshopify.com'):
+            raise ValidationError({
+                'shopify_shop_domain': 'Enter the shop .myshopify.com domain (not the public website).',
+            })
+        if 'shopify_location_id' in req:
+            validated_data['shopify_location_id'] = normalize_location_id(req.get('shopify_location_id') or '')
+
+        incoming_id = (req.get('shopify_client_id') or '').strip()
+        incoming_secret = (req.get('shopify_client_secret') or '').strip()
+        validated_data.pop('shopify_client_id', None)
+        validated_data.pop('shopify_client_secret', None)
+        if incoming_id:
+            validated_data['shopify_client_id'] = incoming_id
+        if incoming_secret:
+            validated_data['shopify_client_secret'] = incoming_secret
+        if not (incoming_id or ((instance.shopify_client_id or '').strip() if instance else '')):
+            raise ValidationError({'shopify_client_id': 'Shopify Client ID is required.'})
+        if not (incoming_secret or ((instance.shopify_client_secret or '').strip() if instance else '')):
+            raise ValidationError({'shopify_client_secret': 'Shopify Client secret is required.'})
+        domain_changed = instance is not None and domain != normalize_shop_domain(instance.shopify_shop_domain or '')
+        if incoming_id or incoming_secret or domain_changed:
             validated_data['shopify_access_token'] = ''
             validated_data['shopify_token_expires_at'] = None
 
@@ -579,6 +622,7 @@ class StoreSerializer(serializers.ModelSerializer):
         is_lasoo = bool(mkt and (str(mkt.code or '').strip().lower() == 'lasoo' or str(mkt.name or '').strip().lower() == 'lasoo'))
         is_bunnings = bool(mkt and (str(mkt.code or '').strip().lower() == 'bunnings' or str(mkt.name or '').strip().lower() == 'bunnings'))
         is_temu = bool(mkt and (str(mkt.code or '').strip().lower() == 'temu' or str(mkt.name or '').strip().lower() == 'temu'))
+        is_shopify = bool(mkt and (str(mkt.code or '').strip().lower() == 'shopify' or str(mkt.name or '').strip().lower() == 'shopify'))
         is_structured = bool(mkt and requires_structured_credentials(mkt))
         management_mode = (req.get('management_mode') or validated_data.get('management_mode') or 'inventory_only').strip()
         if management_mode not in ('inventory_only', 'full_store'):
@@ -587,11 +631,11 @@ class StoreSerializer(serializers.ModelSerializer):
         if management_mode == 'full_store':
             from stores.credentials import marketplace_kind
             kind = marketplace_kind(mkt)
-            if kind not in ('reverb', 'lasoo', 'mydeal', 'etsy', 'bunnings', 'temu'):
+            if kind not in ('reverb', 'lasoo', 'mydeal', 'etsy', 'bunnings', 'temu', 'shopify'):
                 raise ValidationError({
                     'marketplace': (
                         'Managed stores are only available for Reverb, Lasoo, MyDeal, Etsy, '
-                        'Bunnings, and Temu right now.'
+                        'Bunnings, Temu, and Shopify right now.'
                     ),
                 })
             if kind == 'mydeal':
@@ -723,6 +767,9 @@ class StoreSerializer(serializers.ModelSerializer):
                 raise ValidationError({'kogan_service_account_json': 'Upload service account JSON for Kogan (or paste it into API token).'})
         elif is_mydeal or is_lasoo or is_bunnings or is_temu:
             pass
+        elif is_shopify:
+            # Shopify uses the shop domain + Client ID/secret fields, not Store.api_token.
+            validated_data['api_token'] = ''
         else:
             token_raw = (req.get('api_token') or '').strip()
             if not token_raw:
@@ -823,11 +870,13 @@ class StoreSerializer(serializers.ModelSerializer):
             self._save_vendor_inventory_settings(store, inventory_settings_data, Vendor)
             self._save_sync_schedule(store, req.get('sync_schedule'), SyncSchedule)
             self._save_auto_scrape(store, req.get('auto_scrape'))
-            if is_structured or (is_mydeal and store.mydeal_setup_method == 'api') or is_lasoo or is_bunnings or is_temu:
+            if is_structured or (is_mydeal and store.mydeal_setup_method == 'api') or is_lasoo or is_bunnings or is_temu or is_shopify:
                 ok, err_msg = verify_store_connection(store)
                 if not ok:
                     re_orphan_store(store)
-                    if is_mydeal:
+                    if is_shopify:
+                        field = 'shopify_client_secret'
+                    elif is_mydeal:
                         field = 'mydeal_setup_method'
                     elif is_bunnings:
                         field = 'bunnings_production_shop_key' if (store.bunnings_environment or 'production') == 'production' else 'bunnings_staging_shop_key'
@@ -856,11 +905,13 @@ class StoreSerializer(serializers.ModelSerializer):
         self._save_sync_schedule(store, req.get('sync_schedule'), SyncSchedule)
         self._save_auto_scrape(store, req.get('auto_scrape'))
 
-        if is_structured or (is_mydeal and store.mydeal_setup_method == 'api') or is_lasoo or is_bunnings or is_temu:
+        if is_structured or (is_mydeal and store.mydeal_setup_method == 'api') or is_lasoo or is_bunnings or is_temu or is_shopify:
             ok, err_msg = verify_store_connection(store)
             if not ok:
                 store.delete()
-                if is_mydeal:
+                if is_shopify:
+                    field = 'shopify_client_secret'
+                elif is_mydeal:
                     field = 'mydeal_setup_method'
                 elif is_bunnings:
                     field = 'bunnings_production_shop_key' if (store.bunnings_environment or 'production') == 'production' else 'bunnings_staging_shop_key'
@@ -984,6 +1035,7 @@ class StoreSerializer(serializers.ModelSerializer):
         is_mydeal = bool(mkt_now and (str(mkt_now.code or '').strip().lower() == 'mydeal' or str(mkt_now.name or '').strip().lower() == 'mydeal'))
         is_bunnings = bool(mkt_now and (str(mkt_now.code or '').strip().lower() == 'bunnings' or str(mkt_now.name or '').strip().lower() == 'bunnings'))
         is_temu = bool(mkt_now and (str(mkt_now.code or '').strip().lower() == 'temu' or str(mkt_now.name or '').strip().lower() == 'temu'))
+        is_shopify = bool(mkt_now and (str(mkt_now.code or '').strip().lower() == 'shopify' or str(mkt_now.name or '').strip().lower() == 'shopify'))
         is_structured = bool(mkt_now and requires_structured_credentials(mkt_now))
         token_in_request = 'api_token' in validated_data or bool((req.get('api_token') or '').strip())
         if is_mydeal and 'mydeal_setup_method' in req:
@@ -1024,6 +1076,11 @@ class StoreSerializer(serializers.ModelSerializer):
             if 'kogan_tab_name' in req and not (req.get('kogan_tab_name') or '').strip():
                 raise ValidationError({'kogan_tab_name': 'Tab name is required for Kogan.'})
         verify_new_credentials = False
+        if is_shopify and any(
+            k in req
+            for k in ('shopify_shop_domain', 'shopify_client_id', 'shopify_client_secret', 'shopify_location_id')
+        ):
+            verify_new_credentials = True
         if is_bunnings and any(k in req for k in ('bunnings_environment', 'bunnings_staging_base_url', 'bunnings_production_base_url', *BUNNINGS_SECRET_FIELDS)):
             verify_new_credentials = True
         if is_temu:
@@ -1119,6 +1176,8 @@ class StoreSerializer(serializers.ModelSerializer):
                         field = 'bunnings_production_shop_key' if env == 'production' else 'bunnings_staging_shop_key'
                     elif is_temu:
                         field = 'temu_access_token'
+                    elif is_shopify:
+                        field = 'shopify_client_secret'
                     else:
                         field = 'api_token'
                     raise ValidationError({

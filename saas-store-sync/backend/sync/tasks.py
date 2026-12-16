@@ -2146,6 +2146,8 @@ def _execute_store_push_listings_only(store_id, disable_schedule=False, vendor_i
                 if store_is_kogan(store):
                     bulk_kwargs['on_batch_progress'] = _on_sheet_batch
                     bulk_kwargs['should_abort'] = lambda: should_abort_push_listings(str(store_id))
+                elif type(adapter).__name__ == 'ShopifyAdapter':
+                    bulk_kwargs['should_abort'] = lambda: should_abort_push_listings(str(store_id))
                 res = adapter.update_products_bulk(payload, **bulk_kwargs) or {}
             except Exception as e:
                 logger.warning("Bulk manual push failed for store %s: %s", store_id, e)

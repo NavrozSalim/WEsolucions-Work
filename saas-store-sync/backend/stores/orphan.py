@@ -64,6 +64,11 @@ def store_credential_fingerprint(store) -> str | None:
             getattr(store, 'kogan_tab_name', None),
             getattr(store, 'kogan_service_account_json', None),
         )
+    if kind == 'shopify':
+        return credential_fingerprint_from_parts(
+            getattr(store, 'shopify_shop_domain', None),
+            getattr(store, 'shopify_client_id', None),
+        )
     # Reverb, Sears, Walmart, and other api_token-based marketplaces
     return credential_fingerprint_from_parts(getattr(store, 'api_token', None))
 
@@ -93,6 +98,11 @@ def fingerprint_from_create_payload(*, marketplace, store_data: dict) -> str | N
             store_data.get('kogan_sheet_id'),
             store_data.get('kogan_tab_name'),
             store_data.get('kogan_service_account_json'),
+        )
+    if kind == 'shopify':
+        return credential_fingerprint_from_parts(
+            store_data.get('shopify_shop_domain'),
+            store_data.get('shopify_client_id'),
         )
     return credential_fingerprint_from_parts(store_data.get('api_token'))
 

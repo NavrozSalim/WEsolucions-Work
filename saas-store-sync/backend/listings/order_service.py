@@ -98,10 +98,13 @@ def _fetch_from_marketplace(user, store, page: int = 1, take: int = 50) -> dict:
     if kind == "temu":
         from .temu import orders as temu_orders
         return temu_orders.fetch(user, store, page=page, take=take)
+    if kind == "shopify":
+        from .shopify import store_orders as shopify_store_orders
+        return shopify_store_orders.fetch(user, store, page=page, take=take)
     if kind != "lasoo":
         raise MarketplaceError(
             f'Order management is not supported yet for "{kind or "this marketplace"}". '
-            'Currently Lasoo, Reverb, MyDeal, Etsy, Bunnings, and Temu managed stores '
+            'Currently Lasoo, Reverb, MyDeal, Etsy, Bunnings, Temu, and Shopify managed stores '
             'can fetch orders.'
         )
     return _fetch_lasoo(user, store, page=page, take=take)
@@ -450,6 +453,11 @@ def create_test_order(user, store) -> dict:
         raise MarketplaceError(
             "Temu has no test-order API. Use Fetch orders to pull live orders "
             "(bg.order.list.v2.get) from the authorized mall."
+        )
+    if kind == "shopify":
+        raise MarketplaceError(
+            "Shopify test orders are made in Shopify admin (Bogus Gateway or a draft order). "
+            "Then use Fetch orders."
         )
     _require_lasoo(store)
     environment = store.lasoo_environment or 'staging'
@@ -1831,6 +1839,9 @@ def cancel_reasons(store) -> dict:
     if kind == "temu":
         from .temu import orders as temu_orders
         return temu_orders.cancel_reasons()
+    if kind == "shopify":
+        from .shopify import store_orders as shopify_store_orders
+        return shopify_store_orders.cancel_reasons()
     if kind != "lasoo":
         raise MarketplaceError(
             f'Cancel reasons are not available for "{kind or "this marketplace"}" yet.'
@@ -1890,6 +1901,9 @@ def cancel(order: MarketplaceOrder, *, reason: str = "") -> dict:
     elif kind == "temu":
         from .temu import orders as temu_orders
         result = temu_orders.cancel(order, reason=reason)
+    elif kind == "shopify":
+        from .shopify import store_orders as shopify_store_orders
+        result = shopify_store_orders.cancel(order, reason=reason)
     else:
         result = _cancel_lasoo(order, reason=reason)
     if result.get("marketplace_ok"):

@@ -60,6 +60,7 @@ const MARKETPLACE_LABELS = {
     reverb: 'Reverb',
     etsy: 'Etsy',
     temu: 'Temu',
+    shopify: 'Shopify',
 };
 
 /** Staging queue: new/mapped listings before or after publish attempt. */

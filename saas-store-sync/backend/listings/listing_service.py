@@ -672,7 +672,7 @@ def _search_lasoo_listing(store, listing: StoreListing) -> dict:
 
 def _listing_env(store) -> str:
     """Reverb/Etsy/Temu have no staging API — always production. Lasoo/MyDeal/Bunnings use store setting."""
-    if _store_kind(store) in ("reverb", "etsy", "temu"):
+    if _store_kind(store) in ("reverb", "etsy", "temu", "shopify"):
         return Environment.PRODUCTION
     if _store_kind(store) == "mydeal":
         env = (getattr(store, "mydeal_environment", None) or "sandbox").strip().lower()
@@ -699,6 +699,9 @@ def _validate_listing(store, data: dict) -> list[str]:
     if kind == "temu":
         from .temu import products as temu_products
         return source_errors + temu_products.validate_listing(data)
+    if kind == "shopify":
+        from .shopify import products as shopify_products
+        return source_errors + shopify_products.validate_listing(data)
     return source_errors + validator.validate_listing(data)
 
 
@@ -784,6 +787,12 @@ def _apply_fields(listing: StoreListing, data: dict):
         cat = str(data.get("cat_id") or data.get("category") or "").strip()
         if cat:
             listing.category = cat
+    elif _store_kind(store) == "shopify":
+        from .shopify import products as shopify_products
+
+        listing.image_urls = mapper.normalize_image_urls(data.get("image_urls"))
+        listing.infinite_quantity = bool(data.get("infinite_quantity"))
+        listing.external_data_object_json = shopify_products.build_extras(data, previous=listing)
     else:
         listing.image_urls = mapper.normalize_image_urls(data.get("image_urls"))
         listing.infinite_quantity = bool(data.get("infinite_quantity"))
@@ -804,6 +813,16 @@ def _apply_fields(listing: StoreListing, data: dict):
             price = data.get("original_price")
         listing.original_price = _safe_decimal(price)
         listing.sale_price = _safe_decimal(price)
+    elif _store_kind(store) == "shopify":
+        # Sale Price is the Shopify price; Original Price is the compare-at price.
+        sale = data.get("sale_price")
+        if sale in (None, ""):
+            sale = data.get("price")
+        original = data.get("original_price")
+        if sale in (None, ""):
+            sale = original
+        listing.sale_price = _safe_decimal(sale)
+        listing.original_price = _safe_decimal(original if original not in (None, "") else sale)
     else:
         listing.original_price = _safe_decimal(data.get("original_price"))
         listing.sale_price = _safe_decimal(data.get("sale_price"))
@@ -828,7 +847,7 @@ def _finalize_validation(listing: StoreListing, data: dict, *, keep_uploaded: bo
     if errors:
         listing.validation_errors_json = errors
         listing.status = ListingStatus.VALIDATION_FAILED
-        if _store_kind(store) not in ("reverb", "etsy", "mydeal", "bunnings", "temu"):
+        if _store_kind(store) not in ("reverb", "etsy", "mydeal", "bunnings", "temu", "shopify"):
             listing.external_data_object_json = ""
         listing.original_price_cents = 0
         listing.sale_price_cents = 0
@@ -878,6 +897,12 @@ def _finalize_validation(listing: StoreListing, data: dict, *, keep_uploaded: bo
             listing.original_price_cents = cents
             listing.sale_price_cents = cents
             listing.external_data_object_json = temu_products.build_extras(data)
+        elif _store_kind(store) == "shopify":
+            from .shopify import products as shopify_products
+
+            listing.sale_price_cents = int(_safe_decimal(listing.sale_price) * 100)
+            listing.original_price_cents = int(_safe_decimal(listing.original_price) * 100)
+            listing.external_data_object_json = shopify_products.build_extras(data, previous=listing)
         else:
             listing.original_price_cents = mapper.dollars_to_cents(data.get("original_price"))
             listing.sale_price_cents = mapper.dollars_to_cents(data.get("sale_price"))
@@ -1079,10 +1104,27 @@ def _attach_mapped_listing(listing: StoreListing) -> list[str]:
         if warnings:
             listing.validation_errors_json = warnings
         return []
-    if kind not in ("reverb", "etsy", "bunnings", "temu"):
+    if kind not in ("reverb", "etsy", "bunnings", "temu", "shopify"):
         return []
     if not sku:
         return [f"SKU is required to map a {kind.title()} listing."]
+    if kind == "shopify":
+        from .shopify import products as shopify_products
+
+        try:
+            found = shopify_products.lookup_sku(store, sku)
+        except MarketplaceError as exc:
+            return [str(exc) or "Could not look up SKU on Shopify."]
+        if not found:
+            return [
+                f'No variant with SKU "{sku}" was found on Shopify. '
+                "Mapped is for products already on the marketplace — use Create for new ones."
+            ]
+        extras = shopify_products.parse_extras(listing) or {"marketplace": "shopify", "publish_status": "draft", "tags": ""}
+        extras["product_id"] = found["product_id"]
+        extras["variant_id"] = found["variant_id"]
+        listing.external_data_object_json = json.dumps(extras)
+        return []
     if kind == "temu":
         from .temu import products as temu_products
 
@@ -1192,6 +1234,10 @@ def _end_listing_on_marketplace(store, listing: StoreListing) -> bool:
         from .temu import products as temu_products
 
         return temu_products.end_listing(store, listing)
+    if kind == "shopify":
+        from .shopify import products as shopify_products
+
+        return shopify_products.end_listing(store, listing)
     if kind == "etsy":
         adapter = get_adapter(store)
         lid = (listing.external_product_key or "").strip()
@@ -1318,7 +1364,7 @@ def delete(user, store, listing: StoreListing) -> dict:
     """
     marketplace_deleted = False
     kind = marketplace_kind(store.marketplace)
-    if kind in ("lasoo", "reverb", "mydeal", "bunnings", "temu"):
+    if kind in ("lasoo", "reverb", "mydeal", "bunnings", "temu", "shopify"):
         marketplace_deleted = _end_listing_on_marketplace(store, listing)
     variant_key = listing.external_variant_key
     listing.delete()
@@ -1436,6 +1482,14 @@ def delete_upload(
 
 
 def _listing_to_data(listing: StoreListing) -> dict:
+    if _store_kind(listing.store) == "shopify":
+        from .shopify import products as shopify_products
+
+        extras = shopify_products.parse_extras(listing)
+        data = _generic_listing_data(listing)
+        data["publish_status"] = extras.get("publish_status") or "draft"
+        data["tags"] = extras.get("tags") or ""
+        return data
     if _store_kind(listing.store) == "reverb":
         return reverb_listings.listing_to_data(listing)
     if _store_kind(listing.store) == "etsy":
@@ -1560,6 +1614,32 @@ def _listing_to_data(listing: StoreListing) -> dict:
         "option_3_value": listing.option_3_value,
         "option_4_name": listing.option_4_name,
         "option_4_value": listing.option_4_value,
+        "variation_image_url": listing.variation_image_url,
+        "vendor_url": listing.vendor_url,
+        "vendor_id": listing.vendor_id,
+        "source_vendor_code": listing.source_vendor_code,
+        "vendor_name": listing.source_vendor_code,
+        "image_urls": listing.image_urls,
+        "inventory": listing.inventory,
+        "infinite_quantity": listing.infinite_quantity,
+        "original_price": listing.original_price,
+        "sale_price": listing.sale_price,
+    }
+
+
+def _generic_listing_data(listing: StoreListing) -> dict:
+    """Plain field dict shared by marketplaces without their own extras shape."""
+    return {
+        "product_key": listing.external_product_key,
+        "variant_key": listing.external_variant_key,
+        "title": listing.title,
+        "description": listing.description,
+        "brand": listing.brand,
+        "category": listing.category,
+        "sku": listing.sku or listing.external_variant_key,
+        "barcode": listing.barcode,
+        "options": listing.options,
+        **{f"option_{i}_{part}": getattr(listing, f"option_{i}_{part}") for i in (1, 2, 3, 4) for part in ("name", "value")},
         "variation_image_url": listing.variation_image_url,
         "vendor_url": listing.vendor_url,
         "vendor_id": listing.vendor_id,
@@ -1771,7 +1851,7 @@ def bulk_import(
 
         rows = mydeal_products.prepare_import_rows(rows)
         duplicate_child = mydeal_products.duplicate_child_sku_errors(rows)
-    elif _store_kind(store) == "temu":
+    elif _store_kind(store) in ("temu", "shopify"):
         from .temu import products as temu_products
 
         duplicate_child = temu_products.duplicate_child_sku_errors(rows)
@@ -2434,10 +2514,10 @@ def publish(user, store, listing_ids=None) -> dict:
     ``push_inventory`` so publish never re-creates duplicates on the store.
     """
     kind = marketplace_kind(store.marketplace)
-    if kind not in ("lasoo", "reverb", "mydeal", "etsy", "bunnings", "temu"):
+    if kind not in ("lasoo", "reverb", "mydeal", "etsy", "bunnings", "temu", "shopify"):
         raise MarketplaceError(
             f'Publishing created products is not supported yet for "{kind or "this marketplace"}". '
-            "Currently Lasoo, Reverb, MyDeal, Etsy, Bunnings, and Temu stores can publish."
+            "Currently Lasoo, Reverb, MyDeal, Etsy, Bunnings, Temu, and Shopify stores can publish."
         )
 
     confirmed_existing = 0
@@ -2490,6 +2570,10 @@ def publish(user, store, listing_ids=None) -> dict:
         from .temu import products as temu_products
 
         return temu_products.publish_listings(user, store, publishable)
+    if kind == "shopify":
+        from .shopify import products as shopify_products
+
+        return shopify_products.publish_listings(user, store, publishable)
     return _publish_lasoo(user, store, publishable)
 
 
@@ -4275,8 +4359,11 @@ def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_asy
             "failed": 0 if result.get("ok") else len(listings),
             "rows": [],
         }
-    if kind == "temu":
-        from .temu import products as temu_products
+    if kind in ("temu", "shopify"):
+        if kind == "shopify":
+            from .shopify import products as market_products
+        else:
+            from .temu import products as market_products
 
         qs = StoreListing.objects.filter(
             user=user,
@@ -4294,16 +4381,22 @@ def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_asy
             raise MarketplaceError(
                 empty_push
             )
-        result = temu_products.push_inventory(listings, store)
-        if result.get("ok"):
-            StoreListing.objects.filter(id__in=[l.id for l in listings]).update(
+        result = market_products.push_inventory(listings, store)
+        if kind == "shopify":
+            synced_ids = result.get("synced_ids") or []
+        else:
+            synced_ids = [l.id for l in listings] if result.get("ok") else []
+        if synced_ids:
+            StoreListing.objects.filter(id__in=synced_ids).update(
                 inventory_sync_status=InventorySyncStatus.SYNCED,
             )
         return {
             "ok": bool(result.get("ok")),
             "message": result.get("message") or "",
             "pushed": result.get("updated") or 0,
-            "failed": 0 if result.get("ok") else len(listings),
+            "failed": 0 if result.get("ok") else max(
+                0, len(listings) - (result.get("updated") or 0) - (result.get("skipped") or 0)
+            ),
             "skipped": result.get("skipped") or 0,
             "rows": [],
         }

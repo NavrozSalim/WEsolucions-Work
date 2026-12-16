@@ -27,6 +27,7 @@ export default function BulkListingModal({ open, onClose, onImported, storeId, m
     const isEtsy = code === 'etsy';
     const isBunnings = code === 'bunnings';
     const isTemu = code === 'temu';
+    const isShopify = code === 'shopify';
     const templateLabel = isReverb
         ? 'Reverb'
         : isMydeal
@@ -37,7 +38,9 @@ export default function BulkListingModal({ open, onClose, onImported, storeId, m
                     ? 'Bunnings'
                     : isTemu
                         ? 'Temu'
-                        : 'marketplace';
+                        : isShopify
+                            ? 'Shopify'
+                            : 'marketplace';
     const fileRef = useRef(null);
     const [file, setFile] = useState(null);
     const [action, setAction] = useState('create');
@@ -170,6 +173,8 @@ export default function BulkListingModal({ open, onClose, onImported, storeId, m
                                     <> Same Parent SKU is sent as one MyDeal product with multiple buyables.</>
                                 ) : isTemu ? (
                                     <> Same Parent SKU is sent as one Temu product with multiple SKUs.</>
+                                ) : isShopify ? (
+                                    <> Same Parent SKU becomes one Shopify product with these as variants (up to 3 options).</>
                                 ) : (
                                     <> Fill <strong>Option 1–4 Name/Value</strong> (e.g. Size / XL), and a <strong>Variation Img URL</strong> on every variant row.</>
                                 )}
@@ -180,6 +185,9 @@ export default function BulkListingModal({ open, onClose, onImported, storeId, m
                         )}
                         {isMydeal && (
                             <> MyDeal columns include Parent SKU, Category ID, Price, GTIN, shipping, delivery times, and option Name/Value pairs.</>
+                        )}
+                        {isShopify && (
+                            <> Sale Price is the Shopify price; a higher Original Price shows as the compare-at price. Tags are comma separated; status is draft or live (Active). A SKU already on Shopify is linked and only gets price and stock.</>
                         )}
                         {isTemu && (
                             <> Temu columns include Parent SKU, Category (leaf catId), Warehouse ID, Price, Image URLs, and option Name/Value pairs.</>

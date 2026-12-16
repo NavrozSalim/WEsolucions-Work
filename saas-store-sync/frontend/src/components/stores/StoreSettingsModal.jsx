@@ -24,6 +24,11 @@ import ShopifyConnectFields, {
     shopifyFieldsFromStore,
     validateShopifyFields,
 } from './ShopifyConnectFields';
+import ShopifyStoreFields, {
+    buildShopifyStorePayload,
+    validateShopifyStoreFields,
+} from './ShopifyStoreFields';
+import ShopifyProductsPanel from './ShopifyProductsPanel';
 import FileDropzone from '../ui/FileDropzone';
 
 const LASOO_DEFAULT_STAGING_URL = 'https://stage.api.lasoo.com.au';
@@ -358,6 +363,7 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
     const isLasoo = (store?.marketplace_name || store?.marketplace_code || '').toString().trim().toLowerCase() === 'lasoo';
     const isBunnings = (store?.marketplace_name || store?.marketplace_code || '').toString().trim().toLowerCase() === 'bunnings';
     const isTemu = (store?.marketplace_name || store?.marketplace_code || '').toString().trim().toLowerCase() === 'temu';
+    const isShopifyStore = (store?.marketplace_name || store?.marketplace_code || '').toString().trim().toLowerCase() === 'shopify';
     const marketplaceCode = (store?.marketplace_code || store?.marketplace_name || '').toString().trim().toLowerCase();
     const showShopifyConnect = isManaged && ['reverb', 'lasoo', 'mydeal', 'etsy', 'bunnings', 'temu'].includes(marketplaceCode);
     const showRrpDiscount = isMydeal || isSears || isKogan;
@@ -420,6 +426,10 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
             Object.assign(payload, buildTemuPayload(form));
         }
 
+        if (isShopifyStore) {
+            Object.assign(payload, buildShopifyStorePayload(form, store));
+        }
+
         if (isMydeal) {
             const method = isManaged ? 'api' : mydealSetup;
             payload.mydeal_setup_method = method;
@@ -471,7 +481,7 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
             })),
         })).filter((vi) => vi.vendor_id);
 
-        if (!isKogan && form.api_token?.trim()) payload.api_token = form.api_token.trim();
+        if (!isKogan && !isShopifyStore && form.api_token?.trim()) payload.api_token = form.api_token.trim();
         if (isKogan && koganAuth === 'token') {
             if (form.api_token?.trim()) payload.api_token = form.api_token.trim();
         }
@@ -519,6 +529,11 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
         }
         if (showShopifyConnect) {
             errs.push(...validateShopifyFields(form, {
+                requireSecrets: !store?.shopify_has_credentials,
+            }));
+        }
+        if (isShopifyStore) {
+            errs.push(...validateShopifyStoreFields(form, {
                 requireSecrets: !store?.shopify_has_credentials,
             }));
         }
@@ -694,6 +709,26 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
                                         <BunningsConnectionFields form={form} setForm={setForm} mode="edit" />
                                     ) : isTemu ? (
                                         <TemuConnectionFields form={form} setForm={setForm} mode="edit" />
+                                    ) : isShopifyStore ? (
+                                        <div className="space-y-4">
+                                            <ShopifyStoreFields
+                                                form={form}
+                                                setForm={setForm}
+                                                mode="edit"
+                                                storeId={store?.id}
+                                                hasExistingCredentials={!!store?.shopify_has_credentials}
+                                                managed={isManaged}
+                                            />
+                                            {store?.id && !isManaged && <ShopifyProductsPanel storeId={store.id} />}
+                                            {isManaged && (
+                                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                                    Managed Shopify store: create and update products from Listings, and fetch
+                                                    orders on the Orders page. The app needs read_orders and
+                                                    write_merchant_managed_fulfillment_orders, and Protected customer data for
+                                                    buyer names and addresses.
+                                                </p>
+                                            )}
+                                        </div>
                                     ) : isMydeal ? (
                                         <MydealSetupFields
                                             setupMethod={isManaged ? 'api' : mydealSetup}

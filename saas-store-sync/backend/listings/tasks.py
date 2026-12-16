@@ -64,7 +64,7 @@ def sync_store_orders(*, region: str | None = None, marketplace_codes=None) -> d
     codes = (
         marketplace_codes
         if marketplace_codes is not None
-        else ["lasoo", "reverb", "mydeal", "etsy", "bunnings", "temu"]
+        else ["lasoo", "reverb", "mydeal", "etsy", "bunnings", "temu", "shopify"]
     )
     stores = _managed_stores_qs(region=region, marketplace_codes=codes)
     total_fetched = 0

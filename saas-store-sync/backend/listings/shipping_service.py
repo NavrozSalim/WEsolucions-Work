@@ -397,6 +397,14 @@ def submit(order: MarketplaceOrder, *, tracking_number: str, carrier: str,
             carrier=carrier,
             tracking_url=tracking_url,
         )
+    elif kind == "shopify":
+        from .shopify import store_orders as shopify_store_orders
+        result = shopify_store_orders.ship(
+            order,
+            tracking_number=tracking_number,
+            carrier=carrier,
+            tracking_url=tracking_url,
+        )
     elif kind != "lasoo":
         raise MarketplaceError(
             f'Shipping is not supported yet for "{kind or "this marketplace"}".'
@@ -514,6 +522,18 @@ def complete(order: MarketplaceOrder) -> dict:
         return {
             "ok": True,
             "message": "Marked complete locally (Temu marks shipped from the confirmed shipment).",
+        }
+    if kind == "shopify":
+        order.shipping_status = "complete"
+        order.status = OrderStatus.SHIPPING_COMPLETE
+        order.save(update_fields=["shipping_status", "status", "updated_at"])
+        last = order.shipments.first()
+        if last:
+            last.status = "complete"
+            last.save(update_fields=["status"])
+        return {
+            "ok": True,
+            "message": "Marked complete locally (Shopify already shows the order fulfilled).",
         }
     if kind == "reverb":
         # Reverb has no "delivered" call; it follows the carrier's tracking.
