@@ -151,6 +151,8 @@ _BLOCK_INDICATORS = [
     "enter the characters you see",
     "type the characters",
     "api-services-support@amazon.com",
+    # Amazon's soft check page: only a "Continue shopping" button, no title, no captcha words.
+    "click the button below to continue shopping",
 ]
 
 

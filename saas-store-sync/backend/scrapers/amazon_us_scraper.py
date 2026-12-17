@@ -1021,6 +1021,7 @@ class AmazonHTTP:
             soup = BeautifulSoup(html, "html.parser")
 
         if not AmazonParser.is_valid_product_page(soup):
+            save_debug_html(html, "amazon_us", url, "not_product_page")
             return ScrapeResult.fail("not_product_page", "Not a product page", html, "amazon_us", url)
 
         oos = AmazonParser.oos_without_offer_result(soup)
@@ -1334,6 +1335,7 @@ class AmazonScraper:
     @classmethod
     def _parse_product_page(cls, soup: BeautifulSoup, url: str, html: str) -> ScrapeResult:
         if not AmazonParser.is_valid_product_page(soup):
+            save_debug_html(html, "amazon_us", url, "not_product_page")
             return ScrapeResult.fail("not_product_page", "Not a product page", html, "amazon_us", url)
 
         oos = AmazonParser.oos_without_offer_result(soup)
