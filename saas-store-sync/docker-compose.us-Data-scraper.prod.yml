@@ -4,6 +4,10 @@
 # DATABASE_URL and REDIS_URL must reach the main app.
 #
 #   docker compose -f docker-compose.us-Data-scraper.prod.yml --env-file .env.prod up -d --build
+#
+# US price scraping and Auto Purchasing checks (queue heavy-us) run only on the US Scraper
+# server (docker-compose.us-scraper.prod.yml). This server runs discovery only, so
+# celery_worker_us is off unless started on purpose with --profile us-catalog.
 
 x-us-image: &us-image
   image: saas-store-sync-us-scraper
@@ -87,6 +91,8 @@ x-us-env: &us-env
 services:
   celery_worker_us:
     <<: *us-image
+    # Off by default: heavy-us belongs to the US Scraper server only.
+    profiles: ["us-catalog"]
     command: >-
       celery -A core worker -l info
       -Q heavy-us
