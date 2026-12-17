@@ -153,6 +153,9 @@ _BLOCK_INDICATORS = [
     "api-services-support@amazon.com",
     # Amazon's soft check page: only a "Continue shopping" button, no title, no captcha words.
     "click the button below to continue shopping",
+    # Dec 2026 variant inside the full Amazon layout:
+    # 'To continue, please click the "Continue shopping" button below.' (curly quotes)
+    "to continue, please click the",
 ]
 
 

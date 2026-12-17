@@ -16,7 +16,16 @@ CONTINUE_SHOPPING_HTML = """
 </div>
 """ + ("<!-- padding -->" * 40) + "</body></html>"
 
-NO_TITLE_HTML = "<html><body>" + ("<div>other page</div>" * 40) + "</body></html>"
+# Dec 2026: full Amazon layout (menu, "Deliver to"), no <title>, curly quotes.
+FULL_LAYOUT_CHECK_HTML = (
+    "<!doctype html><html><head><meta charset='utf-8'/></head><body>"
+    "<a href='#'>Skip to Main content</a><div id='nav-belt'>Deliver to New York 10001</div>"
+    + ("<option>Department</option>" * 200)
+    + "<div class='a-section'><p>To continue, please click the “Continue shopping” button below.</p>"
+    "<button>Continue shopping</button></div><div>Conditions of Use Privacy Notice</div></body></html>"
+)
+
+NO_TITLE_HTML ="<html><body>" + ("<div>other page</div>" * 40) + "</body></html>"
 
 PRODUCT_HTML = (
     "<html><body><span id='productTitle'>2-Pack XLR Cables</span>"
@@ -39,6 +48,13 @@ def _http_fetch(html):
 class ContinueShoppingPageTests(unittest.TestCase):
     def test_detect_block_flags_continue_shopping_page(self):
         self.assertEqual(detect_block(CONTINUE_SHOPPING_HTML), (True, "blocked"))
+
+    def test_full_layout_check_page_is_blocked_and_retried(self):
+        self.assertEqual(detect_block(FULL_LAYOUT_CHECK_HTML), (True, "blocked"))
+        result, save = _http_fetch(FULL_LAYOUT_CHECK_HTML)
+        self.assertTrue(result.error_code.startswith("blocked"))
+        self.assertTrue(should_retry_failure(result.error_code))
+        save.assert_not_called()
 
     def test_plain_continue_shopping_text_on_product_page_is_not_a_block(self):
         self.assertEqual(detect_block(PRODUCT_HTML), (False, ""))
