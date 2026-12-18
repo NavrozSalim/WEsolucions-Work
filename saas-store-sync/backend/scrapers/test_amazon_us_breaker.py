@@ -185,6 +185,57 @@ class BreakerTests(SimpleTestCase):
         self.assertEqual(breaker.status()["test_pages_left"], 3)
 
     @mock.patch.dict(os.environ, {"AMAZON_US_SELENIUM_FALLBACK": "1", "AMAZON_US_SELENIUM_WITH_PROXIES": "1"})
+    def test_recovery_clicks_plain_shopping_prompt_once_on_reused_browser(self):
+        from scrapers.amazon_us_scraper import AmazonHTTP, scrape_amazon_us
+
+        self._refuse(10)
+        self.now += 301
+        url = "https://www.amazon.com/dp/B0DPNQ3GX5"
+        prompt = ('<html>To continue, please click the “Continue shopping” button below.'
+                  '<button>Continue shopping</button></html>')
+        product = ('<html><span id="productTitle">Cables</span>'
+                   '<div id="corePrice_feature_div"><span class="a-price">'
+                   '<span class="a-offscreen">$16.49</span></span></div>'
+                   '<div id="availability">Only 4 left in stock</div></html>')
+        http = mock.Mock()
+        http.get.return_value = mock.Mock(status_code=200, text=prompt, url=url)
+        driver = mock.Mock(current_url=url, page_source=prompt)
+        button = mock.Mock(text="Continue shopping")
+        button.click.side_effect = lambda: setattr(driver, "page_source", product)
+        driver.execute_script.return_value = None
+        driver.find_elements.side_effect = [[], [button], [mock.Mock()]]
+        state = {"amazon_us_driver": driver, "amazon_us_location_set": True}
+        with mock.patch.object(AmazonHTTP, "_get_session", return_value=http), \
+                mock.patch.object(AmazonHTTP, "_ensure_zip"), \
+                mock.patch("scrapers.amazon_us_proxies.proxies_configured", return_value=True), \
+                mock.patch("scrapers.amazon_us_proxies.wait_for_gap"), \
+                mock.patch("scrapers.core.save_debug_html"), \
+                mock.patch("scrapers.amazon_us_scraper.random_delay"), \
+                self.assertLogs("scrapers.amazon_us", level="INFO") as logs:
+            out = scrape_amazon_us(url, "USA", state)
+        http.get.assert_called_once()
+        driver.get.assert_called_once_with(url)
+        button.click.assert_called_once()
+        self.assertEqual((out["price"], out["stock"]), (16.49, 4))
+        self.assertTrue(any("http=blocked_shopping_prompt result=ok" in line for line in logs.output))
+        self.assertTrue(any("clicked Continue shopping" in line for line in logs.output))
+        self.assertEqual(breaker.status()["window_ok"], 1)
+        self.assertFalse(breaker.status()["testing"])
+
+    def test_generic_block_cannot_trigger_browser_recovery(self):
+        from scrapers.amazon_us_scraper import AmazonDriver, AmazonHTTP, scrape_amazon_us
+
+        self._refuse(10)
+        self.now += 301
+        with mock.patch.object(AmazonHTTP, "fetch", return_value=ScrapeResult(error_code="blocked_blocked")), \
+                mock.patch("scrapers.amazon_us_proxies.mark_blocked"), \
+                mock.patch.object(AmazonDriver, "create_us") as create:
+            out = scrape_amazon_us("https://www.amazon.com/dp/B0DPNQ3GX5", "USA", {})
+        create.assert_not_called()
+        self.assertEqual(out["error_code"], "blocked_recovery")
+        self.assertEqual(breaker.status()["test_pages_failed"], 1)
+
+    @mock.patch.dict(os.environ, {"AMAZON_US_SELENIUM_FALLBACK": "1", "AMAZON_US_SELENIUM_WITH_PROXIES": "1"})
     def test_browser_price_on_last_test_resumes_without_recording_http_failure(self):
         from scrapers.amazon_us_scraper import AmazonDriver, AmazonHTTP, AmazonScraper, scrape_amazon_us
 

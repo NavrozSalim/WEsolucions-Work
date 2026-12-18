@@ -33,13 +33,14 @@ PRODUCT_HTML = (
 )
 
 
-def _http_fetch(html):
-    resp = mock.Mock(status_code=200, text=html)
+def _http_fetch(html, response_url=URL):
+    resp = mock.Mock(status_code=200, text=html, url=response_url)
     session = mock.Mock()
     session.get.return_value = resp
     with mock.patch.object(AmazonHTTP, "_get_session", return_value=session), \
             mock.patch.object(AmazonHTTP, "_ensure_zip"), \
             mock.patch("scrapers.amazon_us_proxies.wait_for_gap"), \
+            mock.patch("scrapers.core.save_debug_html"), \
             mock.patch("scrapers.amazon_us_scraper.save_debug_html") as save:
         result = AmazonHTTP.fetch(URL, {})
     return result, save
@@ -52,19 +53,29 @@ class ContinueShoppingPageTests(unittest.TestCase):
     def test_full_layout_check_page_is_blocked_and_retried(self):
         self.assertEqual(detect_block(FULL_LAYOUT_CHECK_HTML), (True, "blocked"))
         result, save = _http_fetch(FULL_LAYOUT_CHECK_HTML)
-        self.assertTrue(result.error_code.startswith("blocked"))
+        self.assertEqual(result.error_code, "blocked_shopping_prompt")
         self.assertTrue(should_retry_failure(result.error_code))
         save.assert_not_called()
 
     def test_plain_continue_shopping_text_on_product_page_is_not_a_block(self):
         self.assertEqual(detect_block(PRODUCT_HTML), (False, ""))
 
-    def test_http_fetch_reports_blocked_so_it_retries_on_another_proxy(self):
+    def test_http_distinguishes_plain_shopping_prompt(self):
         result, save = _http_fetch(CONTINUE_SHOPPING_HTML)
         self.assertFalse(result.success)
-        self.assertTrue(result.error_code.startswith("blocked"))
+        self.assertEqual(result.error_code, "blocked_shopping_prompt")
         self.assertTrue(should_retry_failure(result.error_code))
         save.assert_not_called()
+
+    def test_http_does_not_offer_browser_recovery_for_verification_or_denial(self):
+        for extra, url in (
+            ("I am human", URL), ("Check the box to continue.", URL), ("Access denied", URL),
+            ("CAPTCHA", URL), ("", "https://www.amazon.com/checkpoint/continue"),
+            ("", "https://example.org/"),
+        ):
+            with self.subTest(extra=extra, url=url):
+                result, _ = _http_fetch(FULL_LAYOUT_CHECK_HTML + extra, url)
+                self.assertIn(result.error_code, ("blocked_blocked", "blocked_captcha"))
 
 
 class ContinueShoppingBrowserTests(unittest.TestCase):
@@ -98,11 +109,18 @@ class ContinueShoppingBrowserTests(unittest.TestCase):
         button.click.assert_not_called()
 
     def test_hidden_disabled_unrelated_or_external_buttons_are_skipped(self):
-        for case in ("hidden", "disabled", "different", "external", "offsite"):
+        for case in ("hidden", "disabled", "aria-disabled", "different", "external", "offsite",
+                     "checkpoint", "verification-form"):
             with self.subTest(case=case):
                 driver, button = self._browser()
                 button.is_displayed.return_value = case != "hidden"
                 button.is_enabled.return_value = case != "disabled"
+                if case == "aria-disabled":
+                    button.get_attribute.return_value = "true"
+                if case == "checkpoint":
+                    driver.current_url = "https://www.amazon.com/checkpoint/continue"
+                if case == "verification-form":
+                    driver.execute_script.return_value = "https://www.amazon.com/errors/validateCaptcha"
                 if case == "different":
                     button.text = "Continue shopping elsewhere"
                 if case == "external":

@@ -22,7 +22,7 @@ import random
 import logging
 from datetime import date, datetime
 from typing import Dict, Any, Optional
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
@@ -904,6 +904,21 @@ _US_COOKIE_DOMAIN = ".amazon.com"
 
 FETCH_TIMEOUT = 30
 _SESSION_PROXY_KEY = "amazon_us_http_proxy"
+_SHOPPING_PROMPT = "blocked_shopping_prompt"
+
+
+def _us_shopping_url(url: str) -> bool:
+    """Only ordinary Amazon US navigation can use the shopping button."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    path = unquote(parts.path).lower()
+    return (
+        parts.scheme == "https"
+        and parts.hostname in ("amazon.com", "www.amazon.com")
+        and not any(marker in path for marker in ("checkpoint", "captcha", "challenge", "/ap/", "verify"))
+    )
 
 
 def _selenium_with_proxies(var: str) -> bool:
@@ -1027,6 +1042,8 @@ class AmazonHTTP:
 
         blocked, reason = detect_block(html)
         if blocked:
+            if reason == "blocked" and is_amazon_shopping_prompt(html) and _us_shopping_url(resp.url):
+                return ScrapeResult.fail(_SHOPPING_PROMPT, "Continue shopping prompt", html, "amazon_us", url)
             return ScrapeResult.fail(f"blocked_{reason}", f"Blocked: {reason}", html, "amazon_us", url)
 
         try:
@@ -1212,16 +1229,12 @@ class AmazonDriver:
         from selenium.webdriver.common.by import By
         from selenium.webdriver.support.ui import WebDriverWait
 
-        def us_site(url):
-            parts = urlsplit(url)
-            return parts.scheme == "https" and parts.hostname in ("amazon.com", "www.amazon.com")
-
         def product_loaded(browser):
             raise_if_scrape_stopped()
             return browser.find_elements(By.CSS_SELECTOR, "#productTitle, #title")
 
         try:
-            if not us_site(driver.current_url) or product_loaded(driver):
+            if not _us_shopping_url(driver.current_url) or product_loaded(driver):
                 return html
             for button in driver.find_elements(By.CSS_SELECTOR, "button, input[type=submit], input[type=button]"):
                 if not button.is_displayed() or not button.is_enabled():
@@ -1229,17 +1242,20 @@ class AmazonDriver:
                 label = button.text or button.accessible_name or button.get_attribute("value") or ""
                 if " ".join(label.split()).casefold() != "continue shopping":
                     continue
+                if button.get_attribute("aria-disabled") == "true":
+                    continue
                 target = driver.execute_script(
                     "const b = arguments[0]; return b.hasAttribute('formaction') ? b.formAction : b.form?.action;",
                     button,
                 )
-                if target and not us_site(target):
+                if target and not _us_shopping_url(target):
                     return html
                 button.click()
+                logger.info("Amazon US clicked Continue shopping for asin=%s", _extract_asin(product_url))
                 WebDriverWait(driver, 6).until(product_loaded)
                 landed = driver.current_url
                 expected = _extract_asin(product_url)
-                if not us_site(landed) or (expected and _extract_asin(landed) != expected):
+                if not _us_shopping_url(landed) or (expected and _extract_asin(landed) != expected):
                     logger.warning("Continue shopping did not return to the requested Amazon US product")
                     return html
                 return driver.page_source or html
@@ -1729,12 +1745,11 @@ def _run_probe(url: str, session: Optional[dict], number: int, *, browser: bool)
         assignment = (session or {}).get(_SESSION_PROXY_KEY)
         if result.success:
             mark_success(assignment)
+        elif browser and http_code in ("no_price", _SHOPPING_PROMPT):
+            # Chrome must independently check the live page before any click.
+            result = _browser_fallback(url, session, result, probe=True)
         elif amazon_us_breaker.is_refusal(http_code):
             mark_blocked(assignment)
-        elif browser and http_code == "no_price":
-            # Only render a recognized product page. A verification page or
-            # network failure ends this test without additional attempts.
-            result = _browser_fallback(url, session, result, probe=True)
         success = result.success
         outcome = "ok" if success else result.error_code
         return result
@@ -1779,14 +1794,17 @@ def _browser_fallback(vendor_url: str, session: dict, http_result: ScrapeResult,
             session["amazon_us_driver"] = driver
 
         loaded = False
+        navigation_html = None
         if not session.get("amazon_us_location_set"):
             loaded = AmazonScraper.set_zip_on_product_page(driver, vendor_url, probe=probe)
         elif probe:
             driver.get(vendor_url)
             random_delay(2, 4)
+            navigation_html = AmazonDriver.us_navigation_html(driver, vendor_url)
             loaded = True
         if probe:
-            html = driver.page_source or ""
+            # Keep the original block if the click timed out or landed on another ASIN.
+            html = navigation_html if navigation_html is not None else driver.page_source or ""
             blocked, reason = detect_block(html)
             if blocked or "/checkpoint/" in driver.current_url:
                 return ScrapeResult(error_code=f"blocked_{reason or 'verification'}",
@@ -1796,7 +1814,8 @@ def _browser_fallback(vendor_url: str, session: dict, http_result: ScrapeResult,
         if loaded:
             session["amazon_us_location_set"] = True
             try:
-                html = AmazonDriver.read_us_product_html(driver, vendor_url)
+                # ZIP setup and the reused-session path already handled probe navigation.
+                html = AmazonDriver.read_us_product_html(driver, "" if probe else vendor_url)
                 soup = BeautifulSoup(html, "html.parser")
                 if not detect_block(html)[0] and AmazonParser.is_valid_product_page(soup):
                     oos = AmazonParser.oos_without_offer_result(soup)
