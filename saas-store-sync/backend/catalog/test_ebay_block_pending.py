@@ -123,6 +123,21 @@ class EbayBlockLeavesListingPendingTests(TestCase):
         self.assertEqual(pm.failed_sync_count or 0, 0)
 
     @patch('scrapers.get_price_and_stock')
+    def test_failed_amazon_recovery_keeps_existing_inventory(self, mock_price):
+        pm = self._mapping('A4', self.amazon, 'https://www.amazon.com/dp/B000000004')
+        ProductMapping.objects.filter(pk=pm.pk).update(failed_sync_count=BLOCK_RETRY_LIMIT - 1)
+        mock_price.return_value = {
+            'price': None, 'inventory': None, 'error_code': 'blocked_recovery',
+            'error_message': 'Amazon US recovery test failed (timeout).',
+        }
+        self._run()
+        pm.refresh_from_db()
+        self.assertEqual(pm.sync_status, 'pending')
+        self.assertEqual(pm.store_price, Decimal('25.00'))
+        self.assertEqual(pm.store_stock, 4)
+        self.assertEqual(pm.failed_sync_count, BLOCK_RETRY_LIMIT - 1)
+
+    @patch('scrapers.get_price_and_stock')
     def test_amazon_page_without_price_still_falls_back(self, mock_price):
         pm = self._mapping('A3', self.amazon, 'https://www.amazon.com/dp/B000000003')
         mock_price.return_value = {'price': None, 'inventory': None, 'title': None, 'error_code': 'no_price'}

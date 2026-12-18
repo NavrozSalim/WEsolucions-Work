@@ -10,12 +10,13 @@ sending more requests only keeps the IPs flagged. So:
    ``AMAZON_US_BREAKER_BLOCK_RATIO`` of them were refused, Amazon US scraping
    pauses for ``AMAZON_US_BREAKER_PAUSE_MIN`` minutes (default 5). No request
    is sent; the scraper answers ``blocked_paused`` straight away.
-3. Test pages: after the pause, ``AMAZON_US_BREAKER_PROBES`` pages (default 5)
-   go through. One success resumes full scraping. If all fail or a worker
-   disappears after taking a slot, the next check starts another normal pause.
+3. Test pages: after the pause, up to ``AMAZON_US_BREAKER_PROBES`` product
+   lookups (default 5) share one minimum request gap across workers. Each
+   lookup reports one result. One success resumes full scraping. If all fail
+   or a worker loses a result, another normal pause follows.
 
 ``AMAZON_US_BREAKER=0`` turns it off. Without a cache it does nothing.
-Only refusals count against Amazon; timeouts and parse problems are neutral.
+Outside recovery, only refusals count against Amazon.
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ _PROBING = _P + "probing"
 _PROBE_LEFT = _P + "probe_left"
 _PROBE_FAILED = _P + "probe_failed"
 _PROBE_DEADLINE = _P + "probe_deadline"
+_PROBE_GAP = _P + "probe_gap"
 _STATE_KEYS = (_OPEN_UNTIL, _PROBING, _PROBE_LEFT, _PROBE_FAILED, _PROBE_DEADLINE)
 # A new HTTP session can make two ZIP requests and a product request (30s
 # each). Allow extra time for queueing, request spacing and parsing.
@@ -157,31 +159,42 @@ def _state(cache, now: float) -> dict:
 
 def check() -> tuple[bool, float | None]:
     """``(allowed, paused_until)``. While testing after a pause, only the test pages are allowed."""
+    allowed, until, _ = reserve()
+    return allowed, until
+
+
+def reserve(*, allow_probe: bool = True) -> tuple[bool, float | None, int | None]:
+    """Return permission, pause expiry and the test number from the same reservation."""
     if not enabled():
-        return True, None
+        return True, None, None
     cache = _cache()
     if cache is None:
-        return True, None
+        return True, None, None
     now = time.time()
     try:
         state = _state(cache, now)
         until = state.get(_OPEN_UNTIL)
         if until is not None and now < float(until):
-            return False, float(until)
+            return False, float(until), None
         if not state.get(_PROBING):
-            return True, None
-        if state.get(_PROBE_LEFT, 1) <= 0:
-            return False, None
+            return True, None, None
+        if not allow_probe or state.get(_PROBE_LEFT, 1) <= 0:
+            return False, None, None
+        # During recovery share one minimum request gap across all workers.
+        # A busy worker leaves the product pending without taking a slot.
+        gap = _env_float("AMAZON_US_MIN_REQUEST_GAP_SEC", 2, 0, 60)
+        if gap and not cache.add(_PROBE_GAP, 1, gap):
+            return False, None, None
         if _PROBE_LEFT not in state:
             cache.add(_PROBE_LEFT, probes(), pause_sec() + 3600)
         left = int(cache.decr(_PROBE_LEFT))
         if left == 0:
             cache.add(_PROBE_DEADLINE, now + PROBE_TIMEOUT_SEC, 3600)
     except Exception:
-        return True, None
+        return True, None, None
     if left >= 0:
-        return True, None
-    return False, None  # every test page is out; waiting for their results
+        return True, None, probes() - left
+    return False, None, None  # every test page is out; waiting for their results
 
 
 def record(code: str = "", *, success: bool = False) -> None:
@@ -207,7 +220,7 @@ def record(code: str = "", *, success: bool = False) -> None:
         if probing:
             logger.warning("Amazon US pause: a test page got through; scraping resumes.")
             try:
-                cache.delete_many([*_STATE_KEYS, _TRIPS])
+                cache.delete_many([*_STATE_KEYS, _PROBE_GAP, _TRIPS])
             except Exception:
                 pass
         _incr(cache, f"{_P}ok:{_minute(now)}", window_min() * 60 + 120)
@@ -243,7 +256,7 @@ def _trip(cache, now: float, *, reason: str, expected_deadline: float | None = N
         cache.set(_OPEN_UNTIL, until, pause_sec() + 60)
         cache.set(_PROBING, "1", pause_sec() + 3600)
         cache.set(_PROBE_LEFT, probes(), pause_sec() + 3600)
-        cache.delete_many([_PROBE_FAILED, _PROBE_DEADLINE])
+        cache.delete_many([_PROBE_FAILED, _PROBE_DEADLINE, _PROBE_GAP])
         trips = _incr(cache, _TRIPS, 24 * 3600)
     except Exception:
         return
@@ -297,7 +310,7 @@ def reset() -> None:
         return
     now = time.time()
     try:
-        cache.delete_many([*_STATE_KEYS, _TRIPS, _P + "trip-lock"])
+        cache.delete_many([*_STATE_KEYS, _PROBE_GAP, _TRIPS, _P + "trip-lock"])
     except Exception:
         pass
     _clear_window(cache, now)

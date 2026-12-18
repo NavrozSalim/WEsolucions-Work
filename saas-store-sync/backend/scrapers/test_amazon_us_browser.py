@@ -51,7 +51,8 @@ class AmazonUSCookieTests(SimpleTestCase):
     def test_one_off_call_releases_its_cookie_session(self):
         client = MagicMock()
 
-        def fetch(url, state):
+        def fetch(url, state, *, first_allowed):
+            self.assertTrue(first_allowed)
             state["amazon_http_session"] = client
             return ScrapeResult.ok(12, 1)
 
@@ -118,7 +119,7 @@ class AmazonUSScrollTests(SimpleTestCase):
         for url in (URL, URL + "?second"):
             self.assertEqual(scrape_amazon_us(url, "USA", state)["price"], 19.95)
         create.assert_called_once()
-        setup.assert_called_once_with(driver, URL)
+        setup.assert_called_once_with(driver, URL, probe=False)
         driver.get.assert_called_once_with(URL + "?second")
         self.assertEqual(read.call_count, 2)
         driver.quit.assert_not_called()

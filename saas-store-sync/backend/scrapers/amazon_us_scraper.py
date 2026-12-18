@@ -911,11 +911,8 @@ def _selenium_with_proxies(var: str) -> bool:
     return (os.environ.get(var) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _paused_result(url: str) -> Optional[ScrapeResult]:
+def _paused_result(url: str, until: Optional[float]) -> ScrapeResult:
     """The Amazon US pause switch is on: answer at once, send nothing to Amazon."""
-    allowed, until = amazon_us_breaker.check()
-    if allowed:
-        return None
     logger.debug("Amazon US paused; skipping %s", url[:80])
     return ScrapeResult(
         success=False,
@@ -1069,7 +1066,7 @@ class AmazonHTTP:
         return ScrapeResult.ok(price=price, stock=stock, title=title)
 
     @classmethod
-    def scrape_with_retry(cls, url: str, session_dict: dict = None) -> ScrapeResult:
+    def scrape_with_retry(cls, url: str, session_dict: dict = None, *, first_allowed=False) -> ScrapeResult:
         """Fetch + parse with retries. A blocked proxy is swapped without a backoff."""
         from .amazon_us_proxies import mark_blocked, mark_success, proxies_configured
 
@@ -1078,9 +1075,12 @@ class AmazonHTTP:
         rotated = False
         for attempt in range(RETRY_LIMIT):
             raise_if_scrape_stopped()
-            paused = _paused_result(url)
-            if paused is not None:
-                return paused
+            if attempt or not first_allowed:
+                allowed, until, probe = amazon_us_breaker.reserve(allow_probe=attempt == 0)
+                if not allowed:
+                    return _paused_result(url, until)
+                if probe is not None:
+                    return _run_probe(url, session_dict, probe, browser=False)
             if attempt > 0 and not rotated:
                 backoff_delay(attempt, base=2.0, jitter=1.5)
                 logger.info("HTTP retry %d/%d for %s", attempt + 1, RETRY_LIMIT, url)
@@ -1349,7 +1349,7 @@ class AmazonScraper:
             return False
 
     @classmethod
-    def set_zip_on_product_page(cls, driver, product_url: str) -> bool:
+    def set_zip_on_product_page(cls, driver, product_url: str, *, probe=False) -> bool:
         from selenium.webdriver.common.by import By
         from selenium.webdriver.common.keys import Keys
         from selenium.webdriver.support.ui import WebDriverWait
@@ -1361,6 +1361,8 @@ class AmazonScraper:
             random_delay(2, 4)
 
             html = AmazonDriver.us_navigation_html(driver, product_url)
+            if probe and (detect_block(html)[0] or "/checkpoint/" in driver.current_url):
+                return False
             if is_amazon_shopping_prompt(html):
                 return False
             if is_amazon_captcha_page(html):
@@ -1400,6 +1402,8 @@ class AmazonScraper:
                 return True
 
             if is_amazon_captcha_page(driver.page_source):
+                if probe:
+                    return False
                 cls.solve_captcha(driver)
 
             zip_input = None
@@ -1440,6 +1444,8 @@ class AmazonScraper:
             AmazonDriver.set_zoom(driver, 0.5)
             random_delay(2, 4)
             html = AmazonDriver.us_navigation_html(driver, product_url)
+            if probe and (detect_block(html)[0] or "/checkpoint/" in driver.current_url):
+                return False
             if is_amazon_shopping_prompt(html):
                 return False
             if is_amazon_captcha_page(html):
@@ -1687,22 +1693,68 @@ def scrape_amazon_us(vendor_url: str, region: str, session: dict = None) -> dict
 
 
 def _scrape_in_session(vendor_url: str, session: dict) -> dict:
-    # --- Primary: HTTP ---
-    http_result = AmazonHTTP.scrape_with_retry(vendor_url, session)
+    raise_if_scrape_stopped()
+    allowed, until, probe = amazon_us_breaker.reserve()
+    if not allowed:
+        return _paused_result(vendor_url, until).to_legacy()
+    if probe is not None:
+        result = _run_probe(vendor_url, session, probe, browser=True)
+        if not result.success:
+            # A single recovery attempt is not a full inventory check.
+            return ScrapeResult(
+                error_code="blocked_recovery",
+                error_message=f"Amazon US recovery test failed ({result.error_code}). Price and stock unchanged.",
+            ).to_legacy()
+        return result.to_legacy()
+
+    http_result = AmazonHTTP.scrape_with_retry(vendor_url, session, first_allowed=True)
     if http_result.success:
         logger.info("HTTP scrape OK for %s (price=%s)", vendor_url[:60], http_result.price)
         return http_result.to_legacy()
     if http_result.error_code == amazon_us_breaker.PAUSED_CODE:
-        return http_result.to_legacy()  # paused: no browser either
+        return http_result.to_legacy()
+    return _browser_fallback(vendor_url, session, http_result).to_legacy()
 
+
+def _run_probe(url: str, session: Optional[dict], number: int, *, browser: bool) -> ScrapeResult:
+    """One recovery slot covers one lookup, including any price rendering."""
+    from .amazon_us_proxies import mark_blocked, mark_success
+
+    http_code = "fetch_exception"
+    outcome = "fetch_exception"
+    success = False
+    try:
+        result = AmazonHTTP.fetch(url, session)
+        http_code = "ok" if result.success else result.error_code
+        assignment = (session or {}).get(_SESSION_PROXY_KEY)
+        if result.success:
+            mark_success(assignment)
+        elif amazon_us_breaker.is_refusal(http_code):
+            mark_blocked(assignment)
+        elif browser and http_code == "no_price":
+            # Only render a recognized product page. A verification page or
+            # network failure ends this test without additional attempts.
+            result = _browser_fallback(url, session, result, probe=True)
+        success = result.success
+        outcome = "ok" if success else result.error_code
+        return result
+    finally:
+        logger.warning(
+            "Amazon US recovery %d/%d asin=%s http=%s result=%s",
+            number, amazon_us_breaker.probes(), _extract_asin(url), http_code, outcome,
+        )
+        amazon_us_breaker.record(outcome, success=success)
+
+
+def _browser_fallback(vendor_url: str, session: dict, http_result: ScrapeResult, *, probe=False) -> ScrapeResult:
     from .amazon_us_proxies import proxies_configured
 
     if os.environ.get("AMAZON_US_SELENIUM_FALLBACK", "1").strip().lower() in ("0", "false", "no", "off"):
-        return http_result.to_legacy()
+        return http_result
     if proxies_configured() and not _selenium_with_proxies("AMAZON_US_SELENIUM_WITH_PROXIES"):
         # Chrome has no proxy here, so it would load the page from the VPS IP.
         logger.info("Amazon US proxies on; skipping Chrome fallback for %s", vendor_url[:60])
-        return http_result.to_legacy()
+        return http_result
 
     logger.info(
         "HTTP scrape failed [%s], trying Selenium fallback for %s",
@@ -1718,7 +1770,7 @@ def _scrape_in_session(vendor_url: str, session: dict) -> dict:
         use_selenium = False
 
     if not use_selenium:
-        return http_result.to_legacy()
+        return http_result
 
     try:
         driver = session.get("amazon_us_driver")
@@ -1726,7 +1778,22 @@ def _scrape_in_session(vendor_url: str, session: dict) -> dict:
             driver = AmazonDriver.create_us()
             session["amazon_us_driver"] = driver
 
-        if not session.get("amazon_us_location_set") and AmazonScraper.set_zip_on_product_page(driver, vendor_url):
+        loaded = False
+        if not session.get("amazon_us_location_set"):
+            loaded = AmazonScraper.set_zip_on_product_page(driver, vendor_url, probe=probe)
+        elif probe:
+            driver.get(vendor_url)
+            random_delay(2, 4)
+            loaded = True
+        if probe:
+            html = driver.page_source or ""
+            blocked, reason = detect_block(html)
+            if blocked or "/checkpoint/" in driver.current_url:
+                return ScrapeResult(error_code=f"blocked_{reason or 'verification'}",
+                                    error_message="Amazon US browser test blocked")
+            if not loaded:
+                return ScrapeResult(error_code="zip_failed", error_message="US location setup failed")
+        if loaded:
             session["amazon_us_location_set"] = True
             try:
                 html = AmazonDriver.read_us_product_html(driver, vendor_url)
@@ -1734,32 +1801,31 @@ def _scrape_in_session(vendor_url: str, session: dict) -> dict:
                 if not detect_block(html)[0] and AmazonParser.is_valid_product_page(soup):
                     oos = AmazonParser.oos_without_offer_result(soup)
                     if oos is not None:
-                        return oos.to_legacy()
+                        return oos
                     price = AmazonParser.extract_price(soup, html)
                     stock = AmazonParser.extract_stock(soup)
                     tit = AmazonParser.extract_title(soup)
-                    if price is None and AmazonParser.is_map_price_page(soup, html):
+                    if not probe and price is None and AmazonParser.is_map_price_page(soup, html):
                         price = AmazonScraper.fetch_map_price_via_cart(vendor_url, driver, soup)
                     if price is not None:
                         price = AmazonParser.apply_delivery_shipping(soup, price)
-                        out = {"price": float(price), "stock": int(stock) if stock is not None else None}
-                        if tit:
-                            out["title"] = tit
-                        return out
+                        return ScrapeResult.ok(float(price), int(stock) if stock is not None else None, tit)
             except Exception:
                 pass
 
+        if probe:
+            return http_result
         result = AmazonScraper.scrape_with_retry(vendor_url, driver)
         if not result.success:
             logger.warning(
                 "Selenium fallback also failed: url=%s code=%s msg=%s",
                 vendor_url, result.error_code, result.error_message,
             )
-        return result.to_legacy()
+        return result
 
     except Exception as exc:
         logger.exception("Selenium fallback exception for %s: %s", vendor_url, exc)
-        return http_result.to_legacy()
+        return http_result
 
 
 def close_amazon_us_session(session):

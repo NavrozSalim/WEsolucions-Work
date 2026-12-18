@@ -56,9 +56,9 @@ def leave_pending_after_block(pm, code: str, message: str = '') -> bool:
         pm.scrape_error = 'proxy_exhausted: every proxy was resting or in use, will retry'
         pm.save(update_fields=['scrape_error'])
         return True
-    if (code or '').strip().lower() == PAUSED_CODE:
-        # Our own pause, not the vendor refusing this listing: does not count either.
-        pm.scrape_error = f'{PAUSED_CODE}: {str(message or "Amazon US scraping paused")[:200]}'[:512]
+    if (code or '').strip().lower() in (PAUSED_CODE, 'blocked_recovery'):
+        # Neither a skipped page nor a single recovery test uses a listing retry.
+        pm.scrape_error = f'{code}: {str(message or "Amazon US scraping paused")[:200]}'[:512]
         pm.save(update_fields=['scrape_error'])
         return True
     tries = (pm.failed_sync_count or 0) + 1

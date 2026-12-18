@@ -19,6 +19,7 @@ ENV = {
     "AMAZON_US_BREAKER_PAUSE_MIN": "5",
     "AMAZON_US_BREAKER_PROBES": "3",
     "AMAZON_US_BREAKER_WINDOW_MIN": "10",
+    "AMAZON_US_MIN_REQUEST_GAP_SEC": "0",
 }
 T0 = 1_800_000_000.0
 
@@ -155,6 +156,84 @@ class BreakerTests(SimpleTestCase):
         self.now = T0 + 301
         self.assertTrue(breaker.check()[0])
 
+    @mock.patch.dict(os.environ, {"AMAZON_US_MIN_REQUEST_GAP_SEC": "6", "AMAZON_US_SELENIUM_FALLBACK": "1"})
+    def test_concurrent_workers_share_gap_and_captcha_uses_only_one_slot(self):
+        from scrapers.amazon_us_scraper import AmazonDriver, AmazonHTTP, scrape_amazon_us
+
+        self._refuse(10)
+        self.now += 301
+        url = "https://www.amazon.com/dp/B0BKT3MP7F"
+        with mock.patch.object(AmazonHTTP, "fetch", return_value=ScrapeResult(error_code="blocked_captcha")) as fetch, \
+                mock.patch.object(AmazonDriver, "create_us") as create, \
+                mock.patch("scrapers.amazon_us_proxies.mark_blocked"), \
+                self.assertLogs("scrapers.amazon_us", level="WARNING") as logs:
+            for i in range(3):
+                out = scrape_amazon_us(url, "USA", {})
+                self.assertEqual(out["error_code"], "blocked_recovery")
+                self.assertIn("blocked_captcha", out["error_message"])
+                self.assertEqual(scrape_amazon_us(url, "USA", {})["error_code"], "blocked_paused")
+                self.assertEqual(fetch.call_count, i + 1)
+                self.now += 6
+        create.assert_not_called()
+        self.assertTrue(any("recovery 3/3 asin=B0BKT3MP7F http=blocked_captcha" in s for s in logs.output))
+        self.assertIsNotNone(breaker.status()["paused_until"])
+
+    def test_retry_cannot_take_a_recovery_slot(self):
+        self._refuse(10)
+        self.now += 301
+        self.assertEqual(breaker.reserve(allow_probe=False), (False, None, None))
+        self.assertEqual(breaker.status()["test_pages_left"], 3)
+
+    @mock.patch.dict(os.environ, {"AMAZON_US_SELENIUM_FALLBACK": "1", "AMAZON_US_SELENIUM_WITH_PROXIES": "1"})
+    def test_browser_price_on_last_test_resumes_without_recording_http_failure(self):
+        from scrapers.amazon_us_scraper import AmazonDriver, AmazonHTTP, AmazonScraper, scrape_amazon_us
+
+        self._refuse(10)
+        self.now += 301
+        for _ in range(2):
+            self.assertTrue(breaker.check()[0])
+            breaker.record("timeout")
+        url = "https://www.amazon.com/dp/B0BKT3MP7F"
+        html = ('<html><span id="productTitle">Test item</span>'
+                '<div id="corePrice_feature_div"><span class="a-price">'
+                '<span class="a-offscreen">$19.95</span></span></div>'
+                '<div id="availability">Only 3 left in stock</div></html>')
+        driver = mock.Mock(current_url=url, page_source=html)
+        with mock.patch.object(AmazonHTTP, "fetch", return_value=ScrapeResult(error_code="no_price")) as fetch, \
+                mock.patch("scrapers.amazon_us_proxies.proxies_configured", return_value=True), \
+                mock.patch.object(AmazonDriver, "create_us", return_value=driver), \
+                mock.patch.object(AmazonScraper, "set_zip_on_product_page", return_value=True), \
+                mock.patch.object(AmazonDriver, "read_us_product_html", return_value=html), \
+                mock.patch.object(AmazonScraper, "scrape_with_retry") as retry:
+            out = scrape_amazon_us(url, "USA", {})
+        fetch.assert_called_once()
+        retry.assert_not_called()
+        self.assertEqual((out["price"], out["stock"]), (19.95, 3))
+        self.assertFalse(breaker.status()["testing"])
+        self.assertIsNone(breaker.status()["paused_until"])
+        self.assertEqual(breaker.status()["window_ok"], 1)
+
+    def test_reused_browser_verification_is_one_failed_result(self):
+        from scrapers.amazon_us_scraper import AmazonHTTP, AmazonScraper, scrape_amazon_us
+
+        self._refuse(10)
+        self.now += 301
+        url = "https://www.amazon.com/dp/B0BKT3MP7F"
+        driver = mock.Mock(current_url="https://www.amazon.com/checkpoint/continue",
+                           page_source="<html>I am human</html>")
+        state = {"amazon_us_driver": driver, "amazon_us_location_set": True}
+        with mock.patch.dict(os.environ, {"AMAZON_US_SELENIUM_FALLBACK": "1"}), \
+                mock.patch.object(AmazonHTTP, "fetch", return_value=ScrapeResult(error_code="no_price")), \
+                mock.patch("scrapers.amazon_us_proxies.proxies_configured", return_value=False), \
+                mock.patch("scrapers.amazon_us_scraper.random_delay"), \
+                mock.patch.object(AmazonScraper, "solve_captcha") as solve:
+            out = scrape_amazon_us(url, "USA", state)
+        driver.get.assert_called_once_with(url)
+        solve.assert_not_called()
+        self.assertIn("blocked_verification", out["error_message"])
+        self.assertEqual(breaker.status()["test_pages_failed"], 1)
+        self.assertEqual(breaker.status()["test_pages_left"], 2)
+
     def test_off_switch(self):
         with mock.patch.dict(os.environ, {"AMAZON_US_BREAKER": "0"}):
             self._refuse(50)
@@ -237,6 +316,16 @@ class ListingProtectionTests(SimpleTestCase):
         self.assertTrue(leave_pending_after_block(pm, "blocked_paused", "Amazon US scraping paused"))
         self.assertEqual(pm.failed_sync_count, 2)
         self.assertTrue(pm.scrape_error.startswith("blocked_paused"))
+
+    def test_failed_recovery_does_not_zero_a_listing_at_the_retry_limit(self):
+        from catalog.scrape_failure import is_vendor_block, leave_pending_after_block
+
+        pm = mock.Mock(failed_sync_count=2)
+        amazon = self._product("amazonus", "AmazonUS")
+        self.assertTrue(is_vendor_block(amazon, {"price": None, "error_code": "blocked_recovery"}))
+        self.assertTrue(leave_pending_after_block(pm, "blocked_recovery", "Test failed"))
+        self.assertEqual(pm.failed_sync_count, 2)
+        pm.save.assert_called_once_with(update_fields=["scrape_error"])
 
     def test_real_blocks_still_hit_the_limit(self):
         from catalog.scrape_failure import leave_pending_after_block
