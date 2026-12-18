@@ -1,9 +1,11 @@
 """Amazon US pause switch: pause when nearly all pages are refused, test pages after, resume on success."""
 import os
+from io import StringIO
 from types import SimpleNamespace
 from unittest import mock
 
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import SimpleTestCase, override_settings
 
 from scrapers import amazon_us_breaker as breaker
@@ -78,6 +80,74 @@ class BreakerTests(SimpleTestCase):
         self.assertFalse(allowed)
         self.assertEqual(until, T0 + 301 + 300)
         self.assertEqual(breaker.status()["pauses_last_24h"], 2)
+
+    def test_missing_fifth_result_pauses_once_then_allows_new_tests(self):
+        with mock.patch.dict(os.environ, {"AMAZON_US_BREAKER_PROBES": "5"}):
+            self._refuse(10)
+            self.now += 301
+            for _ in range(4):
+                self.assertTrue(breaker.check()[0])
+                breaker.record("timeout")
+            self.now += 200  # start the timer only after the last slot is taken
+            self.assertIsNone(breaker.status()["result_wait_sec"])
+            self.assertTrue(breaker.check()[0])
+            self.now += breaker.PROBE_TIMEOUT_SEC - 1
+            for _ in range(5):
+                self.assertEqual(breaker.check(), (False, None))
+            st = breaker.status()
+            self.assertEqual((st["test_pages_left"], st["test_pages_failed"], st["result_wait_sec"]), (0, 4, 1))
+            self.now += 1
+            until = self.now + 300
+            self.assertEqual(breaker.check(), (False, until))
+            breaker.record(success=True)  # a late reply cannot cancel the new pause
+            self.now += 10
+            self.assertEqual(breaker.check(), (False, until))
+            self.assertEqual(breaker.status()["pauses_last_24h"], 2)
+            self.now = until
+            self.assertEqual([breaker.check()[0] for _ in range(6)], [True] * 5 + [False])
+            breaker.record(success=True)
+            self.assertFalse(breaker.status()["testing"])
+            self.assertIsNone(cache.get(breaker._PROBE_DEADLINE))
+
+    def test_status_recovers_old_exhausted_round_without_sending_a_request(self):
+        self._refuse(10)
+        self.now += 301
+        cache.set(breaker._PROBE_LEFT, -40, 3600)  # old worker kept decrementing
+        cache.set(breaker._PROBE_FAILED, 2, 3600)
+        output = StringIO()
+        call_command("amazon_us_breaker", stdout=output)
+        self.assertIn("test pages left 0, failed 2, waiting up to 120s", output.getvalue())
+        self.now += 30
+        self.assertEqual(breaker.status()["result_wait_sec"], 90)
+        self.assertEqual(cache.get(breaker._PROBE_LEFT), -40)
+        self.now += 90
+        call_command("amazon_us_breaker", stdout=output)
+        self.assertIn("PAUSED until", output.getvalue())
+        self.assertEqual(breaker.check(), (False, self.now + 300))
+
+    def test_reset_clears_pending_deadline(self):
+        self._refuse(10)
+        self.now += 301
+        for _ in range(3):
+            breaker.check()
+        self.assertIsNotNone(cache.get(breaker._PROBE_DEADLINE))
+        breaker.reset()
+        self.assertIsNone(cache.get(breaker._PROBE_DEADLINE))
+        self.assertEqual(breaker.check(), (True, None))
+
+    def test_fetch_exception_accounts_for_reserved_test_slot(self):
+        from scrapers.amazon_us_scraper import AmazonHTTP
+
+        self._refuse(10)
+        self.now += 301
+        for _ in range(2):
+            self.assertTrue(breaker.check()[0])
+            breaker.record("timeout")
+        with mock.patch.object(AmazonHTTP, "fetch", side_effect=RuntimeError("broken fetch")), \
+                mock.patch("scrapers.amazon_us_proxies.proxies_configured", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "broken fetch"):
+                AmazonHTTP.scrape_with_retry("https://www.amazon.com/dp/B0BKT3MP7F", {})
+        self.assertEqual(breaker.check(), (False, self.now + 300))
 
     def test_pages_finishing_during_the_pause_do_not_extend_it(self):
         self._refuse(10)

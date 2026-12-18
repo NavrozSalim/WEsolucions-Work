@@ -1086,7 +1086,12 @@ class AmazonHTTP:
                 logger.info("HTTP retry %d/%d for %s", attempt + 1, RETRY_LIMIT, url)
             rotated = False
 
-            result = cls.fetch(url, session_dict)
+            try:
+                result = cls.fetch(url, session_dict)
+            except Exception:
+                # A failed fetch must also account for its reserved test slot.
+                amazon_us_breaker.record("fetch_exception")
+                raise
             amazon_us_breaker.record(result.error_code, success=result.success)
             assignment = (session_dict or {}).get(_SESSION_PROXY_KEY)
             if result.success:

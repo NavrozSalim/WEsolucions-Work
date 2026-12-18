@@ -11,8 +11,8 @@ sending more requests only keeps the IPs flagged. So:
    pauses for ``AMAZON_US_BREAKER_PAUSE_MIN`` minutes (default 5). No request
    is sent; the scraper answers ``blocked_paused`` straight away.
 3. Test pages: after the pause, ``AMAZON_US_BREAKER_PROBES`` pages (default 5)
-   go through. One success resumes full scraping; if all are refused, it
-   pauses again for the same time (no doubling).
+   go through. One success resumes full scraping. If all fail or a worker
+   disappears after taking a slot, the next check starts another normal pause.
 
 ``AMAZON_US_BREAKER=0`` turns it off. Without a cache it does nothing.
 Only refusals count against Amazon; timeouts and parse problems are neutral.
@@ -32,6 +32,11 @@ _OPEN_UNTIL = _P + "open_until"
 _PROBING = _P + "probing"
 _PROBE_LEFT = _P + "probe_left"
 _PROBE_FAILED = _P + "probe_failed"
+_PROBE_DEADLINE = _P + "probe_deadline"
+_STATE_KEYS = (_OPEN_UNTIL, _PROBING, _PROBE_LEFT, _PROBE_FAILED, _PROBE_DEADLINE)
+# A new HTTP session can make two ZIP requests and a product request (30s
+# each). Allow extra time for queueing, request spacing and parsing.
+PROBE_TIMEOUT_SEC = 120
 _TRIPS = _P + "trips"
 
 
@@ -124,6 +129,32 @@ def paused_message(until: float | None = None) -> str:
     )
 
 
+def _state(cache, now: float) -> dict:
+    """Advance an exhausted test round without consuming a test slot."""
+    state = cache.get_many(_STATE_KEYS)
+    if (
+        not state.get(_PROBING)
+        or now < state.get(_OPEN_UNTIL, 0)
+        or state.get(_PROBE_LEFT, 1) > 0
+    ):
+        return state
+
+    deadline = state.get(_PROBE_DEADLINE)
+    if deadline is None:
+        # Also covers exhausted rounds left by older workers. Never extend
+        # the deadline when another worker checks the same round.
+        deadline = cache.get_or_set(_PROBE_DEADLINE, now + PROBE_TIMEOUT_SEC, 3600)
+        state[_PROBE_DEADLINE] = deadline
+    if now >= deadline:
+        failed = state.get(_PROBE_FAILED, 0)
+        _trip(
+            cache, now, reason=f"test results timed out ({failed}/{probes()} failed)",
+            expected_deadline=deadline,
+        )
+        return cache.get_many(_STATE_KEYS)
+    return state
+
+
 def check() -> tuple[bool, float | None]:
     """``(allowed, paused_until)``. While testing after a pause, only the test pages are allowed."""
     if not enabled():
@@ -133,13 +164,19 @@ def check() -> tuple[bool, float | None]:
         return True, None
     now = time.time()
     try:
-        until = cache.get(_OPEN_UNTIL)
+        state = _state(cache, now)
+        until = state.get(_OPEN_UNTIL)
         if until is not None and now < float(until):
             return False, float(until)
-        if not cache.get(_PROBING):
+        if not state.get(_PROBING):
             return True, None
-        cache.add(_PROBE_LEFT, probes(), pause_sec() + 3600)
+        if state.get(_PROBE_LEFT, 1) <= 0:
+            return False, None
+        if _PROBE_LEFT not in state:
+            cache.add(_PROBE_LEFT, probes(), pause_sec() + 3600)
         left = int(cache.decr(_PROBE_LEFT))
+        if left == 0:
+            cache.add(_PROBE_DEADLINE, now + PROBE_TIMEOUT_SEC, 3600)
     except Exception:
         return True, None
     if left >= 0:
@@ -157,17 +194,20 @@ def record(code: str = "", *, success: bool = False) -> None:
     now = time.time()
     refused = (not success) and is_refusal(code)
     try:
-        probing = bool(cache.get(_PROBING))
-        until = cache.get(_OPEN_UNTIL)
+        state = _state(cache, now)
+        probing = bool(state.get(_PROBING))
+        until = state.get(_OPEN_UNTIL)
     except Exception:
         return
-    if not success and until is not None and now < float(until):
+    if until is not None and now < float(until):
         return  # a page sent before the pause began; it says nothing new
+    if _PROBE_DEADLINE in state and now >= state[_PROBE_DEADLINE]:
+        return  # another worker is still opening the new pause
     if success:
         if probing:
             logger.warning("Amazon US pause: a test page got through; scraping resumes.")
             try:
-                cache.delete_many([_PROBING, _PROBE_LEFT, _PROBE_FAILED, _OPEN_UNTIL, _TRIPS])
+                cache.delete_many([*_STATE_KEYS, _TRIPS])
             except Exception:
                 pass
         _incr(cache, f"{_P}ok:{_minute(now)}", window_min() * 60 + 120)
@@ -193,15 +233,17 @@ def record(code: str = "", *, success: bool = False) -> None:
         _trip(cache, now, reason=f"{blk} of the last {total} pages refused in {window_min()} min")
 
 
-def _trip(cache, now: float, *, reason: str) -> None:
+def _trip(cache, now: float, *, reason: str, expected_deadline: float | None = None) -> None:
     until = now + pause_sec()
     try:
         if not cache.add(_P + "trip-lock", "1", 5):
             return  # another process is pausing at this moment
+        if expected_deadline is not None and cache.get(_PROBE_DEADLINE) != expected_deadline:
+            return  # the round already finished
         cache.set(_OPEN_UNTIL, until, pause_sec() + 60)
         cache.set(_PROBING, "1", pause_sec() + 3600)
         cache.set(_PROBE_LEFT, probes(), pause_sec() + 3600)
-        cache.delete(_PROBE_FAILED)
+        cache.delete_many([_PROBE_FAILED, _PROBE_DEADLINE])
         trips = _incr(cache, _TRIPS, 24 * 3600)
     except Exception:
         return
@@ -219,6 +261,7 @@ def status() -> dict:
     out = {
         "enabled": enabled(), "cache": cache is not None, "paused_until": None,
         "testing": False, "test_pages_left": None, "test_pages_failed": 0,
+        "result_wait_sec": None,
         "pauses_last_24h": 0, "window_ok": 0, "window_refused": 0,
         "settings": {
             "pause_min": pause_sec() / 60, "window_min": window_min(), "min_tries": min_tries(),
@@ -228,12 +271,15 @@ def status() -> dict:
     if cache is None:
         return out
     try:
-        until = cache.get(_OPEN_UNTIL)
+        state = _state(cache, now) if out["enabled"] else {}
+        until = state.get(_OPEN_UNTIL)
         out["paused_until"] = _fmt_utc(float(until)) if until and now < float(until) else None
-        out["testing"] = bool(cache.get(_PROBING))
-        left = cache.get(_PROBE_LEFT)
+        out["testing"] = bool(state.get(_PROBING)) and not out["paused_until"]
+        left = state.get(_PROBE_LEFT)
         out["test_pages_left"] = max(0, int(left)) if left is not None else None
-        out["test_pages_failed"] = int(cache.get(_PROBE_FAILED) or 0)
+        out["test_pages_failed"] = int(state.get(_PROBE_FAILED, 0))
+        if out["testing"] and _PROBE_DEADLINE in state:
+            out["result_wait_sec"] = max(0, int(state[_PROBE_DEADLINE] - now))
         out["pauses_last_24h"] = int(cache.get(_TRIPS) or 0)
         values = cache.get_many([k for pair in _bucket_keys(now) for k in pair])
         for ok_key, blk_key in _bucket_keys(now):
@@ -251,7 +297,7 @@ def reset() -> None:
         return
     now = time.time()
     try:
-        cache.delete_many([_OPEN_UNTIL, _PROBING, _PROBE_LEFT, _PROBE_FAILED, _TRIPS, _P + "trip-lock"])
+        cache.delete_many([*_STATE_KEYS, _TRIPS, _P + "trip-lock"])
     except Exception:
         pass
     _clear_window(cache, now)

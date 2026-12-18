@@ -28,9 +28,11 @@ class Command(BaseCommand):
         elif st["paused_until"]:
             self.stdout.write(self.style.WARNING(f"Pause switch: PAUSED until {st['paused_until']}"))
         elif st["testing"]:
+            wait = st["result_wait_sec"]
+            countdown = f", waiting up to {wait}s for results" if wait is not None else ""
             self.stdout.write(
                 f"Pause switch: TESTING (test pages left {st['test_pages_left']}, "
-                f"failed {st['test_pages_failed']})"
+                f"failed {st['test_pages_failed']}{countdown})"
             )
         else:
             self.stdout.write(self.style.SUCCESS("Pause switch: running normally"))
