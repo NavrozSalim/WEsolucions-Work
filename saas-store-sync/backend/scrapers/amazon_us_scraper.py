@@ -21,7 +21,7 @@ import time
 import random
 import logging
 from datetime import date, datetime
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -269,6 +269,13 @@ class AmazonParser:
         "h1 span#productTitle",
     ]
 
+    LIST_PRICE_SELECTORS = [
+        "#corePriceDisplay_desktop_feature_div .basisPrice .a-offscreen",
+        "#corePrice_feature_div .a-text-price .a-offscreen",
+        ".apex-basis-price-value .a-offscreen",
+        "span.a-price.a-text-price[data-a-strike='true'] .a-offscreen",
+    ]
+
     @classmethod
     def _buybox_roots(cls, soup: BeautifulSoup):
         roots = []
@@ -425,7 +432,7 @@ class AmazonParser:
                     p = parse_price_text(text)
                     if p:
                         return p
-            except (json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError):
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
                 pass
 
         for sel in selectors or cls.PRICE_SELECTORS[1:]:
@@ -541,7 +548,9 @@ class AmazonParser:
             amount = parse_price_text(raw)
             if amount is not None:
                 return amount
-            return 0.0
+            # An unreadable value is not proof of free shipping: fall through to
+            # the visible "$X delivery" text below. (It used to return 0.0 here.)
+            break
 
         text = scope.get_text(" ", strip=True)
         match = _PAID_DELIVERY_TEXT_RE.search(text)
@@ -689,6 +698,131 @@ class AmazonParser:
             "Handling Time": handling_time,
             "Scrape Time": datetime.now().strftime("%m-%d-%Y / %I:%M %p"),
         }
+
+    # ── extra fields ("large amount of data") ───────────────────────────────
+
+    @classmethod
+    def extract_details(cls, soup: BeautifulSoup, page_html: str = "", url: str = "") -> Dict[str, Any]:
+        """Everything useful on the page besides price/stock/title. Each field is best-effort."""
+
+        def text(sel: str) -> Optional[str]:
+            el = soup.select_one(sel)
+            if el is None:
+                return None
+            t = " ".join(el.get_text(" ", strip=True).split())
+            return t or None
+
+        d: Dict[str, Any] = {"asin": _extract_asin(url, soup)}
+
+        brand = text("#bylineInfo")
+        if brand:
+            brand = re.sub(r"^(visit the\s+|brand:\s*)", "", brand, flags=re.I)
+            brand = re.sub(r"\s+store$", "", brand, flags=re.I).strip() or None
+        d["brand"] = brand
+
+        rating_txt = None
+        pop = soup.select_one("#acrPopover")
+        if pop is not None and pop.get("title"):
+            rating_txt = pop["title"]
+        rating_txt = rating_txt or text("#averageCustomerReviews .a-icon-alt") or text(
+            "span[data-hook=rating-out-of-text]")
+        m = re.search(r"([\d.]+)\s+out of", rating_txt or "")
+        d["rating"] = float(m.group(1)) if m else None
+
+        m = re.search(r"([\d,]+)", text("#acrCustomerReviewText") or "")
+        d["reviews_count"] = int(m.group(1).replace(",", "")) if m else None
+
+        list_price = None
+        for sel in cls.LIST_PRICE_SELECTORS:
+            el = soup.select_one(sel)
+            if el is not None:
+                list_price = parse_price_text(el.get_text(strip=True))
+                if list_price:
+                    break
+        d["list_price"] = list_price
+
+        d["availability"] = text("#availability")
+        d["sold_by"] = (
+            text("#merchantInfoFeature_feature_div .offer-display-feature-text-message")
+            or text("#sellerProfileTriggerId")
+        )
+        d["ships_from"] = text("#fulfillerInfoFeature_feature_div .offer-display-feature-text-message")
+        d["delivery_days"] = cls.extract_delivery_days(soup)
+        d["shipping"] = cls.extract_delivery_price(soup)
+        d["is_map_price"] = cls.is_map_price_page(soup, page_html)
+        d["has_buy_box"] = not cls.has_no_featured_offer(soup)
+        d["coupon"] = text("#couponBadgeRegularVpc") or text("#promoPriceBlockMessage_feature_div .couponLabelText")
+        d["images"] = _extract_images(soup, page_html)
+        d["bullets"] = [
+            " ".join(li.get_text(" ", strip=True).split())
+            for li in soup.select("#feature-bullets li span.a-list-item, #featurebullets_feature_div li span.a-list-item")
+            if li.get_text(strip=True)
+        ][:10]
+        d["categories"] = [
+            a.get_text(strip=True)
+            for a in soup.select("#wayfinding-breadcrumbs_feature_div ul li a")
+            if a.get_text(strip=True)
+        ]
+        d["best_sellers_rank"] = _extract_bsr(soup)
+        d["page_location"] = text("#glow-ingress-line2")
+        return d
+
+
+def _extract_images(soup: BeautifulSoup, page_html: str) -> List[str]:
+    """Hi-res gallery from the colorImages JSON, else the main image."""
+    images: List[str] = []
+    idx = page_html.find("'colorImages'") if page_html else -1
+    if idx != -1:
+        start = page_html.find("[", idx)
+        if start != -1:
+            try:
+                arr, _ = json.JSONDecoder().raw_decode(page_html[start:start + 300_000])
+                images = [x.get("hiRes") or x.get("large") for x in arr if isinstance(x, dict)]
+                images = [u for u in images if u]
+            except ValueError:
+                images = []
+    if images:
+        return images[:20]
+
+    img = soup.select_one("#landingImage, #imgBlkFront")
+    if img is not None:
+        dyn = img.get("data-a-dynamic-image")
+        if dyn:
+            try:
+                return list(json.loads(dyn).keys())[:20]
+            except ValueError:
+                pass
+        for attr in ("data-old-hires", "src"):
+            if img.get(attr):
+                return [img[attr]]
+    return []
+
+
+def _extract_bsr(soup: BeautifulSoup) -> List[Dict[str, Any]]:
+    """[{"rank": 1234, "category": "Kitchen & Dining"}, ...]"""
+    out: List[Dict[str, Any]] = []
+    for node in soup.find_all(string=re.compile(r"Best Sellers Rank", re.I)):
+        container = node.find_parent(["tr", "li"]) or node.parent
+        if container is None:
+            continue
+        txt = " ".join(container.get_text(" ", strip=True).split())
+        for rank, cat in re.findall(r"#([\d,]+)\s+in\s+([^#(]+)", txt):
+            out.append({"rank": int(rank.replace(",", "")), "category": cat.strip()})
+        if out:
+            break
+    return out
+
+
+def _extract_asin(url: str, soup: BeautifulSoup = None) -> Optional[str]:
+    m = re.search(r"/(?:dp|gp/product)/([A-Z0-9]{10})", url or "", re.IGNORECASE)
+    if m:
+        return m.group(1).upper()
+    if soup is not None:
+        for sel in ('input#ASIN', 'input[name="ASIN"]'):
+            el = soup.select_one(sel)
+            if el and el.get("value"):
+                return str(el["value"]).upper()
+    return None
 
 
 def _extract_asin(url: str, soup: BeautifulSoup = None) -> Optional[str]:
@@ -905,7 +1039,33 @@ _US_COOKIE_DOMAIN = ".amazon.com"
 
 FETCH_TIMEOUT = 30
 _SESSION_PROXY_KEY = "amazon_us_http_proxy"
+ZIP_MAX_TRIES = 2  # delivery-location resets per HTTP session
 _SHOPPING_PROMPT = "blocked_shopping_prompt"
+
+
+def _details_enabled() -> bool:
+    """Extra product fields (brand, rating, images ...) are off unless AMAZON_US_DETAILS=1."""
+    return (os.environ.get("AMAZON_US_DETAILS") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _check_zip(soup: BeautifulSoup, session_dict: Optional[dict]) -> Optional[str]:
+    """Read the delivery location shown on the page.
+
+    If it is not the US ZIP, forget that the ZIP was set so the next product on
+    this session sets it again (at most ZIP_MAX_TRIES times per session).
+    Returns the location text (for logs) or None when the page shows none.
+    """
+    el = soup.select_one("#glow-ingress-line2") if soup is not None else None
+    if el is None:
+        return None
+    label = " ".join(el.get_text(" ", strip=True).split())
+    if label and AMAZON_ZIP not in label and session_dict is not None:
+        tries = session_dict.get("amazon_http_zip_tries", 0)
+        logger.warning("Amazon US page shows delivery location %r, not %s", label[:60], AMAZON_ZIP)
+        if tries < ZIP_MAX_TRIES:
+            session_dict["amazon_http_zip_tries"] = tries + 1
+            session_dict.pop("amazon_http_zip_set", None)
+    return label
 
 
 def _us_shopping_url(url: str) -> bool:
@@ -1059,6 +1219,7 @@ class AmazonHTTP:
             save_debug_html(html, "amazon_us", url, "not_product_page")
             return ScrapeResult.fail("not_product_page", "Not a product page", html, "amazon_us", url)
 
+        _check_zip(soup, session_dict)
         oos = AmazonParser.oos_without_offer_result(soup)
         if oos is not None:
             return oos
@@ -1084,7 +1245,13 @@ class AmazonHTTP:
         if stock is None and price is not None:
             stock = 2
 
-        return ScrapeResult.ok(price=price, stock=stock, title=title)
+        meta = {}
+        if _details_enabled():
+            try:
+                meta["details"] = {**AmazonParser.extract_details(soup, html, url), "source": "http"}
+            except Exception as exc:  # extra fields must never fail a price scrape
+                logger.debug("Amazon US detail extraction failed: %s", exc)
+        return ScrapeResult.ok(price=price, stock=stock, title=title, **meta)
 
     @classmethod
     def scrape_with_retry(cls, url: str, session_dict: dict = None, *, first_allowed=False) -> ScrapeResult:
@@ -1859,6 +2026,7 @@ def close_amazon_us_session(session):
     AmazonDriver.quit_safe(driver)
     session.pop("amazon_us_location_set", None)
     session.pop("amazon_http_zip_set", None)
+    session.pop("amazon_http_zip_tries", None)
     session.pop(_SESSION_PROXY_KEY, None)
     http_sess = session.pop("amazon_http_session", None)
     if http_sess:

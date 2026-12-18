@@ -11,7 +11,9 @@ Configuration (precedence for URLs):
 
     AMAZON_US_DISABLE_PROXIES          — 1 to send Amazon from the VPS IP
     AMAZON_US_MIN_REQUEST_GAP_SEC      — per-proxy gap (default 2)
-    AMAZON_US_PROXY_BLOCK_COOLDOWN_SEC — cooldown after a block (default 300)
+    AMAZON_US_PROXY_BLOCK_COOLDOWN_SEC — cooldown after the first block (default 300);
+                                         repeat blocks double it
+    AMAZON_US_PROXY_MAX_COOLDOWN_SEC   — longest cooldown (default 7200)
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import re
 import threading
 from typing import Optional
 
+from .amazon_us_pool import ScoredProxyPool
 from .costco_au_proxies import (
     CostcoAuProxyPool,
     ProxyAssignment,
@@ -81,7 +84,7 @@ def get_pool() -> Optional[CostcoAuProxyPool]:
             urls = load_amazon_us_proxy_urls()
             if not urls:
                 return None
-            _POOL = CostcoAuProxyPool(
+            _POOL = ScoredProxyPool(
                 urls, min_gap_sec=max(0.0, _env_float("AMAZON_US_MIN_REQUEST_GAP_SEC", 2.0)), name="Amazon US",
             )
             logger.info(
