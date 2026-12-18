@@ -3,7 +3,7 @@ without a product title are saved for a look later."""
 import unittest
 from unittest import mock
 
-from scrapers.amazon_us_scraper import AmazonHTTP, AmazonScraper
+from scrapers.amazon_us_scraper import AmazonDriver, AmazonHTTP, AmazonScraper
 from scrapers.core import detect_block, should_retry_failure
 
 URL = "https://www.amazon.com/dp/B0DPNQ3GX5"
@@ -65,6 +65,66 @@ class ContinueShoppingPageTests(unittest.TestCase):
         self.assertTrue(result.error_code.startswith("blocked"))
         self.assertTrue(should_retry_failure(result.error_code))
         save.assert_not_called()
+
+
+class ContinueShoppingBrowserTests(unittest.TestCase):
+    def _browser(self, html=CONTINUE_SHOPPING_HTML):
+        driver = mock.Mock(current_url=URL, page_source=html)
+        button = mock.Mock(text="Continue shopping")
+        driver.find_elements.side_effect = [[], [button], [mock.Mock()]]
+        driver.execute_script.return_value = "https://www.amazon.com/"
+        button.click.side_effect = lambda: setattr(driver, "page_source", PRODUCT_HTML)
+        return driver, button
+
+    def test_both_prompts_click_once_and_read_the_product(self):
+        for html in (CONTINUE_SHOPPING_HTML, FULL_LAYOUT_CHECK_HTML):
+            with self.subTest(layout=html[:30]):
+                driver, button = self._browser(html)
+                self.assertEqual(AmazonDriver.us_navigation_html(driver, URL), PRODUCT_HTML)
+                button.click.assert_called_once()
+                driver.get.assert_not_called()
+
+    def test_normal_product_and_verification_pages_are_left_alone(self):
+        for html in (PRODUCT_HTML, CONTINUE_SHOPPING_HTML + "Robot Check",
+                     CONTINUE_SHOPPING_HTML + "Access denied", CONTINUE_SHOPPING_HTML + "captcha"):
+            driver, button = self._browser(html)
+            self.assertEqual(AmazonDriver.us_navigation_html(driver, URL), html)
+            button.click.assert_not_called()
+
+    def test_does_not_click_on_an_existing_product(self):
+        driver, button = self._browser()
+        driver.find_elements.side_effect = [[mock.Mock()]]
+        AmazonDriver.us_navigation_html(driver, URL)
+        button.click.assert_not_called()
+
+    def test_hidden_disabled_unrelated_or_external_buttons_are_skipped(self):
+        for case in ("hidden", "disabled", "different", "external", "offsite"):
+            with self.subTest(case=case):
+                driver, button = self._browser()
+                button.is_displayed.return_value = case != "hidden"
+                button.is_enabled.return_value = case != "disabled"
+                if case == "different":
+                    button.text = "Continue shopping elsewhere"
+                if case == "external":
+                    driver.execute_script.return_value = "https://example.org/"
+                if case == "offsite":
+                    driver.current_url = "https://www.amazon.com.example.org/"
+                self.assertEqual(AmazonDriver.us_navigation_html(driver, URL), CONTINUE_SHOPPING_HTML)
+                button.click.assert_not_called()
+
+    def test_wrong_product_is_not_used(self):
+        driver, button = self._browser()
+        driver.current_url = "https://www.amazon.com/dp/B000000002"
+        self.assertEqual(AmazonDriver.us_navigation_html(driver, URL), CONTINUE_SHOPPING_HTML)
+        button.click.assert_called_once()
+
+    def test_timeout_keeps_original_block_without_clicking_again(self):
+        from selenium.common.exceptions import TimeoutException
+
+        driver, button = self._browser()
+        with mock.patch("selenium.webdriver.support.ui.WebDriverWait.until", side_effect=TimeoutException):
+            self.assertEqual(AmazonDriver.us_navigation_html(driver, URL), CONTINUE_SHOPPING_HTML)
+        button.click.assert_called_once()
 
 
 class NotProductPageDebugTests(unittest.TestCase):

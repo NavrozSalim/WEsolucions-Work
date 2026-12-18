@@ -1256,7 +1256,7 @@ def _amazon_browser_html(url: str, marketplace: str, browser_state: dict) -> str
             if not loaded:
                 driver.get(url)
                 random_delay(2, 4)
-            html = AmazonDriver.read_us_product_html(driver) if is_us else driver.page_source or ''
+            html = AmazonDriver.read_us_product_html(driver, url) if is_us else driver.page_source or ''
         except Exception:
             logger.info('discovery amazon browser missed %s', url)
             return None

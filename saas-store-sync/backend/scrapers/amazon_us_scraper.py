@@ -22,6 +22,7 @@ import random
 import logging
 from datetime import date, datetime
 from typing import Dict, Any, Optional
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
@@ -29,7 +30,7 @@ from bs4 import BeautifulSoup
 
 from .stop_signal import raise_if_scrape_stopped
 from .core import (
-    ScrapeResult, detect_block, is_amazon_captcha_page, is_amazon_dog_page,
+    ScrapeResult, detect_block, is_amazon_captcha_page, is_amazon_dog_page, is_amazon_shopping_prompt,
     save_debug_html, random_delay, backoff_delay, parse_price_text, classify_failure, should_retry_failure,
     get_random_headers, USER_AGENTS, logger as _parent_logger,
 )
@@ -1196,10 +1197,56 @@ class AmazonDriver:
         return driver
 
     @staticmethod
-    def read_us_product_html(driver) -> str:
+    def us_navigation_html(driver, product_url: str) -> str:
+        """Click a standalone Continue shopping button once, before reading a US product."""
+        html = driver.page_source or ""
+        if not is_amazon_shopping_prompt(html):
+            return html
+
+        from selenium.common.exceptions import WebDriverException
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        def us_site(url):
+            parts = urlsplit(url)
+            return parts.scheme == "https" and parts.hostname in ("amazon.com", "www.amazon.com")
+
+        def product_loaded(browser):
+            raise_if_scrape_stopped()
+            return browser.find_elements(By.CSS_SELECTOR, "#productTitle, #title")
+
+        try:
+            if not us_site(driver.current_url) or product_loaded(driver):
+                return html
+            for button in driver.find_elements(By.CSS_SELECTOR, "button, input[type=submit], input[type=button]"):
+                if not button.is_displayed() or not button.is_enabled():
+                    continue
+                label = button.text or button.accessible_name or button.get_attribute("value") or ""
+                if " ".join(label.split()).casefold() != "continue shopping":
+                    continue
+                target = driver.execute_script(
+                    "const b = arguments[0]; return b.hasAttribute('formaction') ? b.formAction : b.form?.action;",
+                    button,
+                )
+                if target and not us_site(target):
+                    return html
+                button.click()
+                WebDriverWait(driver, 6).until(product_loaded)
+                landed = driver.current_url
+                expected = _extract_asin(product_url)
+                if not us_site(landed) or (expected and _extract_asin(landed) != expected):
+                    logger.warning("Continue shopping did not return to the requested Amazon US product")
+                    return html
+                return driver.page_source or html
+        except WebDriverException:
+            logger.info("Amazon US Continue shopping did not load a product")
+        return html
+
+    @staticmethod
+    def read_us_product_html(driver, product_url: str = "") -> str:
         """Expose the next viewport to lazy-loaded product sections, then restore the view."""
         raise_if_scrape_stopped()
-        html = driver.page_source or ""
+        html = AmazonDriver.us_navigation_html(driver, product_url) if product_url else driver.page_source or ""
         if detect_block(html)[0] or is_amazon_dog_page(html):
             return html
         try:
@@ -1308,7 +1355,9 @@ class AmazonScraper:
             AmazonDriver.set_zoom(driver, 0.5)
             random_delay(2, 4)
 
-            html = driver.page_source
+            html = AmazonDriver.us_navigation_html(driver, product_url)
+            if is_amazon_shopping_prompt(html):
+                return False
             if is_amazon_captcha_page(html):
                 cls.solve_captcha(driver)
                 random_delay(1, 2)
@@ -1385,7 +1434,10 @@ class AmazonScraper:
             driver.refresh()
             AmazonDriver.set_zoom(driver, 0.5)
             random_delay(2, 4)
-            if is_amazon_captcha_page(driver.page_source):
+            html = AmazonDriver.us_navigation_html(driver, product_url)
+            if is_amazon_shopping_prompt(html):
+                return False
+            if is_amazon_captcha_page(html):
                 cls.solve_captcha(driver)
 
             logger.info("ZIP set to %s", AMAZON_ZIP)
@@ -1525,7 +1577,7 @@ class AmazonScraper:
             random_delay(2, 4)
             AmazonDriver.set_zoom(driver, 0.6)
 
-            html = driver.page_source
+            html = AmazonDriver.us_navigation_html(driver, url)
 
             if is_amazon_captcha_page(html):
                 solved = cls.solve_captcha(driver)
@@ -1556,7 +1608,7 @@ class AmazonScraper:
                         continue
             time.sleep(1)
 
-            html = AmazonDriver.read_us_product_html(driver)
+            html = AmazonDriver.read_us_product_html(driver, url)
             blocked, reason = detect_block(html)
             if blocked:
                 return ScrapeResult.fail(f"blocked_{reason}", f"Blocked: {reason}", html, "amazon_us", url)
@@ -1672,7 +1724,7 @@ def _scrape_in_session(vendor_url: str, session: dict) -> dict:
         if not session.get("amazon_us_location_set") and AmazonScraper.set_zip_on_product_page(driver, vendor_url):
             session["amazon_us_location_set"] = True
             try:
-                html = AmazonDriver.read_us_product_html(driver)
+                html = AmazonDriver.read_us_product_html(driver, vendor_url)
                 soup = BeautifulSoup(html, "html.parser")
                 if not detect_block(html)[0] and AmazonParser.is_valid_product_page(soup):
                     oos = AmazonParser.oos_without_offer_result(soup)

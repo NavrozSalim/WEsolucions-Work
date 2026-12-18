@@ -151,12 +151,25 @@ _BLOCK_INDICATORS = [
     "enter the characters you see",
     "type the characters",
     "api-services-support@amazon.com",
-    # Amazon's soft check page: only a "Continue shopping" button, no title, no captcha words.
+]
+
+# These still count as blocks for HTTP. In Chrome a plain shopping prompt
+# can have a button, but a CAPTCHA or access denial must take precedence.
+_AMAZON_SHOPPING_PROMPTS = (
     "click the button below to continue shopping",
     # Dec 2026 variant inside the full Amazon layout:
     # 'To continue, please click the "Continue shopping" button below.' (curly quotes)
     "to continue, please click the",
-]
+)
+
+
+def is_amazon_shopping_prompt(html: str) -> bool:
+    lower = (html or "").lower()
+    return (
+        "continue shopping" in lower
+        and any(prompt in lower for prompt in _AMAZON_SHOPPING_PROMPTS)
+        and not any(marker in lower for marker in _BLOCK_INDICATORS)
+    )
 
 
 def detect_block(html: str) -> tuple:
@@ -172,6 +185,8 @@ def detect_block(html: str) -> tuple:
             if any(kw in indicator for kw in ("captcha", "robot check", "characters")):
                 return True, "captcha"
             return True, "blocked"
+    if any(prompt in lower for prompt in _AMAZON_SHOPPING_PROMPTS):
+        return True, "blocked"
     if len(html) < 500 and "<html" not in lower:
         return True, "truncated"
     return False, ""
