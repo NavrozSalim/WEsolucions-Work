@@ -899,6 +899,7 @@ _USD_COOKIES = {
     "i18n-prefs": "USD",
     "lc-main": "en_US",
 }
+_US_COOKIE_DOMAIN = ".amazon.com"
 
 FETCH_TIMEOUT = 30
 _SESSION_PROXY_KEY = "amazon_us_http_proxy"
@@ -948,7 +949,8 @@ class AmazonHTTP:
                 pass
         s = requests.Session()
         s.headers.update(get_random_headers("https://www.amazon.com/"))
-        s.cookies.update(_USD_COOKIES)
+        for name, value in _USD_COOKIES.items():
+            s.cookies.set(name, value, domain=_US_COOKIE_DOMAIN, path="/", secure=True)
         if assignment is not None:
             s.proxies = assignment.as_requests_proxy()
             logger.info("Amazon US HTTP session via proxy %s", assignment.label)
@@ -1177,6 +1179,49 @@ class AmazonDriver:
             chromedriver_path if chromedriver_path and os.path.isfile(chromedriver_path) else "auto",
         )
         return driver
+
+    @classmethod
+    def create_us(cls):
+        """Set preferences before the first navigation. Chrome keeps site cookies for this session."""
+        driver = cls.create()
+        try:
+            driver.execute_cdp_cmd("Network.setCookies", {
+                "cookies": [
+                    {"name": name, "value": value, "domain": _US_COOKIE_DOMAIN, "path": "/", "secure": True}
+                    for name, value in _USD_COOKIES.items()
+                ],
+            })
+        except Exception:
+            logger.warning("Could not initialize Amazon US browser preferences")
+        return driver
+
+    @staticmethod
+    def read_us_product_html(driver) -> str:
+        """Expose the next viewport to lazy-loaded product sections, then restore the view."""
+        raise_if_scrape_stopped()
+        html = driver.page_source or ""
+        if detect_block(html)[0] or is_amazon_dog_page(html):
+            return html
+        try:
+            start = driver.execute_script("""
+                if (!document.querySelector('#productTitle, #title')) return null;
+                const y = window.scrollY;
+                const bottom = document.scrollingElement.scrollHeight - window.innerHeight;
+                if (bottom <= y) return null;
+                window.scrollTo({top: Math.min(y + window.innerHeight, bottom), behavior: 'instant'});
+                return y;
+            """)
+            if start is None:
+                return html
+            try:
+                time.sleep(0.4)
+                raise_if_scrape_stopped()
+            finally:
+                driver.execute_script("window.scrollTo({top: arguments[0], behavior: 'instant'});", start)
+            return driver.page_source or html
+        except Exception as exc:
+            logger.debug("Could not scroll Amazon US product page: %s", exc)
+            return html
 
     @staticmethod
     def quit_safe(driver):
@@ -1511,7 +1556,10 @@ class AmazonScraper:
                         continue
             time.sleep(1)
 
-            html = driver.page_source
+            html = AmazonDriver.read_us_product_html(driver)
+            blocked, reason = detect_block(html)
+            if blocked:
+                return ScrapeResult.fail(f"blocked_{reason}", f"Blocked: {reason}", html, "amazon_us", url)
             try:
                 soup = BeautifulSoup(html, "lxml")
             except Exception:
@@ -1571,9 +1619,17 @@ def scrape_amazon_us(vendor_url: str, region: str, session: dict = None) -> dict
     Strategy: try fast HTTP scrape first; fall back to Selenium if blocked or
     price not found (Amazon sometimes requires JS for pricing).
     """
-    if session is None:
-        session = {}
+    if session is not None:
+        return _scrape_in_session(vendor_url, session)
+    # A single-product call has no owner to close the temporary cookie jars.
+    session = {}
+    try:
+        return _scrape_in_session(vendor_url, session)
+    finally:
+        close_amazon_us_session(session)
 
+
+def _scrape_in_session(vendor_url: str, session: dict) -> dict:
     # --- Primary: HTTP ---
     http_result = AmazonHTTP.scrape_with_retry(vendor_url, session)
     if http_result.success:
@@ -1607,25 +1663,18 @@ def scrape_amazon_us(vendor_url: str, region: str, session: dict = None) -> dict
     if not use_selenium:
         return http_result.to_legacy()
 
-    driver = None
-    created_driver = False
     try:
-        if session.get("amazon_us_driver"):
-            driver = session["amazon_us_driver"]
-        else:
-            driver = AmazonDriver.create()
-            created_driver = True
+        driver = session.get("amazon_us_driver")
+        if driver is None:
+            driver = AmazonDriver.create_us()
             session["amazon_us_driver"] = driver
 
-        zip_set = session.get("amazon_us_location_set", False)
-        if not zip_set:
-            success = AmazonScraper.set_zip_on_product_page(driver, vendor_url)
-            if success:
-                session["amazon_us_location_set"] = True
+        if not session.get("amazon_us_location_set") and AmazonScraper.set_zip_on_product_page(driver, vendor_url):
+            session["amazon_us_location_set"] = True
             try:
-                html = driver.page_source
+                html = AmazonDriver.read_us_product_html(driver)
                 soup = BeautifulSoup(html, "html.parser")
-                if AmazonParser.is_valid_product_page(soup):
+                if not detect_block(html)[0] and AmazonParser.is_valid_product_page(soup):
                     oos = AmazonParser.oos_without_offer_result(soup)
                     if oos is not None:
                         return oos.to_legacy()
@@ -1655,18 +1704,16 @@ def scrape_amazon_us(vendor_url: str, region: str, session: dict = None) -> dict
         logger.exception("Selenium fallback exception for %s: %s", vendor_url, exc)
         return http_result.to_legacy()
 
-    finally:
-        if created_driver and driver and not session.get("amazon_us_driver"):
-            AmazonDriver.quit_safe(driver)
-
 
 def close_amazon_us_session(session):
-    """Close and cleanup Amazon US driver if present in session."""
+    """Release the session's Chrome profile and HTTP cookies."""
     if session is None:
         return
     driver = session.pop("amazon_us_driver", None)
     AmazonDriver.quit_safe(driver)
     session.pop("amazon_us_location_set", None)
+    session.pop("amazon_http_zip_set", None)
+    session.pop(_SESSION_PROXY_KEY, None)
     http_sess = session.pop("amazon_http_session", None)
     if http_sess:
         try:

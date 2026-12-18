@@ -1231,10 +1231,11 @@ def _amazon_browser_html(url: str, marketplace: str, browser_state: dict) -> str
             from scrapers.core import random_delay
         except Exception:
             return None
+        is_us = marketplace == 'amazon_us'
         driver = browser_state.get('amazon_driver')
         if driver is None:
             try:
-                driver = AmazonDriver.create()
+                driver = AmazonDriver.create_us() if is_us else AmazonDriver.create()
             except Exception:
                 logger.warning('discovery amazon browser did not start', exc_info=True)
                 return None
@@ -1246,16 +1247,16 @@ def _amazon_browser_html(url: str, marketplace: str, browser_state: dict) -> str
                     _ensure_au_location(driver, browser_state)
                 except Exception:
                     logger.warning('discovery amazon au location was not set')
-            elif not browser_state.get('amazon_us_location_set'):
-                try:
-                    AmazonScraper.set_zip_on_product_page(driver, url)
-                    browser_state['amazon_us_location_set'] = True
-                except Exception:
-                    logger.warning('discovery amazon us zip was not set in the browser')
         try:
-            driver.get(url)
-            random_delay(2, 4)
-            html = driver.page_source or ''
+            # ZIP setup already navigates to this product. Reuse that page and its cookies.
+            loaded = False
+            if is_us and 'amazon_us_location_set' not in browser_state:
+                loaded = AmazonScraper.set_zip_on_product_page(driver, url)
+                browser_state['amazon_us_location_set'] = loaded
+            if not loaded:
+                driver.get(url)
+                random_delay(2, 4)
+            html = AmazonDriver.read_us_product_html(driver) if is_us else driver.page_source or ''
         except Exception:
             logger.info('discovery amazon browser missed %s', url)
             return None
