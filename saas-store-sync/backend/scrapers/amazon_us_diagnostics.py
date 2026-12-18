@@ -105,10 +105,16 @@ def describe_page(html: str, final_url: str = "", status: int | None = None, req
     if not shopping_url:
         why_not_prompt.append(f"final url is not an ordinary amazon.com page (host={final_host or '-'}, flags={odd_path or '-'})")
 
+    # A button whose form posts to a captcha/validation endpoint is the bot check itself.
+    check_form = [b["form_action_path"] for b in buttons
+                  if any(k in b["form_action_path"].lower() for k in ("captcha", "validate", "errors_page"))]
+    if check_form:
+        why_not_prompt.append(f"button posts to a verification endpoint ({check_form[0]})")
+
     blocked, reason = detect_block(html)
     if product_title:
         verdict = "product_page"
-    elif human or any(w in in_text for w in ("captcha", "recaptcha", "robot check", "enter the characters you see",
+    elif check_form or human or any(w in in_text for w in ("captcha", "recaptcha", "robot check", "enter the characters you see",
                                               "type the characters", "verify you are human")):
         verdict = "human_verification"
     elif prompts and buttons:

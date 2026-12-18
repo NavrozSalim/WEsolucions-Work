@@ -47,6 +47,19 @@ class WhyBlockedTests(unittest.TestCase):
         self.assertFalse(d["is_shopping_prompt"])
         self.assertTrue(any("human-verification" in w for w in d["why_not_shopping_prompt"]))
 
+    def test_button_posting_to_validate_captcha_is_a_bot_check(self):
+        """The real page seen on the US server: 3.7 KB, a comment about automated access,
+        and a Continue shopping button that posts to validateCaptcha."""
+        html = ("<html><head><title>Amazon.com</title></head><body><!-- To discuss automated access to "
+                "Amazon data please contact api-services-support@amazon.com. -->"
+                f'<form method="get" action="/errors_page/validateCaptcha"><p>{PROMPT}</p>'
+                "<button>Continue shopping</button></form></body></html>")
+        d = diag.describe_page(html, URL, 200, URL)
+        self.assertEqual(d["verdict"], "human_verification")
+        self.assertFalse(d["is_shopping_prompt"])
+        self.assertEqual(detect_block(html), (True, "captcha"))
+        self.assertTrue(any("verification endpoint" in w for w in d["why_not_shopping_prompt"]))
+
     def test_disabled_button_is_reported(self):
         body = f'<p>{PROMPT}</p><button disabled>Continue shopping</button>'
         d = diag.describe_page(_page(body), URL, 200, URL)
