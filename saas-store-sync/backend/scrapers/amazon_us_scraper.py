@@ -34,6 +34,7 @@ from .core import (
     get_random_headers, USER_AGENTS, logger as _parent_logger,
 )
 from .amazon_us_rules import AmazonUSBusinessRules
+from . import amazon_us_breaker
 
 logger = logging.getLogger("scrapers.amazon_us")
 
@@ -908,6 +909,19 @@ def _selenium_with_proxies(var: str) -> bool:
     return (os.environ.get(var) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _paused_result(url: str) -> Optional[ScrapeResult]:
+    """The Amazon US pause switch is on: answer at once, send nothing to Amazon."""
+    allowed, until = amazon_us_breaker.check()
+    if allowed:
+        return None
+    logger.debug("Amazon US paused; skipping %s", url[:80])
+    return ScrapeResult(
+        success=False,
+        error_code=amazon_us_breaker.PAUSED_CODE,
+        error_message=amazon_us_breaker.paused_message(until),
+    )
+
+
 class AmazonHTTP:
     """Fast requests-based Amazon scraper. No browser needed."""
 
@@ -1061,12 +1075,16 @@ class AmazonHTTP:
         rotated = False
         for attempt in range(RETRY_LIMIT):
             raise_if_scrape_stopped()
+            paused = _paused_result(url)
+            if paused is not None:
+                return paused
             if attempt > 0 and not rotated:
                 backoff_delay(attempt, base=2.0, jitter=1.5)
                 logger.info("HTTP retry %d/%d for %s", attempt + 1, RETRY_LIMIT, url)
             rotated = False
 
             result = cls.fetch(url, session_dict)
+            amazon_us_breaker.record(result.error_code, success=result.success)
             assignment = (session_dict or {}).get(_SESSION_PROXY_KEY)
             if result.success:
                 mark_success(assignment)
@@ -1561,6 +1579,8 @@ def scrape_amazon_us(vendor_url: str, region: str, session: dict = None) -> dict
     if http_result.success:
         logger.info("HTTP scrape OK for %s (price=%s)", vendor_url[:60], http_result.price)
         return http_result.to_legacy()
+    if http_result.error_code == amazon_us_breaker.PAUSED_CODE:
+        return http_result.to_legacy()  # paused: no browser either
 
     from .amazon_us_proxies import proxies_configured
 

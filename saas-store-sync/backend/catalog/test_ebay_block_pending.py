@@ -1,4 +1,4 @@
-"""A listing eBay's bot wall refused stays Pending and untouched (US and AU)."""
+"""A listing eBay's or Amazon's bot check refused stays Pending and untouched (US and AU)."""
 import time
 from decimal import Decimal
 from unittest.mock import patch
@@ -97,9 +97,35 @@ class EbayBlockLeavesListingPendingTests(TestCase):
         self.assertEqual(pm.store_stock, 0)
 
     @patch('scrapers.get_price_and_stock')
-    def test_amazon_block_is_unchanged(self, mock_price):
+    def test_blocked_amazon_listing_stays_pending_untouched(self, mock_price):
+        """Amazon's block page / captcha means "page not seen": same as eBay, keep price and stock."""
         pm = self._mapping('A1', self.amazon, 'https://www.amazon.com/dp/B000000001')
         mock_price.return_value = {'price': None, 'inventory': None, 'title': None, 'error_code': 'blocked_captcha'}
+        self._run()
+        pm.refresh_from_db()
+        self.assertEqual(pm.sync_status, 'pending')
+        self.assertEqual(pm.store_price, Decimal('25.00'))
+        self.assertEqual(pm.store_stock, 4)
+        self.assertEqual(pm.failed_sync_count, 1)
+
+    @patch('scrapers.get_price_and_stock')
+    def test_amazon_pause_does_not_use_up_the_retries(self, mock_price):
+        pm = self._mapping('A2', self.amazon, 'https://www.amazon.com/dp/B000000002')
+        mock_price.return_value = {
+            'price': None, 'inventory': None, 'title': None,
+            'error_code': 'blocked_paused', 'error_message': 'Amazon US scraping paused',
+        }
+        for _ in range(BLOCK_RETRY_LIMIT + 1):
+            self._run()
+        pm.refresh_from_db()
+        self.assertEqual(pm.sync_status, 'pending')
+        self.assertEqual(pm.store_stock, 4)
+        self.assertEqual(pm.failed_sync_count or 0, 0)
+
+    @patch('scrapers.get_price_and_stock')
+    def test_amazon_page_without_price_still_falls_back(self, mock_price):
+        pm = self._mapping('A3', self.amazon, 'https://www.amazon.com/dp/B000000003')
+        mock_price.return_value = {'price': None, 'inventory': None, 'title': None, 'error_code': 'no_price'}
         self._run()
         pm.refresh_from_db()
         self.assertNotEqual(pm.sync_status, 'pending')

@@ -1,4 +1,7 @@
-"""Shared scrape-failure handling: zero local stock and push 0 to marketplace."""
+"""Shared scrape-failure handling: zero local stock and push 0 to marketplace.
+
+A page the vendor refused (bot check) is not a missing product: those listings
+keep price and stock and stay Pending (see ``is_vendor_block``)."""
 from __future__ import annotations
 
 import logging
@@ -12,19 +15,32 @@ FALLBACK_LISTING_PRICE = Decimal('489.99')
 # codes mean "the page was not seen", not "the product is gone", so the listing
 # keeps its price and stock and stays Pending for the next pass.
 VENDOR_BLOCK_CODES = frozenset({'blocked', 'challenge', 'captcha'})
+# Amazon's scrapers name the refusal more precisely (blocked_blocked,
+# blocked_captcha, captcha_unsolved, dog_page, ...). Same meaning: page not seen.
+AMAZON_BLOCK_PREFIXES = ('blocked', 'captcha', 'challenge', 'dog_page')
+# Our own Amazon US pause (scrapers/amazon_us_breaker.py): no request was sent.
+PAUSED_CODE = 'blocked_paused'
 # Blocked tries in a row before the listing fails the usual way.
 BLOCK_RETRY_LIMIT = 3
 
 
+def _vendor_is_amazon(vendor) -> bool:
+    code = (getattr(vendor, 'code', None) or '').lower()
+    name = (getattr(vendor, 'name', None) or '').lower()
+    return 'amazon' in code or 'amazon' in name
+
+
 def is_vendor_block(product, result) -> bool:
-    """True when an eBay scrape was refused by the bot wall (US or AU)."""
+    """True when an eBay or Amazon scrape was refused by the site's bot check (US or AU)."""
     from catalog.marketplace_catalog import vendor_is_ebay
 
     if not isinstance(result, dict) or result.get('price') is not None:
         return False
-    if (result.get('error_code') or '') not in VENDOR_BLOCK_CODES:
-        return False
-    return vendor_is_ebay(getattr(product, 'vendor', None))
+    code = (result.get('error_code') or '').lower()
+    vendor = getattr(product, 'vendor', None)
+    if code in VENDOR_BLOCK_CODES and vendor_is_ebay(vendor):
+        return True
+    return bool(code) and code.startswith(AMAZON_BLOCK_PREFIXES) and _vendor_is_amazon(vendor)
 
 
 def leave_pending_after_block(pm, code: str, message: str = '') -> bool:
@@ -38,6 +54,11 @@ def leave_pending_after_block(pm, code: str, message: str = '') -> bool:
         # Our own throttle (every proxy resting or in use), not the vendor
         # refusing: it does not count toward the limit.
         pm.scrape_error = 'proxy_exhausted: every proxy was resting or in use, will retry'
+        pm.save(update_fields=['scrape_error'])
+        return True
+    if (code or '').strip().lower() == PAUSED_CODE:
+        # Our own pause, not the vendor refusing this listing: does not count either.
+        pm.scrape_error = f'{PAUSED_CODE}: {str(message or "Amazon US scraping paused")[:200]}'[:512]
         pm.save(update_fields=['scrape_error'])
         return True
     tries = (pm.failed_sync_count or 0) + 1
