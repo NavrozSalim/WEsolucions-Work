@@ -36,6 +36,7 @@ from .core import (
 )
 from .amazon_us_rules import AmazonUSBusinessRules
 from . import amazon_us_breaker
+from . import amazon_us_diagnostics
 
 logger = logging.getLogger("scrapers.amazon_us")
 
@@ -1043,7 +1044,9 @@ class AmazonHTTP:
         blocked, reason = detect_block(html)
         if blocked:
             if reason == "blocked" and is_amazon_shopping_prompt(html) and _us_shopping_url(resp.url):
+                amazon_us_diagnostics.log_classification(html, resp.url, resp.status_code, url, _SHOPPING_PROMPT)
                 return ScrapeResult.fail(_SHOPPING_PROMPT, "Continue shopping prompt", html, "amazon_us", url)
+            amazon_us_diagnostics.log_classification(html, resp.url, resp.status_code, url, f"blocked_{reason}")
             return ScrapeResult.fail(f"blocked_{reason}", f"Blocked: {reason}", html, "amazon_us", url)
 
         try:
@@ -1052,6 +1055,7 @@ class AmazonHTTP:
             soup = BeautifulSoup(html, "html.parser")
 
         if not AmazonParser.is_valid_product_page(soup):
+            amazon_us_diagnostics.log_classification(html, resp.url, resp.status_code, url, "not_product_page")
             save_debug_html(html, "amazon_us", url, "not_product_page")
             return ScrapeResult.fail("not_product_page", "Not a product page", html, "amazon_us", url)
 

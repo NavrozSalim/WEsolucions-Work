@@ -163,16 +163,19 @@ _AMAZON_SHOPPING_PROMPTS = (
 )
 
 
+_HUMAN_VERIFICATION_MARKERS = (
+    "i am human", "check the box to continue", "verify you're human",
+    "i'm not a robot", "verify that you are human",
+)
+
+
 def is_amazon_shopping_prompt(html: str) -> bool:
     lower = (html or "").lower()
     return (
         "continue shopping" in lower
         and any(prompt in lower for prompt in _AMAZON_SHOPPING_PROMPTS)
         and not any(marker in lower for marker in _BLOCK_INDICATORS)
-        and not any(marker in lower for marker in (
-            "i am human", "check the box to continue", "verify you're human",
-            "i'm not a robot", "verify that you are human",
-        ))
+        and not any(marker in lower for marker in _HUMAN_VERIFICATION_MARKERS)
     )
 
 
