@@ -192,12 +192,15 @@ def _money(cents) -> str:
     return f'{Decimal(cents) / 100:.2f}'
 
 
-def write_order_file(order, marketplace: str, path: Path, skus: list | None = None) -> None:
+def write_order_file(order, marketplace: str, path: Path, skus: list | None = None, *,
+                     only: set | None = None, force_skus: bool = False) -> None:
     """The one order, in the marketplace's export layout the order bot reads.
 
     ``skus`` are the SKUs the purchase check matched, line by line. They fill a line whose saved
     SKU is blank (Lasoo orders fetched before the nested ``item.variantSKU`` was read), so the
-    order file and the mapping file name the same SKU.
+    order file and the mapping file name the same SKU. ``force_skus`` writes them over the saved
+    SKU too, and ``only`` (line positions) leaves the other lines out: used when the laptop only reads
+    the product pages the scraper could not.
     """
     raw = order.raw_response_json if isinstance(order.raw_response_json, dict) else {}
     cust = raw.get('customer') if isinstance(raw.get('customer'), dict) else None
@@ -210,7 +213,9 @@ def write_order_file(order, marketplace: str, path: Path, skus: list | None = No
     cust, addr = edited_contact(cust, addr, order.edits_json)  # the user's Sheet edits win
     items = []
     for i, it in enumerate(it for it in (order.line_items_json or []) if isinstance(it, dict)):
-        if not (it.get('sku') or '').strip() and skus and i < len(skus) and skus[i]:
+        if only is not None and i not in only:
+            continue
+        if skus and i < len(skus) and skus[i] and (force_skus or not (it.get('sku') or '').strip()):
             it = {**it, 'sku': skus[i]}
         items.append(it)
     wb = openpyxl.Workbook()
@@ -361,6 +366,164 @@ def start_purchase(order, user, *, force=False):
         ])
     logger.info('Auto purchase queued: order %s run %s account %s', order.id, run.id, account.name)
     return run
+
+
+# --------------------------------------------------------------------------- Read product pages (scraper fallback)
+
+READ_PENDING_MINUTES = 30   # no laptop took the job
+READ_SILENT_MINUTES = 15    # the laptop took it, then stopped reporting
+READ_NOTE = 'The order laptop did not report the page'
+
+
+def active_product_read(order_id):
+    from stores.auto_order_bot import ACTIVE
+    from stores.models import AutoOrderRun
+
+    return AutoOrderRun.objects.filter(
+        kind=AutoOrderRun.Kind.READ_PRODUCT, marketplace_order_id=order_id, status__in=ACTIVE,
+    ).order_by('-started_at').first()
+
+
+def write_read_mapping_file(lines: list, vendor: str, path: Path) -> None:
+    """SKU | Vendor | Vendor URL | Vendor SKU for the pages to read (no Max Price: nothing is bought)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(['SKU', 'Vendor', 'Vendor URL', 'Vendor SKU'])
+    for ln in lines:
+        ws.append([ln['sku'], vendor, ln['vendor_url'], ln.get('vendor_id') or ''])
+    wb.save(path)
+
+
+def start_product_read(order, lines: list, failed: list):
+    """The scraper could not read ``lines[i]`` for i in ``failed``: queue the order laptop to open those pages.
+
+    The laptop opens each product in the purchase account's Chrome (the customer's postcode set, the variant
+    picked) and reports price and stock; nothing is bought. Returns the run, or None when it cannot be queued
+    (no order laptop online, laptop runner off, no purchase account for the vendor, lines of several vendors,
+    or a marketplace the bot has no order layout for): the caller then keeps the scraper's own result.
+    """
+    from stores.auto_order_bot import ACTIVE, laptop_online
+    from stores.models import AutoOrderRun
+
+    store = order.store
+    if not store.is_auto_purchase or _bot().runner_mode() == 'local' or not store.user_id:
+        return None
+    try:
+        marketplace = purchase_marketplace_or_error(store)
+    except AutoPurchaseError:
+        return None
+    if not laptop_online(store.user):
+        return None
+    wanted = [lines[i] for i in failed]
+    if any(not ln.get('vendor_url') or not ln.get('sku') for ln in wanted):
+        return None
+    vendors = {ln.get('auto_buy_vendor') or store.auto_buy_vendor for ln in wanted}
+    if len(vendors) != 1 or not next(iter(vendors)):
+        return None
+    account = purchase_account_for(store, next(iter(vendors)))
+    if account is None:
+        return None
+    spec = {'vendor': account.vendor, 'marketplace': marketplace, 'indices': list(failed),
+            'skus': [ln.get('sku') for ln in lines],
+            'lines': [{'sku': ln['sku'], 'vendor_url': ln['vendor_url'], 'vendor_id': ln.get('vendor_id') or ''}
+                      for ln in wanted]}
+    with transaction.atomic():
+        AutoOrderRun.objects.filter(
+            kind=AutoOrderRun.Kind.READ_PRODUCT, marketplace_order_id=order.id, status__in=ACTIVE,
+        ).update(status=AutoOrderRun.Status.CANCELLED, finished_at=timezone.now())  # an older, superseded read
+        # Made on a scraper worker, but the laptop downloads its files from the web server: only the job is
+        # saved here; the files are written by the web server when the laptop asks (ensure_read_files).
+        run = AutoOrderRun.objects.create(
+            store=store, user=store.user, kind=AutoOrderRun.Kind.READ_PRODUCT, marketplace=marketplace,
+            account_name=account.name, vendor=account.vendor, place=False, marketplace_order_id=order.id,
+            status=AutoOrderRun.Status.PENDING, command=json.dumps({'read_products': spec}),
+        )
+        run.run_dir = str(_bot().store_dir(store) / 'runs' / str(run.id))
+        run.save(update_fields=['run_dir'])
+    return run
+
+
+def ensure_read_files(run) -> Path:
+    """Write a read job's orders / mapping / accounts files in its run folder (web server side); returns it."""
+    from .models import MarketplaceOrder
+
+    spec = (json.loads(run.command or '{}') or {}).get('read_products') or {}
+    run_dir = Path(run.run_dir)
+    (run_dir / 'output').mkdir(parents=True, exist_ok=True)
+    order = MarketplaceOrder.objects.select_related('store__marketplace').get(id=run.marketplace_order_id)
+    write_order_file(order, spec['marketplace'], run_dir / 'orders.xlsx', skus=spec.get('skus'),
+                     only=set(spec.get('indices') or []), force_skus=True)
+    write_read_mapping_file(spec['lines'], spec['vendor'], run_dir / 'mapping.xlsx')
+    _bot().write_accounts_file(run.store.user, run_dir / 'accounts.json')
+    return run_dir
+
+
+def apply_read_result(run) -> None:
+    """Laptop finished reading the pages: decide the order from what it saw (or say it could not read them)."""
+    from stores.models import AutoOrderRun
+
+    _finish_read(run, '' if run.status == AutoOrderRun.Status.FINISHED else f'the laptop job {run.status}')
+
+
+def mark_stale_read(run, why: str = '') -> None:
+    """A read job nobody took or that stopped reporting: the order is decided without the laptop's reading."""
+    _finish_read(run, why or f'{READ_NOTE} in time')
+
+
+def _finish_read(run, why: str) -> None:
+    from .auto_purchase_check import apply_laptop_readings
+    from .models import PURCHASE_LOCKED, MarketplaceOrder, OrderPurchaseCheck, PurchaseCheckStatus
+
+    order = MarketplaceOrder.objects.filter(id=run.marketplace_order_id).first()
+    check = OrderPurchaseCheck.objects.filter(order=order).first() if order else None
+    if check is None:
+        return
+    with transaction.atomic():
+        check = OrderPurchaseCheck.objects.select_for_update().get(pk=check.pk)
+        # A newer check (Recheck) or a purchase has taken over: this reading is out of date.
+        if (check.status != PurchaseCheckStatus.CHECKING or check.purchase_status in PURCHASE_LOCKED
+                or (check.requested_at and check.requested_at > run.started_at)):
+            return
+        invoice = (order.invoice_number or '').strip()
+        rows = [r for r in (run.done_rows or []) + (run.remaining_rows or [])
+                if str(r.get('order_id') or '').strip() == invoice]
+        if not rows and not why:
+            tail = ' / '.join((run.stdout or '').strip().splitlines()[-2:])
+            why = 'the laptop sent no result' + (f' ({tail[:200]})' if tail else '')
+        apply_laptop_readings(order, check, rows, why)
+    logger.info('Laptop product read applied: order %s run %s -> %s', order.id, run.id, check.status)
+
+
+def clear_stuck_read_jobs(now=None) -> int:
+    """End read jobs no laptop took (READ_PENDING_MINUTES) or that went silent (READ_SILENT_MINUTES).
+
+    Their orders are then decided on what the scraper saw, so no order waits in Checking for ever.
+    """
+    from datetime import timedelta as td
+
+    from stores.models import AutoOrderRun
+
+    now = now or timezone.now()
+    ended = 0
+    for run in AutoOrderRun.objects.filter(
+        kind=AutoOrderRun.Kind.READ_PRODUCT, status__in=[AutoOrderRun.Status.PENDING, AutoOrderRun.Status.RUNNING],
+    ):
+        if run.status == AutoOrderRun.Status.PENDING:
+            stale = run.started_at < now - td(minutes=READ_PENDING_MINUTES)
+            why = f'no order laptop took the job in {READ_PENDING_MINUTES} minutes'
+        else:
+            last = run.last_seen_at or run.claimed_at or run.started_at
+            stale = last < now - td(minutes=READ_SILENT_MINUTES)
+            why = 'the order laptop stopped reporting'
+        if not stale:
+            continue
+        run.status = AutoOrderRun.Status.FAILED
+        run.finished_at = now
+        run.stdout = ((run.stdout or '') + f'\nEnded: {why}.').strip()
+        run.save(update_fields=['status', 'finished_at', 'stdout'])
+        mark_stale_read(run, why)
+        ended += 1
+    return ended
 
 
 def order_vendor(store, check) -> str:

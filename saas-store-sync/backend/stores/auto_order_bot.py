@@ -138,6 +138,10 @@ def finish_run(run: AutoOrderRun, exit_code: int | None, stdout: str) -> None:
         from listings.auto_purchase_jobs import apply_lookup_result
 
         apply_lookup_result(run)
+    elif run.kind == AutoOrderRun.Kind.READ_PRODUCT:
+        from listings.auto_purchase_jobs import apply_read_result
+
+        apply_read_result(run)
     elif run.kind == AutoOrderRun.Kind.TRACKING:
         from listings.order_tracking import apply_tracking_result
 
@@ -318,6 +322,10 @@ def expire_stale(runs) -> None:
             from listings.auto_purchase_jobs import mark_stale_purchase
 
             mark_stale_purchase(r)
+        elif r.kind == AutoOrderRun.Kind.READ_PRODUCT:
+            from listings.auto_purchase_jobs import mark_stale_read
+
+            mark_stale_read(r)
         elif r.kind == AutoOrderRun.Kind.TRACKING:
             from listings.order_tracking import mark_stale_tracking
 

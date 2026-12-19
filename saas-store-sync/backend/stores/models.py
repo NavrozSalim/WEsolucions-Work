@@ -552,6 +552,7 @@ class AutoOrderRun(models.Model):
         LOOKUP_ORDER = 'lookup_order', 'Find vendor order number'
         TRACKING = 'tracking', 'Get tracking numbers'
         UPLOAD_TRACKING = 'upload_tracking', 'Upload tracking to the marketplace'
+        READ_PRODUCT = 'read_product', 'Read product pages (scraper fallback)'
 
     kind = models.CharField(
         max_length=20, choices=Kind.choices, default=Kind.RUN, db_index=True,

@@ -26,6 +26,7 @@ const SHIPPING_SOURCE = {
     included: 'in price',
     feed: 'feed price',
     none: 'none shown',
+    laptop: 'checked at checkout',
 };
 
 /** "Thu, 3 Dec 2026" from the bot's ISO delivery date. */
@@ -504,6 +505,7 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                                             <td data-label="Vendor price" className="px-2.5 py-2 text-right tabular-nums">
                                                 {money(ln.vendor_price_cents)}
                                                 {ln.price_source === 'feed' && <span className="block text-xs text-slate-500 dark:text-slate-400">feed</span>}
+                                                {ln.price_source === 'laptop' && <span className="block text-xs text-slate-500 dark:text-slate-400">read on the order laptop</span>}
                                             </td>
                                             <td data-label="Stock" className="px-2.5 py-2 text-right tabular-nums">{ln.vendor_stock ?? '—'}</td>
                                             <td data-label="Cost" className="px-2.5 py-2 text-right tabular-nums">{money(ln.cost_cents)}</td>

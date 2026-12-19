@@ -141,6 +141,14 @@ class JobFileView(_Base):
         if run is None or kind not in KIND_FILES:
             return _not_found()
         name = KIND_FILES[kind]
+        if run.kind == AutoOrderRun.Kind.READ_PRODUCT and run.run_dir:
+            from listings.auto_purchase_jobs import ensure_read_files
+
+            try:
+                ensure_read_files(run)  # made by a scraper worker: its files are written here on first request
+            except Exception:
+                logger.exception('could not write the read-product files for run %s', run.id)
+                return _not_found()
         # Purchase jobs carry their own one-order files; file runs use the store's saved uploads.
         own = Path(run.run_dir) / name if run.run_dir else None
         path = own if kind == 'accounts' or (own is not None and own.exists()) else bot.current_path(run.store, kind)

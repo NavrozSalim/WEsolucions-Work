@@ -429,6 +429,9 @@ def clear_stuck_tracking_jobs():
     """Every 5 minutes: end Tracking Bot jobs the laptop stopped reporting on (their orders are checked again)."""
     from stores.auto_order_bot import clear_stuck_tracking_jobs as clear
 
+    from .auto_purchase_jobs import clear_stuck_read_jobs
+
+    clear_stuck_read_jobs()  # product-page reads no laptop took: their orders are decided without them
     return clear()
 
 

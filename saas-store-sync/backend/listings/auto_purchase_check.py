@@ -33,6 +33,15 @@ answer about the order, so it is tried again instead of blocking the order:
     (default 6) more times. Only after the last round does the order show
     "Scrape failed" (the user can still click Recheck).
 A page that loaded but has no price or no item (not found) is never retried.
+
+Laptop fallback: when the scraper still cannot read a line's page after those tries, and an order
+laptop is online, the check does not wait for the later rounds. It keeps what the scraper did read, stays
+"Checking", and queues a ``read_product`` job: the order bot opens just those product pages in the
+purchase account's Chrome (customer's postcode, variant) and reports price and stock, buying nothing
+(``auto_purchase_jobs.start_product_read``). The result is then decided by the same rules
+(``apply_laptop_readings``). Delivery is not read from the page; the bot compares the checkout total with
+the profit limit before it pays. With no laptop online, or AUTO_PURCHASE_LAPTOP_FALLBACK=0, the retry
+rounds above run as before. A job no laptop takes in 30 minutes is ended and the order shows "Scrape failed".
 """
 from __future__ import annotations
 
@@ -499,15 +508,33 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
         return line
 
     got = _vendor_price_stock(product, url, store, session, auto_buy=entry[0], postcode=postcode)
+    apply_reading(line, got, entry[0], session)
+    return line
+
+
+def apply_reading(line: dict, got: dict, auto_buy: str, session: dict | None = None) -> dict:
+    """Put a vendor reading (price, stock, delivery) on a check line and set the line's result.
+
+    ``got`` comes from the scraper (``source`` 'live' / 'feed') or from the order laptop ('laptop'):
+    the laptop opens the page in the purchase account's Chrome when the scraper could not.
+    """
+    qty, postcode, url = int(line.get('quantity') or 1), line.get('postcode') or '', line.get('vendor_url') or ''
     price, stock = got.get('price'), got.get('inventory')
+    line.update(result=LINE_OK, message='')
     line['price_source'] = got.get('source') or ''
     line['vendor_stock'] = stock
     line['vendor_price_cents'] = _cents(price) if price is not None else None
-    if line['vendor_price_cents'] is not None:
-        line['cost_cents'] = line['vendor_price_cents'] * qty
+    line['cost_cents'] = line['vendor_price_cents'] * qty if line['vendor_price_cents'] is not None else None
+    line['shipping_cents'], line['shipping_source'], line['shipping_text'] = None, '', ''
     # Vendor delivery to the order's postcode; a vendor that shows none counts as 0.
     if not got.get('error_code') and price is not None:
-        ship = _vendor_shipping(entry[0], got, url, postcode, qty, session)
+        if got.get('source') == 'laptop':
+            # The laptop reads the product page only. The bot compares the checkout total (items + delivery)
+            # with the profit limit before it pays, so a dear delivery still stops the purchase.
+            ship = {'cents': 0, 'source': 'laptop',
+                    'text': 'Delivery not read from the page; the bot checks the checkout total before paying'}
+        else:
+            ship = _vendor_shipping(auto_buy, got, url, postcode, qty, session if session is not None else {})
         line['shipping_cents'] = ship['cents']
         line['shipping_source'] = ship['source']
         line['shipping_text'] = (ship['text'] or '')[:200]
@@ -553,7 +580,13 @@ def evaluate_order(order, *, session: dict | None = None, scrape: bool = True) -
     retry = False
     for ln in lines:
         retry = bool(ln.pop('retryable', False)) or retry
+    result = summarize_lines(lines)
+    result['retry'] = retry
+    return result
 
+
+def summarize_lines(lines: list) -> dict:
+    """Totals, reasons and the buyable flag for an order's checked lines (no scraping)."""
     reasons = [_line_reason(ln) for ln in lines if ln['result'] != LINE_OK]
     if not lines:
         reasons.append('Order has no line items.')
@@ -592,7 +625,6 @@ def evaluate_order(order, *, session: dict | None = None, scrape: bool = True) -
         'shipping_cents': shipping,
         'earning_cents': earning,
         'buyable': buyable,
-        'retry': retry,
     }
 
 
@@ -610,6 +642,8 @@ def check_order(order, *, session: dict | None = None, retry_round: int | None =
     buyable = result.pop('buyable')
     retry = result.pop('retry', False)
     check, _ = OrderPurchaseCheck.objects.get_or_create(order=order, defaults={'store': order.store})
+    if retry_round is not None and _hand_to_laptop(order, check, result):
+        return check
     if retry and retry_round is not None and retry_round < retry_rounds():
         check.status = PurchaseCheckStatus.CHECKING
         check.reasons = [
@@ -624,6 +658,88 @@ def check_order(order, *, session: dict | None = None, retry_round: int | None =
     check.checked_at = timezone.now()
     check.save()
     return check
+
+
+# --------------------------------------------------------------------------- laptop fallback
+
+def laptop_fallback_enabled() -> bool:
+    """AUTO_PURCHASE_LAPTOP_FALLBACK (default on): a page the scraper could not read is opened on the order laptop."""
+    return (os.environ.get('AUTO_PURCHASE_LAPTOP_FALLBACK') or '1').strip().lower() not in ('0', 'false', 'no', 'off')
+
+
+def _hand_to_laptop(order, check, result: dict) -> bool:
+    """The scraper could not read some lines: have the order laptop open those product pages instead.
+
+    The lines the scraper did read are kept on the check; the check stays Checking until the laptop
+    reports (``apply_laptop_readings``), which then decides Buyable or Blocked. Returns True when the
+    laptop job was queued (the caller leaves the check alone). Nothing is queued, and the normal retry
+    rounds and "Scrape failed" result apply, when the fallback is off, no order laptop is online, or the
+    lines cannot be bought by one purchase account.
+    """
+    from .models import PURCHASE_LOCKED, PurchaseCheckStatus
+
+    lines = result.get('lines_json') or []
+    failed = [i for i, ln in enumerate(lines) if ln.get('result') == LINE_SCRAPE_FAILED]
+    if not failed or not laptop_fallback_enabled() or check.purchase_status in PURCHASE_LOCKED:
+        return False
+    from .auto_purchase_jobs import start_product_read
+
+    run = start_product_read(order, lines, failed)
+    if run is None:
+        return False
+    for k, v in result.items():
+        if k not in ('buyable', 'retry'):
+            setattr(check, k, v)
+    n = len(failed)
+    check.status = PurchaseCheckStatus.CHECKING
+    check.reasons = [
+        f"The scraper could not read {n} vendor page{'s' if n != 1 else ''}. "
+        'The order laptop is opening them in the purchase account instead.'
+    ]
+    check.save()
+    logger.info('Auto purchase check: order %s handed to the laptop (%s page(s), run %s)', order.id, n, run.id)
+    return True
+
+
+def apply_laptop_readings(order, check, rows: list, why: str = '') -> None:
+    """The laptop opened the pages the scraper could not read: decide the order from what it saw.
+
+    ``rows`` are the bot's result rows for this order (``status`` product_read with ``vendor_price`` and
+    ``stock_seen``); a page it could not read keeps the line "Scrape failed" with the reason. No scraping
+    happens here: the other lines keep what the scraper read.
+    """
+    from decimal import InvalidOperation
+
+    from .models import PurchaseCheckStatus
+
+    by_sku = {str(r.get('sku') or '').strip().upper(): r for r in rows}
+    lines = [dict(ln) for ln in check.lines_json or []]
+    for ln in lines:
+        if ln.get('result') != LINE_SCRAPE_FAILED:
+            continue
+        row = by_sku.get(str(ln.get('sku') or '').strip().upper())
+        price = stock = None
+        if row is not None and row.get('status') == 'product_read':
+            try:  # 0 is a real stock reading: only a blank means "not seen"
+                price = Decimal(str(row['vendor_price']).strip()) if str(row.get('vendor_price', '')).strip() else None
+            except (InvalidOperation, ValueError):
+                price = None
+            try:
+                stock = int(float(row['stock_seen'])) if str(row.get('stock_seen', '')).strip() else None
+            except (TypeError, ValueError):
+                stock = None
+        if price is not None and price > 0:
+            apply_reading(ln, {'price': price, 'inventory': stock, 'source': 'laptop'}, ln.get('auto_buy_vendor') or '')
+            continue
+        reason = str((row or {}).get('error') or '').strip() or why or 'the order laptop did not report this page'
+        ln['message'] = f'Scraper and order laptop could not read the page: {reason}'[:300]
+    result = summarize_lines(lines)
+    buyable = result.pop('buyable')
+    for k, v in result.items():
+        setattr(check, k, v)
+    check.status = PurchaseCheckStatus.BUYABLE if buyable else PurchaseCheckStatus.BLOCKED
+    check.checked_at = timezone.now()
+    check.save()
 
 
 # --------------------------------------------------------------------------- queueing
@@ -708,6 +824,9 @@ def run_purchase_checks(store_id: str, order_ids, retry_round: int = 0) -> dict:
                 _save_failure(order, str(exc))
                 counts['blocked'] += 1
                 continue
+            if check.status == 'checking' and _laptop_read_active(order):
+                counts['laptop'] = counts.get('laptop', 0) + 1  # the order laptop reports; no scraper round
+                continue
             if check.status == 'checking':
                 again.append(order)
                 counts['retry'] += 1
@@ -719,6 +838,12 @@ def run_purchase_checks(store_id: str, order_ids, retry_round: int = 0) -> dict:
     if again:
         _queue_next_round(store_id, again, retry_round + 1)
     return counts
+
+
+def _laptop_read_active(order) -> bool:
+    from .auto_purchase_jobs import active_product_read
+
+    return active_product_read(order.id) is not None
 
 
 def _queue_next_round(store_id: str, orders, next_round: int) -> None:
