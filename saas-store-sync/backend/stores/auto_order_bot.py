@@ -281,6 +281,48 @@ def clear_stuck_tracking_jobs(now=None) -> int:
     return ended
 
 
+def record_poll(token, kinds, regions) -> None:
+    """Remember on the token what this laptop asked for just now (job kinds, store regions; [] = every region).
+
+    Kept per agent, as the order bot and the Tracking Bot may share one token. Stored in the database, as the
+    scraper workers that decide on a laptop fallback run on other servers than the web app.
+    """
+    from catalog.models import IngestToken
+
+    agent = poll_agent(kinds)
+    poll = dict(token.last_poll or {}) if isinstance(token.last_poll, dict) else {}
+    poll[agent] = {'at': timezone.now().isoformat(), 'kinds': list(kinds), 'regions': list(regions)}
+    token.last_poll = poll
+    try:
+        IngestToken.objects.filter(pk=token.pk).update(last_poll=poll)
+    except Exception:
+        log.exception('could not record the %s agent poll on token %s', agent, token.pk)
+
+
+def laptop_online_for(store, kind) -> bool:
+    """True when an order bot laptop that takes ``kind`` jobs for this store's country asked for a job in the
+    last two minutes (its token is the store owner's, or has no owner)."""
+    from datetime import datetime
+
+    from catalog.models import IngestToken
+
+    since = timezone.now() - timedelta(seconds=ONLINE_SECONDS)
+    for t in IngestToken.objects.filter(is_active=True, last_used_at__gte=since):
+        if LAPTOP_SCOPE not in (t.scopes or []) or t.created_by_id not in (None, store.user_id):
+            continue
+        poll = (t.last_poll or {}).get('order') if isinstance(t.last_poll, dict) else None
+        if not isinstance(poll, dict):
+            continue
+        try:
+            at = datetime.fromisoformat(poll.get('at') or '')
+        except (TypeError, ValueError):
+            continue
+        regions = poll.get('regions') or []
+        if at >= since and kind in (poll.get('kinds') or []) and (not regions or store.region in regions):
+            return True
+    return False
+
+
 def laptop_online(user) -> bool:
     """True when an active order-bot token usable by this user called in during the last two minutes."""
     from catalog.models import IngestToken

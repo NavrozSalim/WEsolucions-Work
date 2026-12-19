@@ -75,11 +75,19 @@ class LaptopProductReadTests(TestCase):
             label='laptop-1', token_hash=hashlib.sha256(raw.encode()).hexdigest(), token_prefix=raw[:8],
             scopes=['order-bot'], created_by=self.user, last_used_at=timezone.now(),
         )
+        self.poll(['AU'])
         self.laptop = APIClient()
         self.laptop.credentials(HTTP_AUTHORIZATION=f'Bearer {raw}')
         sleeper = mock.patch('listings.auto_purchase_check.time.sleep')
         sleeper.start()
         self.addCleanup(sleeper.stop)
+
+    def poll(self, regions, kinds=KINDS['kinds'], ago=timedelta(0)):
+        """The laptop asked for a job (as its agent does every few seconds)."""
+        self.token.last_used_at = timezone.now() - ago
+        self.token.last_poll = {'order': {'at': (timezone.now() - ago).isoformat(), 'kinds': kinds.split(','),
+                                          'regions': regions}}
+        self.token.save()
 
     def order(self, key='ORD1', skus=('TFS-KAZ-1-New',), price_cents=3848):
         lines = []
@@ -201,13 +209,47 @@ class LaptopProductReadTests(TestCase):
     # ------------------------------------------------------------------ no hand-over
 
     def test_no_laptop_online_keeps_the_scraper_retry_rounds(self):
-        self.token.last_used_at = timezone.now() - timedelta(minutes=10)
-        self.token.save()
+        self.poll(['AU'], ago=timedelta(minutes=10))
         order = self.order()
         counts, next_round = self.check_with_blocked_scraper(order)
         self.assertEqual(counts['retry'], 1)
         next_round.assert_called_once()
         self.assertFalse(AutoOrderRun.objects.filter(kind='read_product').exists())
+
+    def test_only_the_other_countrys_laptop_online_keeps_the_scraper_retry_rounds(self):
+        self.poll(['USA'])  # the US laptop is on; this is an AU store
+        order = self.order()
+        counts, next_round = self.check_with_blocked_scraper(order)
+        self.assertEqual(counts['retry'], 1)
+        next_round.assert_called_once()
+        self.assertFalse(AutoOrderRun.objects.filter(kind='read_product').exists())
+
+    def test_laptop_without_regions_takes_every_country(self):
+        self.poll([])
+        counts, _ = self.check_with_blocked_scraper(self.order())
+        self.assertEqual(counts['laptop'], 1)
+
+    def test_older_agent_that_does_not_read_pages_is_not_counted(self):
+        self.poll(['AU'], kinds='run,fetch_orders,purchase,lookup_order')
+        counts, _ = self.check_with_blocked_scraper(self.order())
+        self.assertEqual(counts['retry'], 1)
+
+    def test_token_of_another_owner_is_not_counted(self):
+        other = User.objects.create_user(username='other', email='other@example.com', password='pw12345678')
+        self.token.created_by = other
+        self.token.save()
+        counts, _ = self.check_with_blocked_scraper(self.order())
+        self.assertEqual(counts['retry'], 1)
+
+    def test_next_job_records_the_laptops_countries(self):
+        self.token.last_poll = {}
+        self.token.save()
+        self.laptop.get(NEXT, {**KINDS, 'regions': 'au'})
+        self.token.refresh_from_db()
+        poll = self.token.last_poll['order']
+        self.assertEqual((poll['regions'], 'read_product' in poll['kinds']), (['AU'], True))
+        counts, _ = self.check_with_blocked_scraper(self.order())
+        self.assertEqual(counts['laptop'], 1)
 
     def test_switched_off_by_setting(self):
         order = self.order()

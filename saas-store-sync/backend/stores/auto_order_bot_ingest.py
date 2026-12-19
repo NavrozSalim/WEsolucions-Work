@@ -82,6 +82,7 @@ class NextJobView(_Base):
         kinds = _agent_kinds(request)
         regions = _agent_regions(request)
         bot.note_poll(token, kinds)  # the Orders page shows which agent is online
+        bot.record_poll(token, kinds, regions)  # which countries this laptop is online for (laptop fallback)
         with transaction.atomic():
             qs = AutoOrderRun.objects.select_for_update(skip_locked=True).filter(
                 status=AutoOrderRun.Status.PENDING, kind__in=kinds,

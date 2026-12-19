@@ -399,10 +399,10 @@ def start_product_read(order, lines: list, failed: list):
 
     The laptop opens each product in the purchase account's Chrome (the customer's postcode set, the variant
     picked) and reports price and stock; nothing is bought. Returns the run, or None when it cannot be queued
-    (no order laptop online, laptop runner off, no purchase account for the vendor, lines of several vendors,
+    (no order laptop of the store's country online, laptop runner off, no purchase account for the vendor, lines of several vendors,
     or a marketplace the bot has no order layout for): the caller then keeps the scraper's own result.
     """
-    from stores.auto_order_bot import ACTIVE, laptop_online
+    from stores.auto_order_bot import ACTIVE, laptop_online_for
     from stores.models import AutoOrderRun
 
     store = order.store
@@ -412,7 +412,8 @@ def start_product_read(order, lines: list, failed: list):
         marketplace = purchase_marketplace_or_error(store)
     except AutoPurchaseError:
         return None
-    if not laptop_online(store.user):
+    # A laptop of the store's country that takes these jobs; the other country's laptop never would.
+    if not laptop_online_for(store, AutoOrderRun.Kind.READ_PRODUCT):
         return None
     wanted = [lines[i] for i in failed]
     if any(not ln.get('vendor_url') or not ln.get('sku') for ln in wanted):

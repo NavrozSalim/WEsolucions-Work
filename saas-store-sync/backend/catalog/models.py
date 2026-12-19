@@ -343,6 +343,12 @@ class IngestToken(models.Model):
         blank=True,
         help_text='Auto Bot laptops only: store codes this laptop runs, e.g. ["IQ", "IQR"]. Empty = any store.',
     )
+    last_poll = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Order / Tracking Bot laptops: their last job request per agent, '
+                  '{"order": {"at", "kinds", "regions"}}. Tells the server which countries a laptop is online for.',
+    )
 
     class Meta:
         db_table = 'catalog_ingesttoken'
