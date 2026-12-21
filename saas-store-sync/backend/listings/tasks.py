@@ -316,7 +316,7 @@ def publish_store_listings(self, user_id, store_id, listing_ids=None):
     time_limit=18900,
 )
 def push_store_inventory(self, user_id, store_id, listing_ids=None, vendor_code=None):
-    """Background Lasoo inventory push on the ingest queue."""
+    """Background inventory push (Lasoo, large Reverb pushes) on the ingest queue."""
     from . import listing_service
     from . import publish_progress as pub_prog
     from .models import ListingAction, ListingUpload

@@ -4053,6 +4053,28 @@ def _tick_lasoo_inventory_push(store, *, processed: int, failed: int, queued: in
     )
 
 
+def _tick_reverb_inventory_push(store, *, processed: int, failed: int, queued: int):
+    """Progress for a background Reverb push (no-op when the push runs in the request)."""
+    from store_adapters import reverb_pacer
+
+    from . import publish_progress as pub_prog
+
+    live = pub_prog.get_publish_progress(store.id, scope=LASOO_INVENTORY_PUSH_SCOPE)
+    if not live.get("active"):
+        return
+    pub_prog.tick_publish_progress(
+        store.id,
+        scope=LASOO_INVENTORY_PUSH_SCOPE,
+        processed=processed,
+        failed=failed,
+        queued=queued,
+        message=(
+            f"Pushing {processed} of {queued} listing(s) to Reverb "
+            f"({reverb_pacer.batch_size()} at a time, then a pause)…"
+        ),
+    )
+
+
 def _upsert_lasoo_inventory_group(client, listings: list, state: dict) -> tuple[int, int, str, bool]:
     """BulkUpsert one group. Transient failures split down to a single SKU.
 
@@ -4255,7 +4277,9 @@ def _push_lasoo_inventory(user, store, listings) -> dict:
     }
 
 
-def _enqueue_lasoo_inventory_push(user, store, listing_ids, *, vendor_code: str = "", queued: int) -> dict:
+def _enqueue_lasoo_inventory_push(
+    user, store, listing_ids, *, vendor_code: str = "", queued: int, marketplace_label: str = "Lasoo",
+) -> dict:
     from . import publish_progress as pub_prog
     from .tasks import push_store_inventory
 
@@ -4271,14 +4295,14 @@ def _enqueue_lasoo_inventory_push(user, store, listing_ids, *, vendor_code: str 
             queue="ingest",
         )
     except Exception as exc:
-        logger.exception("Failed to enqueue Lasoo inventory push store=%s", store.id)
+        logger.exception("Failed to enqueue %s inventory push store=%s", marketplace_label, store.id)
         raise MarketplaceError(
             "Could not start the inventory push worker. Try again in a moment."
         ) from exc
 
     job_id = str(getattr(async_res, "id", "") or "")
     message = (
-        f"Updating {queued} listing(s) on Lasoo. This can take a while. "
+        f"Updating {queued} listing(s) on {marketplace_label}. This can take a while. "
         "You can leave this page — progress stays on Inventory management."
     )
     pub_prog.begin_publish_progress(
@@ -4540,13 +4564,28 @@ def push_inventory(
         raise MarketplaceError(
             empty_push
         )
+    from store_adapters import reverb_pacer
+
+    if allow_async and reverb_pacer.enabled() and len(listings) > reverb_pacer.batch_size():
+        # Updates are paced (60, then a pause), so a large push outlasts the web
+        # request. Run it on the worker like Lasoo; progress shows on Inventory.
+        return _enqueue_lasoo_inventory_push(
+            user,
+            store,
+            [str(pk) for pk in listing_ids] if listing_ids else None,
+            vendor_code=vendor_code or "",
+            queued=len(listings),
+            marketplace_label="Reverb",
+        )
 
     adapter = get_adapter(store)
     pushed = 0
     failed = 0
     rows = []
     now = timezone.now()
-    for listing in listings:
+    for index, listing in enumerate(listings):
+        if index and index % 10 == 0:
+            _tick_reverb_inventory_push(store, processed=index, failed=failed, queued=len(listings))
         row = {
             "id": str(listing.id),
             "sku": listing.sku or listing.external_variant_key,

@@ -3,11 +3,13 @@ Reverb API adapter for Wesolutions.
 Uses Bearer token auth. Base URL: api.reverb.com (production only — no sandbox in our flow).
 """
 import logging
+import time
 from decimal import Decimal
 from urllib.parse import quote
 
 import requests
 
+from . import reverb_pacer
 from .base import BaseStoreAdapter
 
 logger = logging.getLogger(__name__)
@@ -24,12 +26,29 @@ HEADERS = {
 _ORDER_LIST_ENDPOINTS = frozenset({"all", "unpaid", "awaiting_shipment"})
 
 
+# Price/stock updates: how often to retry after Reverb answers 429 (too many
+# requests), and how long to pause when Reverb sends no Retry-After header.
+UPDATE_429_RETRIES = 3
+UPDATE_429_DEFAULT_WAIT_SEC = 60.0
+UPDATE_429_MAX_WAIT_SEC = 600.0
+
+
 class ReverbAPIError(Exception):
     """Reverb API call failed."""
-    def __init__(self, message, status_code=None, response_body=None):
+    def __init__(self, message, status_code=None, response_body=None, retry_after=None):
         super().__init__(message)
         self.status_code = status_code
         self.response_body = response_body
+        self.retry_after = retry_after
+
+
+def _retry_after_sec(value) -> float | None:
+    """Seconds from a Retry-After header (number form only)."""
+    try:
+        sec = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return sec if sec > 0 else None
 
 
 class ReverbAdapter(BaseStoreAdapter):
@@ -76,6 +95,7 @@ class ReverbAdapter(BaseStoreAdapter):
                 msg,
                 status_code=resp.status_code,
                 response_body=resp.text[:500] if resp.text else None,
+                retry_after=_retry_after_sec(resp.headers.get("Retry-After")),
             )
         return resp.json() if resp.text else None
 
@@ -388,8 +408,51 @@ class ReverbAdapter(BaseStoreAdapter):
             body["has_inventory"] = True
         if not body:
             return None
-        self._request("PUT", f"/api/listings/{external_id}", json=body)
+        self._paced_update(f"/api/listings/{external_id}", body)
         return True
+
+    def _pace_key(self) -> str:
+        return reverb_pacer.account_key(self._token, getattr(self.store, "id", None))
+
+    def _push_stopped(self) -> bool:
+        store_id = getattr(self.store, "id", None)
+        if not store_id:
+            return False
+        try:
+            from sync.push_listings_cancel import should_abort_push_listings
+
+            return should_abort_push_listings(str(store_id))
+        except Exception:  # noqa: BLE001 - a cache error must not stop the push
+            return False
+
+    def _paced_update(self, path: str, body: dict, *, sleep=None):
+        """PUT one listing update, paced per Reverb account (see ``reverb_pacer``).
+
+        On 429 every worker pauses this account, then the same update is retried.
+        """
+        sleep = sleep or time.sleep
+        key = self._pace_key()
+        attempt = 0
+        while True:
+            try:
+                reverb_pacer.wait_for_slot(key, should_abort=self._push_stopped, sleep=sleep)
+            except reverb_pacer.ReverbPushStopped as exc:
+                raise ReverbAPIError(str(exc)) from exc
+            try:
+                return self._request("PUT", path, json=body)
+            except ReverbAPIError as exc:
+                if exc.status_code != 429 or attempt >= UPDATE_429_RETRIES:
+                    raise
+                attempt += 1
+                wait = min(exc.retry_after or UPDATE_429_DEFAULT_WAIT_SEC, UPDATE_429_MAX_WAIT_SEC)
+                logger.warning(
+                    "Reverb answered 429 on a price/stock update; pausing this account %.0f s (retry %d of %d).",
+                    wait, attempt, UPDATE_429_RETRIES,
+                )
+                if reverb_pacer.enabled():
+                    reverb_pacer.block_for(key, wait)
+                else:
+                    sleep(wait)
 
     def update_inventory(self, external_id, stock):
         """Update only stock."""
