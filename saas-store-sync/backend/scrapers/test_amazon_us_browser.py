@@ -177,3 +177,44 @@ class AmazonUSScrollTests(SimpleTestCase):
         setup.assert_called_once_with(driver, state)
         driver.execute_cdp_cmd.assert_not_called()
         driver.execute_script.assert_not_called()
+
+
+class AmazonUSChromeFallbackTests(SimpleTestCase):
+    """Chrome costs 40-120 s a product: use it only where it can still help."""
+
+    def _scrape(self, http_code):
+        from scrapers import amazon_us_scraper
+
+        http = ScrapeResult(error_code=http_code, error_message=http_code)
+        with patch.object(amazon_us_scraper.amazon_us_breaker, "reserve", return_value=(True, None, None)), \
+                patch.object(AmazonHTTP, "scrape_with_retry", return_value=http), \
+                patch.object(amazon_us_scraper, "_browser_fallback", return_value=http) as chrome:
+            result = amazon_us_scraper._scrape_in_session(URL, {})
+        return result, chrome
+
+    def test_removed_product_skips_chrome(self):
+        for code in ("not_found", "http_404", "http_410"):
+            result, chrome = self._scrape(code)
+            chrome.assert_not_called()
+            self.assertEqual(result["error_code"], code)
+            self.assertIsNone(result["price"])
+
+    def test_missing_price_still_tries_chrome(self):
+        for code in ("no_price", "map_price_unavailable", "blocked_blocked"):
+            _result, chrome = self._scrape(code)
+            chrome.assert_called_once()
+
+    def test_chrome_does_not_reload_a_page_that_was_not_a_product_page(self):
+        failed = ScrapeResult(error_code="not_product_page", error_message="Not a product page")
+        with patch.object(AmazonScraper, "fetch_and_parse", return_value=failed) as fetch, \
+                patch("scrapers.amazon_us_scraper.backoff_delay"):
+            result = AmazonScraper.scrape_with_retry(URL, MagicMock())
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(result.error_code, "not_product_page")
+
+    def test_chrome_still_retries_a_parse_failure_once(self):
+        failed = ScrapeResult(error_code="parse_failed", error_message="parse")
+        with patch.object(AmazonScraper, "fetch_and_parse", return_value=failed) as fetch, \
+                patch("scrapers.amazon_us_scraper.backoff_delay"):
+            AmazonScraper.scrape_with_retry(URL, MagicMock())
+        self.assertEqual(fetch.call_count, 2)

@@ -1052,6 +1052,8 @@ HTTP_REQUEST_ERRORS = (requests.RequestException, curl_errors.RequestException)
 _SESSION_PROXY_KEY = "amazon_us_http_proxy"
 ZIP_MAX_TRIES = 2  # delivery-location resets per HTTP session
 _SHOPPING_PROMPT = "blocked_shopping_prompt"
+# HTTP answers that mean the product page does not exist (Amazon's 404).
+_PRODUCT_GONE_CODES = frozenset({"not_found", "http_404", "http_410"})
 
 
 def _details_enabled() -> bool:
@@ -1862,9 +1864,12 @@ class AmazonScraper:
             if result.success:
                 return result
             last_result = result
-            if result.error_code in ("captcha_unsolved", "dog_page"):
+            if result.error_code in ("captcha_unsolved", "dog_page", "not_product_page"):
+                # A second Chrome load of a page that was not a product page
+                # gave the same answer every time (15 of 15 on 2026-12-21) and
+                # cost about 40 s each.
                 break
-            if result.error_code in ("not_product_page", "parse_failed") and attempt >= 1:
+            if result.error_code == "parse_failed" and attempt >= 1:
                 break
         return last_result or ScrapeResult.fail("max_retries", "All Selenium retries exhausted", "", "amazon_us", url)
 
@@ -1910,6 +1915,12 @@ def _scrape_in_session(vendor_url: str, session: dict) -> dict:
         logger.info("HTTP scrape OK for %s (price=%s)", vendor_url[:60], http_result.price)
         return http_result.to_legacy()
     if http_result.error_code == amazon_us_breaker.PAUSED_CODE:
+        return http_result.to_legacy()
+    if http_result.error_code in _PRODUCT_GONE_CODES:
+        # Amazon said 404: Chrome only finds the same "page not found" dog page,
+        # after 40-120 s. Seen 2026-12-21: 6 of 6 such products failed in Chrome.
+        logger.info("Amazon US product not found (%s); no Chrome fallback for %s",
+                    http_result.error_code, vendor_url[:60])
         return http_result.to_legacy()
     return _browser_fallback(vendor_url, session, http_result).to_legacy()
 
