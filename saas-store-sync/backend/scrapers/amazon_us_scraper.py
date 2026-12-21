@@ -27,12 +27,14 @@ from zoneinfo import ZoneInfo
 
 import requests
 from bs4 import BeautifulSoup
+from curl_cffi import requests as curl_requests
+from curl_cffi.requests import exceptions as curl_errors
 
 from .stop_signal import raise_if_scrape_stopped
 from .core import (
     ScrapeResult, detect_block, is_amazon_captcha_page, is_amazon_dog_page, is_amazon_shopping_prompt,
     save_debug_html, random_delay, backoff_delay, parse_price_text, classify_failure, should_retry_failure,
-    get_random_headers, USER_AGENTS, logger as _parent_logger,
+    USER_AGENTS, logger as _parent_logger,
 )
 from .amazon_us_rules import AmazonUSBusinessRules
 from . import amazon_us_breaker
@@ -1038,6 +1040,15 @@ _USD_COOKIES = {
 _US_COOKIE_DOMAIN = ".amazon.com"
 
 FETCH_TIMEOUT = 30
+# Amazon US answers Python's own HTTP client (``requests``) with its
+# /checkpoint/ page on nearly every request, from proxies and server IPs alike,
+# while the same page loads for a client that talks like Chrome. Tested
+# 2026-12-21: 0 of 8 product pages with ``requests``, 7 of 9 with curl_cffi.
+HTTP_IMPERSONATE = "chrome"
+# Errors from either client, so callers catch both the same way.
+HTTP_TIMEOUT_ERRORS = (requests.Timeout, curl_errors.Timeout)
+HTTP_CONNECTION_ERRORS = (requests.ConnectionError, curl_errors.ConnectionError)
+HTTP_REQUEST_ERRORS = (requests.RequestException, curl_errors.RequestException)
 _SESSION_PROXY_KEY = "amazon_us_http_proxy"
 ZIP_MAX_TRIES = 2  # delivery-location resets per HTTP session
 _SHOPPING_PROMPT = "blocked_shopping_prompt"
@@ -1103,11 +1114,12 @@ class AmazonHTTP:
     _ZIP_CHANGE_URL = "https://www.amazon.com/gp/delivery/ajax/address-change.html"
 
     @classmethod
-    def _get_session(cls, session_dict: dict, rotate: bool = False) -> requests.Session:
+    def _get_session(cls, session_dict: dict, rotate: bool = False) -> curl_requests.Session:
         """HTTP session bound to one proxy. ``rotate`` moves it to the next proxy.
 
         Cookies (including the delivery ZIP) belong to one IP, so a new proxy
-        gets a fresh session and the ZIP is set again.
+        gets a fresh session and the ZIP is set again. The session talks like
+        Chrome and sends Chrome's own headers (see ``HTTP_IMPERSONATE``).
         """
         existing = session_dict.get("amazon_http_session") if session_dict is not None else None
         if existing is not None and not rotate:
@@ -1121,8 +1133,7 @@ class AmazonHTTP:
                 existing.close()
             except Exception:
                 pass
-        s = requests.Session()
-        s.headers.update(get_random_headers("https://www.amazon.com/"))
+        s = curl_requests.Session(impersonate=HTTP_IMPERSONATE)
         for name, value in _USD_COOKIES.items():
             s.cookies.set(name, value, domain=_US_COOKIE_DOMAIN, path="/", secure=True)
         if assignment is not None:
@@ -1135,7 +1146,7 @@ class AmazonHTTP:
         return s
 
     @classmethod
-    def _ensure_zip(cls, s: requests.Session, seed_url: str, session_dict: dict):
+    def _ensure_zip(cls, s: curl_requests.Session, seed_url: str, session_dict: dict):
         """Set delivery location to US ZIP 10001 via Amazon's address-change API.
 
         Tried once per HTTP session (a proxy rotation starts a new session). A
@@ -1183,11 +1194,11 @@ class AmazonHTTP:
         wait_for_gap((session_dict or {}).get(_SESSION_PROXY_KEY))
         try:
             resp = s.get(url, timeout=FETCH_TIMEOUT, allow_redirects=True)
-        except requests.Timeout:
+        except HTTP_TIMEOUT_ERRORS:
             return ScrapeResult.fail("timeout", "HTTP request timed out", "", "amazon_us", url)
-        except requests.ConnectionError as exc:
+        except HTTP_CONNECTION_ERRORS as exc:
             return ScrapeResult.fail("connection_error", str(exc), "", "amazon_us", url)
-        except requests.RequestException as exc:
+        except HTTP_REQUEST_ERRORS as exc:
             return ScrapeResult.fail("request_error", str(exc), "", "amazon_us", url)
 
         html = resp.text
@@ -1303,8 +1314,8 @@ class AmazonHTTP:
             if not should_retry_failure(result.error_code):
                 break
             if result.error_code.startswith("blocked") or result.error_code in {"blocked", "captcha"}:
-                s = cls._get_session(session_dict)
-                s.headers.update(get_random_headers("https://www.amazon.com/"))
+                # No proxy to move to: start over with fresh cookies instead.
+                cls._get_session(session_dict, rotate=True)
 
         return last_result or ScrapeResult.fail("max_retries", "All HTTP attempts failed", "", "amazon_us", url)
 

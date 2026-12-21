@@ -20,7 +20,7 @@ class DiagnoseCommandTests(SimpleTestCase):
     def test_refuses_while_paused_or_testing(self):
         for st in ({"paused_until": "12:13 UTC", "testing": False}, {"paused_until": None, "testing": True}):
             with mock.patch("scrapers.amazon_us_breaker.status", return_value={**STATUS, **st}), \
-                 mock.patch("requests.Session.get") as get:
+                 mock.patch("curl_cffi.requests.Session.get") as get:
                 with self.assertRaises(CommandError):
                     call_command("amazon_us_diagnose", stdout=StringIO())
                 get.assert_not_called()
@@ -37,7 +37,7 @@ class DiagnoseCommandTests(SimpleTestCase):
     def test_reports_one_request_per_product_and_no_page_text(self, _acq, _zip, _px):
         out = StringIO()
         with mock.patch("scrapers.amazon_us_breaker.status", return_value=STATUS), \
-             mock.patch("requests.Session.get", return_value=Resp(PROMPT)) as get:
+             mock.patch("curl_cffi.requests.Session.get", return_value=Resp(PROMPT)) as get:
             call_command("amazon_us_diagnose", url=["https://www.amazon.com/dp/B0DPNQ3GX5"], stdout=out)
         self.assertEqual(get.call_count, 1)
         text = out.getvalue()

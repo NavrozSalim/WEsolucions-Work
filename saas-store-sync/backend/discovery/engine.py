@@ -1200,13 +1200,14 @@ def _amazon_html_usable(html: str | None, url: str) -> bool:
 
 def _amazon_http_once(url: str, marketplace: str, state: dict, zip_code: str) -> tuple[str, str]:
     from scrapers.core import detect_block
+    from scrapers.amazon_us_scraper import HTTP_REQUEST_ERRORS, HTTP_TIMEOUT_ERRORS
 
     try:
         session = _amazon_requests_session(marketplace, state, zip_code)
         response = session.get(url, timeout=FETCH_TIMEOUT, allow_redirects=True)
-    except requests.Timeout:
+    except HTTP_TIMEOUT_ERRORS:
         return '', 'timeout'
-    except requests.RequestException as exc:
+    except HTTP_REQUEST_ERRORS as exc:
         return '', f'request_error: {exc}'
     html = response.text or ''
     status = getattr(response, 'status_code', 0) or 0
@@ -1336,7 +1337,9 @@ def _load_amazon_product_html(
                 logger.warning('discovery amazon %s proxy did not rotate', 'au' if is_au else 'us')
             continue
         backoff_delay(attempt + 1, base=2.0, jitter=1.5)
-        if last_err.startswith('blocked'):
+        if last_err.startswith('blocked') and is_au:
+            # Amazon US sessions send Chrome's own headers; mixing in another
+            # browser's User-Agent would not match how they connect.
             try:
                 session = _amazon_requests_session(marketplace, http_state, zip_code)
                 host = 'https://www.amazon.com.au/' if is_au else 'https://www.amazon.com/'

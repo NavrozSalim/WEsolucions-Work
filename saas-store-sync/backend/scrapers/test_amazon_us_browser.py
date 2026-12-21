@@ -2,7 +2,7 @@
 import os
 from unittest.mock import MagicMock, PropertyMock, patch
 
-import requests
+from curl_cffi import requests as curl_requests
 from django.test import SimpleTestCase
 
 from discovery.engine import _amazon_browser_html
@@ -29,13 +29,42 @@ class AmazonUSCookieTests(SimpleTestCase):
         self.addCleanup(close_amazon_us_session, state)
         client = AmazonHTTP._get_session(state)
         client.cookies.set("sample", "retained", domain=".amazon.com", secure=True)
-        client = AmazonHTTP._get_session(state)
-        request = client.prepare_request(requests.Request("GET", URL))
-        self.assertEqual(set(request.headers["Cookie"].split("; ")), {
-            "i18n-prefs=USD", "lc-main=en_US", "sample=retained",
+        self.assertIs(AmazonHTTP._get_session(state), client)
+        jar = {c.name: c for c in client.cookies.jar}
+        self.assertEqual({n: c.value for n, c in jar.items()}, {
+            "i18n-prefs": "USD", "lc-main": "en_US", "sample": "retained",
         })
-        for url in ("https://www.amazon.com.au/", "http://www.amazon.com/", "https://example.org/"):
-            self.assertNotIn("Cookie", client.prepare_request(requests.Request("GET", url)).headers)
+        # Scoped to amazon.com over HTTPS only: never sent to amazon.com.au,
+        # plain http or other sites.
+        self.assertTrue(all(c.domain == ".amazon.com" and c.secure for c in jar.values()))
+
+    @patch("scrapers.amazon_us_proxies.acquire_proxy", return_value=None)
+    def test_http_session_talks_like_chrome(self, _proxy):
+        # Amazon US answers Python's plain HTTP client with its checkpoint page,
+        # so the HTTP session must be curl_cffi impersonating Chrome, with
+        # Chrome's own headers rather than a rotated User-Agent from another browser.
+        state = {}
+        self.addCleanup(close_amazon_us_session, state)
+        client = AmazonHTTP._get_session(state)
+        self.assertIsInstance(client, curl_requests.Session)
+        self.assertEqual(client.impersonate, "chrome")
+        self.assertNotIn("User-Agent", client.headers)
+
+    def test_client_errors_become_scrape_failures(self):
+        from curl_cffi.requests import exceptions as curl_errors
+
+        cases = (
+            (curl_errors.Timeout("slow"), "timeout"),
+            (curl_errors.ConnectionError("refused"), "connection_error"),
+            (curl_errors.RequestException("tls"), "request_error"),
+        )
+        for exc, code in cases:
+            session = MagicMock()
+            session.get.side_effect = exc
+            with patch.object(AmazonHTTP, "_get_session", return_value=session), \
+                    patch.object(AmazonHTTP, "_ensure_zip"), \
+                    patch("scrapers.amazon_us_proxies.wait_for_gap"):
+                self.assertEqual(AmazonHTTP.fetch(URL, {}).error_code, code)
 
     @patch.object(AmazonDriver, "create")
     def test_browser_seeds_only_us_preferences_without_a_page_load(self, create):

@@ -19,19 +19,19 @@ exactly what the switch is holding back. Wait for "running normally".
 """
 from __future__ import annotations
 
-import requests
 from bs4 import BeautifulSoup
 from django.core.management.base import BaseCommand, CommandError
 
 from scrapers import amazon_us_breaker
 from scrapers import amazon_us_diagnostics as diag
 from scrapers.amazon_us_proxies import proxies_configured, wait_for_gap
-from scrapers.amazon_us_scraper import FETCH_TIMEOUT, _SESSION_PROXY_KEY, AmazonHTTP, AmazonParser
+from scrapers.amazon_us_scraper import (
+    FETCH_TIMEOUT, HTTP_REQUEST_ERRORS, _SESSION_PROXY_KEY, AmazonHTTP, AmazonParser,
+)
 
 DEFAULT_URLS = (
     "https://www.amazon.com/dp/B0DPNQ3GX5",
     "https://www.amazon.com/dp/B00FLYWNYQ",
-    "https://www.amazon.com/dp/B0BKT3MP7F",
     "https://www.amazon.com/dp/B015G03DFW",
 )
 
@@ -75,7 +75,7 @@ class Command(BaseCommand):
         wait_for_gap(state.get(_SESSION_PROXY_KEY))
         try:
             resp = s.get(url, timeout=FETCH_TIMEOUT, allow_redirects=True)
-        except requests.RequestException as exc:
+        except HTTP_REQUEST_ERRORS as exc:
             out(self.style.ERROR(f"    request failed: {type(exc).__name__}"))
             return
         d = diag.describe_page(resp.text, resp.url, resp.status_code, url)
