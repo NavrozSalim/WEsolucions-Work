@@ -116,3 +116,48 @@ class ApplyNoVendorPriceFallbackTests(SimpleTestCase):
 
         mock_push.assert_not_called()
         mock_post.assert_not_called()
+
+
+class TurnedOffStoreTests(SimpleTestCase):
+    """A failed scrape on a turned-off store changes the row here and sends nothing to the marketplace."""
+
+    def _store(self):
+        store = MagicMock()
+        store.connection_status = 'connected'
+        store.is_active = False
+        return store
+
+    def test_failed_scrape_saves_zero_locally_but_sends_nothing(self):
+        pm = MagicMock()
+        pm.failed_sync_count = 0
+        pm.store_price = Decimal('12.50')
+        with patch('catalog.marketplace_push.push_product_mapping_to_marketplace') as mock_push:
+            fail_product_mapping(pm, 'blocked', 'browser_blocked', store=self._store())
+        self.assertEqual(pm.store_stock, 0)
+        self.assertEqual(pm.sync_status, 'failed')
+        mock_push.assert_not_called()
+
+    def test_no_price_fallback_saves_locally_but_sends_nothing(self):
+        pm = MagicMock()
+        pm.failed_sync_count = 0
+        with patch('catalog.marketplace_push.push_product_mapping_to_marketplace') as mock_push:
+            apply_no_vendor_price_fallback(pm, 'no_price', 'unknown_error', store=self._store())
+        self.assertEqual(pm.store_price, FALLBACK_LISTING_PRICE)
+        self.assertEqual(pm.store_stock, 0)
+        mock_push.assert_not_called()
+
+    def test_turned_on_store_still_sends_zero(self):
+        pm = MagicMock()
+        pm.store_price = Decimal('12.50')
+        store = self._store()
+        store.is_active = True
+        with (
+            patch('catalog.marketplace_push.push_product_mapping_to_marketplace', return_value=(True, None)) as mock_push,
+            patch('sync.tasks._build_store_vendor_pricing_inventory_caches', return_value=({}, None, {}, None)),
+            patch('catalog.marketplace_catalog.store_is_sears', return_value=False),
+            patch('catalog.scrape_failure._push_held_for_auto_scrape', return_value=False),
+        ):
+            from catalog.scrape_failure import _push_zero_stock_for_failed
+
+            _push_zero_stock_for_failed(pm, store)
+        mock_push.assert_called_once()

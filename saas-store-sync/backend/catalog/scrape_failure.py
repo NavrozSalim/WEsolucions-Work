@@ -178,8 +178,27 @@ def _push_held_for_auto_scrape(pm, store) -> bool:
     return True
 
 
+def _store_turned_off(pm, store) -> bool:
+    """A turned-off store gets nothing from a failed scrape: no stock 0, no fallback price.
+
+    The scrape still saves the failure, stock 0 and price on the row in this app. Before this,
+    a scrape started from the catalog page on a turned-off but connected store set live
+    listings out of stock (and to the fallback price) on the marketplace.
+    """
+    if getattr(store, 'is_active', True):
+        return False
+    logger.info(
+        'Store turned off: failed-scrape push skipped pm=%s sku=%s',
+        getattr(pm, 'id', None),
+        getattr(pm, 'marketplace_child_sku', None),
+    )
+    return True
+
+
 def _push_fallback_listing(pm, store, price_by_vendor_id=None, price_fallback=None) -> None:
     if store.connection_status != 'connected':
+        return
+    if _store_turned_off(pm, store):
         return
     if _push_held_for_auto_scrape(pm, store):
         return
@@ -232,6 +251,8 @@ def _push_fallback_listing(pm, store, price_by_vendor_id=None, price_fallback=No
 
 def _push_zero_stock_for_failed(pm, store) -> None:
     if store.connection_status != 'connected':
+        return
+    if _store_turned_off(pm, store):
         return
     if pm.store_price is None:
         return
