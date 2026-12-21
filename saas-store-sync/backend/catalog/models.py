@@ -31,6 +31,12 @@ class ProductMapping(models.Model):
 
     store_price = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     store_stock = models.IntegerField(null=True, blank=True)
+    last_pushed_stock = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text='Stock the last successful marketplace push sent. Lets the stock push history '
+                  'record only changes to and from 0.',
+    )
     pack_qty = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     prep_fees = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     shipping_fees = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
@@ -709,3 +715,42 @@ class TemporaryOfsSku(models.Model):
 
     def __str__(self):
         return self.sku
+
+
+class StockPushLog(models.Model):
+    """One stock push this app sent to a marketplace that took a listing to 0 or back from 0.
+
+    Kept for ``STOCK_PUSH_LOG_DAYS`` (default 30). Answers "did our app set this listing
+    out of stock, when, and why?".
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='stock_push_logs')
+    product_mapping = models.ForeignKey(
+        ProductMapping,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='stock_push_logs',
+    )
+    # Managed (full_store) listings live in listings.StoreListing; kept as a plain id.
+    store_listing_id = models.UUIDField(null=True, blank=True, db_index=True)
+    sku = models.CharField(max_length=255, blank=True, default='', db_index=True)
+    stock = models.IntegerField()
+    previous_stock = models.IntegerField(null=True, blank=True)
+    price = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    source = models.CharField(max_length=40, db_index=True)
+    reason = models.CharField(max_length=500, blank=True, default='')
+    ok = models.BooleanField(default=True)
+    error = models.CharField(max_length=500, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = 'catalog_stockpushlog'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['store', '-created_at'], name='cat_spl_store_created'),
+        ]
+
+    def __str__(self):
+        return f'{self.sku} -> {self.stock} ({self.source})'

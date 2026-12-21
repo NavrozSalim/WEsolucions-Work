@@ -1072,7 +1072,7 @@ def _run_managed_store_update(store, *, source='beat'):
 
     if marketplace_push_enabled and scraped > 0:
         try:
-            push = listing_service.push_inventory(user, store)
+            push = listing_service.push_inventory(user, store, source='scheduled_update')
             pushed = int(push.get('pushed') or 0)
             push_failed = int(push.get('failed') or 0)
             if not push.get('ok') and push.get('message'):
@@ -1389,7 +1389,7 @@ def run_store_update(self, store_id, source='beat'):
                 push_ok += 1
                 from catalog.marketplace_push import mark_mapping_pushed
 
-                mark_mapping_pushed(pm)
+                mark_mapping_pushed(pm, source='scheduled_update')
         except Exception as push_err:
             logger.warning(
                 "Push failed for scraped listing %s: %s",
@@ -1446,7 +1446,7 @@ def run_store_update(self, store_id, source='beat'):
                         push_ok += 1
                         from catalog.marketplace_push import mark_mapping_pushed
 
-                        mark_mapping_pushed(pm, now=now_ok)
+                        mark_mapping_pushed(pm, now=now_ok, source='scheduled_update')
                 for it in failed_list[:50]:
                     push_fail += 1
                     _record_push_error(it.get('sku') or '', Exception(it.get('error') or 'Bulk push failed'))
@@ -2105,7 +2105,7 @@ def _execute_store_push_listings_only(store_id, disable_schedule=False, vendor_i
                         continue
                     marked_pm_ids.add(pm.id)
                     succeeded += 1
-                    mark_mapping_pushed(pm, now=now_ok)
+                    mark_mapping_pushed(pm, now=now_ok, source='push_listings')
                     ReverbUpdateLog.objects.create(
                         product_mapping=pm,
                         status=ReverbUpdateLog.Status.SUCCESS,
@@ -2176,7 +2176,7 @@ def _execute_store_push_listings_only(store_id, disable_schedule=False, vendor_i
                     if listing_id in ok_set:
                         succeeded += 1
                         marked_pm_ids.add(pm.id)
-                        mark_mapping_pushed(pm, now=now_ok)
+                        mark_mapping_pushed(pm, now=now_ok, source='push_listings')
                         ReverbUpdateLog.objects.create(
                             product_mapping=pm,
                             status=ReverbUpdateLog.Status.SUCCESS,
@@ -2232,12 +2232,13 @@ def _execute_store_push_listings_only(store_id, disable_schedule=False, vendor_i
                             store,
                             price_by_vendor_id=price_by_vid,
                             price_fallback=price_fb,
+                            source='push_listings',
                         )
                         if not ok:
                             raise ValueError(err_or_warn or 'marketplace_push_failed')
                         from catalog.marketplace_push import mark_mapping_pushed
 
-                        mark_mapping_pushed(pm)
+                        mark_mapping_pushed(pm, source='push_listings')
                         ReverbUpdateLog.objects.create(
                             product_mapping=pm,
                             status=ReverbUpdateLog.Status.SUCCESS,
@@ -2366,6 +2367,7 @@ def run_store_critical_zero_inventory(store_id):
     from store_adapters.sears_adapter import SearsAPIError
     from store_adapters.walmart_adapter import WalmartAPIError
     from sync.models import SyncSchedule
+    from catalog.stock_push_log import record_stock_push
 
     logger = logging.getLogger(__name__)
     try:
@@ -2399,13 +2401,16 @@ def run_store_critical_zero_inventory(store_id):
             if 'stock' not in kwargs:
                 kwargs['stock'] = 0
             adapter.update_product(listing_id, **kwargs)
+            record_stock_push(pm, 0, source='critical_zero', price=pm.store_price)
             pushed += 1
         except (ReverbAPIError, SearsAPIError, WalmartAPIError, ValueError) as e:
             push_failed += 1
             logger.warning("Critical zero push failed for listing %s: %s", listing_id, e)
+            record_stock_push(pm, 0, source='critical_zero', ok=False, error=str(e))
         except Exception as e:
             push_failed += 1
             logger.warning("Critical zero push failed for listing %s: %s", listing_id, e)
+            record_stock_push(pm, 0, source='critical_zero', ok=False, error=str(e))
 
     store.is_active = False
     store.save()
@@ -2482,6 +2487,7 @@ def run_store_failed_zero_inventory(store_id):
                 store,
                 price_by_vendor_id=price_by_vid,
                 price_fallback=price_fb,
+                source='failed_zero',
             )
             if not ok:
                 push_failed += 1

@@ -137,6 +137,11 @@ class StoreListing(models.Model):
     )
     last_scrape_at = models.DateTimeField(null=True, blank=True)
     last_scrape_error = models.CharField(max_length=500, blank=True, default='')
+    last_pushed_stock = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text='Stock the last successful marketplace push sent (for the stock push history).',
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

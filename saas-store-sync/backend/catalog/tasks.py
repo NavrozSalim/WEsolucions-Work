@@ -3728,6 +3728,7 @@ def catalog_update_task(self, upload_id: str):
     Uses marketplace_id (listing ID) or SKU lookup; Reverb stores try Marketplace Parent SKU first.
     """
     from .models import ReverbUpdateLog
+    from .stock_push_log import record_stock_push
     from store_adapters.reverb_adapter import ReverbAdapter, ReverbAPIError
 
     try:
@@ -3761,6 +3762,7 @@ def catalog_update_task(self, upload_id: str):
             continue
         try:
             adapter.delete_product(listing_id)
+            record_stock_push(pm, 0, source='listing_ended')
             ReverbUpdateLog.objects.create(
                 product_mapping=pm,
                 status=ReverbUpdateLog.Status.SUCCESS,
@@ -3817,6 +3819,7 @@ def catalog_update_task(self, upload_id: str):
             pm.sync_status = 'synced'
             pm.last_sync_time = now_ok
             pm.save(update_fields=['sync_status', 'last_sync_time'])
+            record_stock_push(pm, pm.store_stock or 0, source='catalog_update', price=pm.store_price)
             ReverbUpdateLog.objects.create(
                 product_mapping=pm,
                 status=ReverbUpdateLog.Status.SUCCESS,

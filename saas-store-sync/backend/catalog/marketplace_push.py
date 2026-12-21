@@ -17,13 +17,29 @@ MANUAL_SYNC_STATUSES = ('synced', 'scraped', 'failed', 'needs_attention')
 _KEEP_FAILED_STATUSES = frozenset({'failed', 'needs_attention'})
 
 
-def mark_mapping_pushed(pm, *, now=None, clear_error: bool = False, scrape_error: str | None = None) -> None:
+def mark_mapping_pushed(
+    pm,
+    *,
+    now=None,
+    clear_error: bool = False,
+    scrape_error: str | None = None,
+    stock=None,
+    source: str = 'push',
+) -> None:
     """Record a successful stock push.
 
     A failed or needs-attention row stays failed. The push only sent its current
-    stock. Scraped and synced rows become synced.
+    stock. Scraped and synced rows become synced. ``stock`` is what was sent
+    (defaults to the row's stock after Temporary OFS); it goes to the stock push history.
     """
     from django.utils import timezone
+
+    from catalog.stock_push_log import record_stock_push
+    from catalog.temporary_ofs import clamp_mapping_stock
+
+    if stock is None:
+        stock = clamp_mapping_stock(pm, int(pm.store_stock or 0))
+    record_stock_push(pm, stock, source=source, price=pm.store_price)
 
     if now is None:
         now = timezone.now()
@@ -106,7 +122,7 @@ def ensure_sears_rrp_configured(store, kwargs: dict) -> None:
     )
 
 
-def _push_held_stock_only(pm, store) -> tuple[bool, str | None]:
+def _push_held_stock_only(pm, store, *, source: str = 'push') -> tuple[bool, str | None]:
     """Send stock 0 for a Temporary OFS SKU that has no store price yet.
 
     The usual push needs a price. A held SKU must still go to 0 on the marketplace,
@@ -119,8 +135,11 @@ def _push_held_stock_only(pm, store) -> tuple[bool, str | None]:
     listing_id = _resolve_listing_id_for_pm(adapter, pm, store)
     if not listing_id:
         return False, 'no_marketplace_child_sku'
+    from catalog.stock_push_log import record_stock_push
+
     try:
         adapter.update_inventory(listing_id, 0)
+        record_stock_push(pm, 0, source=source)
         return True, None
     except Exception as exc:
         logger.warning(
@@ -129,6 +148,7 @@ def _push_held_stock_only(pm, store) -> tuple[bool, str | None]:
             getattr(pm, 'marketplace_child_sku', None),
             exc,
         )
+        record_stock_push(pm, 0, source=source, ok=False, error=str(exc))
         return False, str(exc)[:500]
 
 
@@ -138,9 +158,12 @@ def push_product_mapping_to_marketplace(
     *,
     price_by_vendor_id=None,
     price_fallback=None,
+    source: str = 'push',
 ) -> tuple[bool, str | None]:
     """
     Push ``pm.store_price`` / ``pm.store_stock`` to the marketplace adapter.
+
+    ``source`` names the caller for the stock push history (``catalog.stock_push_log``).
 
     Sears: sale price = posted, standard price = computed RRP (when RRP discount % set).
     Returns ``(success, error_or_warning)``.
@@ -156,7 +179,7 @@ def push_product_mapping_to_marketplace(
     posted = quantize_posted_price(pm.store_price)
     if posted is None:
         if clamp_mapping_stock(pm, 1) == 0:
-            return _push_held_stock_only(pm, store)
+            return _push_held_stock_only(pm, store, source=source)
         return False, 'no_store_price'
 
     adapter = get_adapter(store)
@@ -180,8 +203,13 @@ def push_product_mapping_to_marketplace(
             f'(RRP) and Sale price (posted ${posted}) can be pushed together.'
         )
 
+    from catalog.stock_push_log import record_stock_push
+
+    sent_stock = kwargs.get('stock')
     try:
         adapter.update_product(listing_id, **kwargs)
+        if sent_stock is not None:
+            record_stock_push(pm, sent_stock, source=source, price=posted)
         warning = getattr(adapter, 'last_inventory_warning', None)
         if warning:
             logger.warning(
@@ -198,6 +226,8 @@ def push_product_mapping_to_marketplace(
             getattr(pm, 'marketplace_child_sku', None),
             exc,
         )
+        if sent_stock is not None:
+            record_stock_push(pm, sent_stock, source=source, ok=False, error=str(exc), price=posted)
         return False, str(exc)[:500]
 
 

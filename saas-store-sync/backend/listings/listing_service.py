@@ -4301,8 +4301,15 @@ def _enqueue_lasoo_inventory_push(user, store, listing_ids, *, vendor_code: str 
     }
 
 
-def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_async=False) -> dict:
-    """Push local price/stock to the marketplace (Manual sync for managed stores)."""
+def push_inventory(
+    user, store, listing_ids=None, vendor_code=None, *, allow_async=False, source: str = "manual_push",
+) -> dict:
+    """Push local price/stock to the marketplace (Manual sync for managed stores).
+
+    ``source`` names the caller in the stock push history (Etsy and Reverb).
+    """
+    from catalog.stock_push_log import record_stock_push
+
     kind = marketplace_kind(store.marketplace)
     empty_push = (
         "No marketplace listings for this vendor to push."
@@ -4483,6 +4490,7 @@ def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_asy
                     stock=listing.inventory,
                     sku=sku,
                 )
+                record_stock_push(listing, listing.inventory, source=source, price=price)
                 listing.external_product_key = str(listing_id)
                 listing.last_uploaded_at = now
                 listing.inventory_sync_status = InventorySyncStatus.SYNCED
@@ -4498,6 +4506,7 @@ def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_asy
                 pushed += 1
             except EtsyAPIError as exc:
                 row["error"] = str(exc)
+                record_stock_push(listing, listing.inventory, source=source, ok=False, error=str(exc), price=price)
                 failed += 1
                 listing.inventory_sync_status = InventorySyncStatus.FAILED
                 listing.save(update_fields=["inventory_sync_status", "updated_at"])
@@ -4572,6 +4581,7 @@ def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_asy
                 stock=listing.inventory,
                 currency=currency,
             )
+            record_stock_push(listing, listing.inventory, source=source, price=price)
             listing.external_product_key = listing_id
             listing.last_uploaded_at = now
             listing.inventory_sync_status = InventorySyncStatus.SYNCED
@@ -4587,6 +4597,7 @@ def push_inventory(user, store, listing_ids=None, vendor_code=None, *, allow_asy
             pushed += 1
         except ReverbAPIError as exc:
             row["error"] = str(exc) or "Reverb update failed."
+            record_stock_push(listing, listing.inventory, source=source, ok=False, error=row["error"], price=price)
             listing.inventory_sync_status = InventorySyncStatus.FAILED
             listing.last_scrape_error = row["error"][:500]
             listing.save(update_fields=["inventory_sync_status", "last_scrape_error", "updated_at"])
@@ -4694,6 +4705,7 @@ def critical_zero_inventory(user, store, *, failed_only: bool = False) -> dict:
 
     push_result = push_inventory(
         user, store, listing_ids=[str(l.id) for l in listings], allow_async=True,
+        source="failed_zero" if failed_only else "critical_zero",
     )
     deactivated = False
     if not failed_only:

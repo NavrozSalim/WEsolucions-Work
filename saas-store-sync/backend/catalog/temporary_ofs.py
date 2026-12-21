@@ -565,7 +565,7 @@ def _push_store_stock(store, user, hold_keys: set[str], found: dict[str, dict]) 
     sent = 0
     failed: list[str] = []
     for pm in mappings:
-        ok, err = push_product_mapping_to_marketplace(pm, store)
+        ok, err = push_product_mapping_to_marketplace(pm, store, source='temporary_ofs')
         if ok:
             sent += 1
         elif err:
@@ -573,7 +573,9 @@ def _push_store_stock(store, user, hold_keys: set[str], found: dict[str, dict]) 
     if listings:
         owner = getattr(store, 'user', None) or user
         try:
-            result = push_inventory(owner, store, [row.id for row in listings], allow_async=False)
+            result = push_inventory(
+                owner, store, [row.id for row in listings], allow_async=False, source='temporary_ofs',
+            )
         except MarketplaceError as exc:
             failed.append(str(exc))
         else:

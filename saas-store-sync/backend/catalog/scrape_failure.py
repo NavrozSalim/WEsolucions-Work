@@ -213,6 +213,7 @@ def _push_fallback_listing(pm, store, price_by_vendor_id=None, price_fallback=No
             store,
             price_by_vendor_id=price_by_vendor_id,
             price_fallback=price_fallback,
+            source='no_price_fallback',
         )
         if not ok and err:
             combined = f'{pm.scrape_error or ""}; fallback_push: {err}'.strip('; ').strip()
@@ -256,6 +257,7 @@ def _push_zero_stock_for_failed(pm, store) -> None:
             store,
             price_by_vendor_id=price_by_vid,
             price_fallback=price_fb,
+            source='scrape_failed',
         )
         if not ok and err:
             combined = f'{pm.scrape_error or ""}; zero_push: {err}'.strip('; ').strip()
