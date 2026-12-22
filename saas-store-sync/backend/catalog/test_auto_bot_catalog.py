@@ -126,6 +126,49 @@ class SendToAutoBotTests(TestCase):
         data = self.prepare(vendor_id=str(self.vendor2.id)).json()
         self.assertEqual([r['sku'] for r in data['preview']], ['EBAY'])
 
+    def test_status_stock_and_search_filters(self):
+        self.add('GTR-IN', stock=5)
+        self.add('GTR-OUT', stock=0, status='synced')
+        self.add('GTR-BAD', price='489.99', stock=0, status='failed')
+        self.add('GTR-HELD', stock=9)
+        self.add('GTR-WAIT', status='pending')
+        self.add('DRUM', stock=2)
+        TemporaryOfsSku.objects.create(store=self.store, sku_key='gtr-held', sku='GTR-HELD')
+        invalidate_ofs_keys()
+
+        def skus(**body):
+            data = self.prepare(**body).json()
+            self.assertEqual(data['count'], len(data['preview']))
+            return {r['sku'] for r in data['preview']}, data['skipped']['pending']
+
+        self.assertEqual(skus(status='failed'), ({'GTR-BAD'}, 0))
+        self.assertEqual(skus(stock='in'), ({'GTR-IN', 'DRUM'}, 1))
+        self.assertEqual(skus(stock='out'), ({'GTR-OUT', 'GTR-BAD', 'GTR-HELD'}, 1))
+        self.assertEqual(skus(search='gtr', stock='in'), ({'GTR-IN'}, 1))
+        self.assertEqual(skus(search='drum'), ({'DRUM'}, 0))
+        self.assertEqual(skus(search='gtr', status='synced', stock='in'), (set(), 0))
+
+    def test_pending_and_unknown_filters_are_refused(self):
+        self.add('A')
+        for body in ({'status': 'pending'}, {'status': 'nope'}, {'stock': 'nope'}):
+            self.assertEqual(self.prepare(**body).status_code, 400, body)
+
+    def test_a_filter_cannot_hide_a_sku_clash(self):
+        self.add('CLASH', stock=0)
+        self.add('CLASH', stock=5, status='synced')
+        for body in ({'stock': 'in'}, {'status': 'synced'}):
+            data = self.prepare(**body).json()
+            self.assertEqual((data['count'], data['skipped']['duplicate']), (0, 1), body)
+
+    def test_filtered_file_is_the_one_sent(self):
+        self.add('IN', stock=5)
+        self.add('OUT', stock=0)
+        snapshot = self.prepare(stock='in').json()['snapshot']
+        self.prepare()  # an older request finishing later must not replace what the user checked
+        self.assertEqual(self.send(snapshot).status_code, 201)
+        with HebScrapeJob.objects.get().input_file.open('rb') as fh:
+            self.assertEqual([r[1] for r in self.rows(fh.read())[1:]], ['IN'])
+
     def test_changed_only_compares_with_finished_files(self):
         self.add('SAME', price='10', stock=5)
         self.add('PRICE', price='11', stock=5)
@@ -179,7 +222,9 @@ class SendToAutoBotTests(TestCase):
     def test_old_snapshot_and_empty_file_are_refused(self):
         self.add('A', status='pending')
         old = self.prepare().json()['snapshot']
-        new = self.prepare().json()['snapshot']
+        for _ in range(4):
+            new = self.prepare().json()['snapshot']
+        self.assertEqual(self.send('nonsense').status_code, 410)
         self.assertEqual(self.send(old).status_code, 410)
         self.assertEqual(self.api.get(self.url('file'), {'snapshot': old}).status_code, 410)
         self.assertEqual(self.send(new).status_code, 400)

@@ -45,11 +45,14 @@ export function downloadAutoBotFile(jobId, kind) {
 
 
 /** Catalog page: build a store's price and stock file for the bot. Nothing is queued yet. */
-export async function prepareCatalogBotFile(storeId, { storeName, vendorId, scope }) {
+export async function prepareCatalogBotFile(storeId, { storeName, vendorId, scope, status, stock, search }) {
     const response = await api.post(`/stores/${storeId}/catalog/auto-bot/prepare/`, {
         store_name: storeName,
         vendor_id: vendorId || '',
         scope,
+        status: status || '',
+        stock: stock || '',
+        search: search || '',
     });
     return response.data;
 }

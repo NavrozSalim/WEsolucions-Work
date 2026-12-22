@@ -9,6 +9,7 @@ Rules for the rows:
   - A failed product goes with quantity 0 and a blank price (the bots leave a blank price alone), so the
     fallback listing price is never sent.
   - A SKU on the Temporary OFS list goes with quantity 0.
+  - The status, stock and search filters only narrow the file. Stock is the quantity the file would send.
 """
 from __future__ import annotations
 
@@ -33,14 +34,17 @@ from .excel_jobs import JOB_TYPES
 from .marketplace_catalog import store_is_etsy, store_is_reverb
 from .marketplace_push import MANUAL_SYNC_STATUSES, quantize_posted_price
 from .models import HebScrapeJob, ProductMapping
+from .product_filters import product_search_q
 from .temporary_ofs import clamp_mapping_stock
 
 logger = logging.getLogger(__name__)
 
 HEADER = ['store_name', 'sku', 'price', 'quantity']
 SCOPES = ('changed', 'all')
+STOCKS = ('', 'in', 'out')
 PREVIEW_ROWS = 5
 SNAPSHOT_TTL = 60 * 60
+SNAPSHOTS_KEPT = 4
 LAPTOP_ONLINE = timedelta(minutes=2)
 _FAILED = ('failed', 'needs_attention')
 _TWO_PLACES = Decimal('0.01')
@@ -147,30 +151,50 @@ def last_updated(user, store, job_type: str, store_name: str) -> dict[str, list[
     return seen
 
 
-def build_rows(user, store, store_name: str, *, vendor_id=None, scope: str = 'changed') -> tuple[list, dict]:
-    """Rows as ``[mapping id, sku, price, quantity]`` and how many products were left out, by reason."""
+def build_rows(
+    user, store, store_name: str, *, vendor_id=None, scope: str = 'changed',
+    status: str = '', stock: str = '', search: str = '',
+) -> tuple[list, dict]:
+    """Rows as ``[mapping id, sku, price, quantity]`` and how many matching products were left out, by reason."""
     base = ProductMapping.objects.filter(store=store, is_active=True)
     if vendor_id:
         base = base.filter(product__vendor_id=vendor_id)
     ready = base.filter(sync_status__in=MANUAL_SYNC_STATUSES)
-    skipped = {'pending': base.count() - ready.count(), 'not_ready': 0, 'no_sku': 0, 'duplicate': 0, 'unchanged': 0}
+    wanted = base.filter(product_search_q(search)) if search else base
+    skipped = {
+        # With a status chosen, pending products are simply not part of the choice.
+        'pending': 0 if status else wanted.exclude(sync_status__in=MANUAL_SYNC_STATUSES).count(),
+        'not_ready': 0, 'no_sku': 0, 'duplicate': 0, 'unchanged': 0,
+    }
+    # None means every ready product. The filters are applied after the duplicate check below, so they
+    # cannot hide one of two products that disagree about the same listing.
+    matching = None
+    if status or search:
+        chosen = wanted.filter(sync_status__in=[status] if status else MANUAL_SYNC_STATUSES)
+        matching = set(chosen.values_list('id', flat=True))
 
     by_sku: dict[str, list] = {}
     for pm in ready.select_related('product').order_by('product__vendor_sku', 'id').iterator(chunk_size=2000):
         sku = (pm.marketplace_child_sku or '').strip() or (pm.marketplace_parent_sku or '').strip()
+        matches = matching is None or pm.id in matching
         if not sku:
-            skipped['no_sku'] += 1
+            skipped['no_sku'] += matches
             continue
         values = _row_for(pm)
         if values is None:
-            skipped['not_ready'] += 1
+            skipped['not_ready'] += matches
             continue
-        by_sku.setdefault(sku, []).append([str(pm.id), sku, *values])
+        if stock and (int(values[1]) > 0) != (stock == 'in'):
+            matches = False
+        by_sku.setdefault(sku, []).append(([str(pm.id), sku, *values], matches))
 
     before = last_updated(user, store, job_type_for(store), store_name) if scope == 'changed' else {}
     rows = []
-    for sku, found in by_sku.items():
-        if len({(price, quantity) for _, _, price, quantity in found}) > 1:
+    for sku, products in by_sku.items():
+        found = [row for row, matches in products if matches]
+        if not found:
+            continue
+        if len({(row[2], row[3]) for row, _ in products}) > 1:
             # Two products disagree about one listing: sending either could be wrong.
             skipped['duplicate'] += len(found)
             continue
@@ -205,14 +229,25 @@ def workbook_bytes(store_name: str, rows: list) -> bytes:
 
 # --- snapshot ----------------------------------------------------------------------------------------
 
-def _snapshot_key(user, store) -> str:
-    # One per user and store: a new preview replaces the last one, so they do not pile up in Redis.
-    return f'autobot:catalog:{user.id}:{store.id}'
+def _snapshot_key(user, store, snapshot_id='recent') -> str:
+    return f'autobot:catalog:{user.id}:{store.id}:{snapshot_id}'
+
+
+def save_snapshot(user, store, data: dict) -> None:
+    """Keep the last few, not just one: with quick filter changes an older preview can finish last."""
+    cache.set(_snapshot_key(user, store, data['id']), data, SNAPSHOT_TTL)
+    recent = [data['id'], *(cache.get(_snapshot_key(user, store)) or [])]
+    for old in recent[SNAPSHOTS_KEPT:]:
+        cache.delete(_snapshot_key(user, store, old))
+    cache.set(_snapshot_key(user, store), recent[:SNAPSHOTS_KEPT], SNAPSHOT_TTL)
 
 
 def load_snapshot(user, store, snapshot_id) -> dict:
-    data = cache.get(_snapshot_key(user, store))
-    if not data or data['id'] != str(snapshot_id or ''):
+    try:
+        data = cache.get(_snapshot_key(user, store, uuid.UUID(str(snapshot_id)).hex))
+    except ValueError:
+        data = None
+    if not data:
         raise AutoBotCatalogError('This file is out of date. Refresh it and check it again.', 'expired')
     return data
 
@@ -254,7 +289,10 @@ def laptop_state(tokens, vendor: str, store_name: str) -> dict:
     return {'state': 'busy', 'laptop': online[0].label}
 
 
-def prepare(user, store, *, store_name: str, vendor_id=None, scope: str = 'changed') -> dict:
+def prepare(
+    user, store, *, store_name: str, vendor_id=None, scope: str = 'changed',
+    status: str = '', stock: str = '', search: str = '',
+) -> dict:
     job_type = job_type_for(store)
     if not job_type:
         raise AutoBotCatalogError('The Auto Bot only works with Reverb and Etsy stores.')
@@ -262,7 +300,13 @@ def prepare(user, store, *, store_name: str, vendor_id=None, scope: str = 'chang
         raise AutoBotCatalogError('Enter the store name the bot uses.')
     if scope not in SCOPES:
         raise AutoBotCatalogError('Choose changed products or all products.')
-    rows, skipped = build_rows(user, store, store_name, vendor_id=vendor_id, scope=scope)
+    if status == 'pending':
+        raise AutoBotCatalogError('Pending products are never sent to the bot. Choose another status.')
+    if (status and status not in MANUAL_SYNC_STATUSES) or stock not in STOCKS:
+        raise AutoBotCatalogError('Choose a status and stock filter from the list.')
+    rows, skipped = build_rows(
+        user, store, store_name, vendor_id=vendor_id, scope=scope, status=status, stock=stock, search=search,
+    )
     stamp = timezone.localtime().strftime('%Y-%m-%d %H%M')
     snapshot = {
         'id': uuid.uuid4().hex,
@@ -271,7 +315,7 @@ def prepare(user, store, *, store_name: str, vendor_id=None, scope: str = 'chang
         'file_name': f'{store_name} price and stock {stamp}.xlsx'.replace('/', '-').replace('\\', '-'),
         'rows': rows,
     }
-    cache.set(_snapshot_key(user, store), snapshot, SNAPSHOT_TTL)
+    save_snapshot(user, store, snapshot)
     return {
         'snapshot': snapshot['id'],
         'store_name': store_name,
@@ -318,5 +362,5 @@ def send(user, store, snapshot_id) -> tuple[HebScrapeJob, int]:
             f'{job.id}_catalog.xlsx', ContentFile(workbook_bytes(store_name, rows)), save=False,
         )
         job.save()
-    cache.delete(_snapshot_key(user, store))
+    cache.delete(_snapshot_key(user, store, snapshot['id']))
     return job, len(snapshot['rows']) - len(rows)

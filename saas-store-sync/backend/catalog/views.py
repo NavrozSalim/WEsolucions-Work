@@ -291,14 +291,9 @@ class ProductMappingViewSet(viewsets.ModelViewSet):
 
         search = (params.get('q') or params.get('search') or '').strip()
         if search:
-            qs = qs.filter(
-                Q(product__vendor_sku__icontains=search)
-                | Q(marketplace_child_sku__icontains=search)
-                | Q(marketplace_parent_sku__icontains=search)
-                | Q(title__icontains=search)
-                | Q(product__vendor__name__icontains=search)
-                | Q(product__vendor__code__icontains=search)
-            )
+            from catalog.product_filters import product_search_q
+
+            qs = qs.filter(product_search_q(search))
 
         return qs.order_by('product__vendor_sku', 'id')
 

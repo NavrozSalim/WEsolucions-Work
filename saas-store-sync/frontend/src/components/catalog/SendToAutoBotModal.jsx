@@ -24,8 +24,18 @@ const SKIPPED = [
 
 const SCOPES = [
     ['changed', 'Only changed products', 'Price or stock is different from what the bot last updated.'],
-    ['all', 'All products', 'Every product that has a price and stock ready. A big file can take the bot days.'],
+    ['all', 'All products', 'Every product matching the filter that has a price and stock ready. A big file can take the bot days.'],
 ];
+
+// Pending is not a choice: those products are never sent.
+const STATUSES = [
+    ['', 'Any status'],
+    ['synced', 'Synced'],
+    ['scraped', 'Scrape'],
+    ['needs_attention', 'Needs attention'],
+    ['failed', 'Failed'],
+];
+const STOCKS = [['', 'Any stock'], ['in', 'In stock'], ['out', 'Out of stock (0)']];
 
 function errorText(err, fallback) {
     const data = err?.response?.data;
@@ -57,10 +67,14 @@ export default function SendToAutoBotModal({ open, ...props }) {
     return open ? <SendToAutoBotDialog key={props.storeId} {...props} /> : null;
 }
 
-function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [] }) {
+function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [], pageStatus = '', pageSearch = '' }) {
     const [name, setName] = useState(() => savedName(storeId) || storeName || '');
     const [vendorId, setVendorId] = useState('');
     const [scope, setScope] = useState('changed');
+    // Starts from the filter already set on the Catalog page.
+    const [status, setStatus] = useState(() => (STATUSES.some(([value]) => value === pageStatus) ? pageStatus : ''));
+    const [stock, setStock] = useState('');
+    const [search, setSearch] = useState(pageSearch);
     const [file, setFile] = useState(null);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState('');
@@ -79,14 +93,16 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [] }) {
             return;
         }
         try {
-            const data = await prepareCatalogBotFile(storeId, { storeName: name.trim(), vendorId, scope });
+            const data = await prepareCatalogBotFile(storeId, {
+                storeName: name.trim(), vendorId, scope, status, stock, search: search.trim(),
+            });
             if (request === requestRef.current) setFile(data);
         } catch (err) {
             if (request === requestRef.current) setError(errorText(err, 'Could not build the file. Try again.'));
         } finally {
             if (request === requestRef.current) setLoading(false);
         }
-    }, [storeId, name, vendorId, scope]);
+    }, [storeId, name, vendorId, scope, status, stock, search]);
 
     useEffect(() => {
         // The old file no longer matches the choices, so it cannot be sent while the new one is built.
@@ -127,6 +143,14 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [] }) {
         } catch { /* only a convenience */ }
         setSent({ ...data, count: file.count - (data.removed || 0) });
     }, 'Could not send the file. Try again.');
+
+    const filtered = !!(vendorId || status || stock || search.trim());
+    const clearFilters = () => {
+        setVendorId('');
+        setStatus('');
+        setStock('');
+        setSearch('');
+    };
 
     const ready = !!file && !loading && !busy;
     const [tone, notice] = file ? laptopNotice(file) : [];
@@ -169,22 +193,58 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [] }) {
                     </div>
                 ) : (
                     <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-                        <div className="grid gap-4 sm:grid-cols-2">
+                        <div>
                             <label className="block space-y-1">
                                 <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Store name for the bot</span>
                                 <input className={FIELD} value={name} maxLength={64} disabled={!!busy} onChange={(e) => setName(e.target.value)} />
                                 <span className={`block ${MUTED}`}>Written on every row. It must match the name in the laptop&apos;s bot.</span>
                             </label>
-                            {vendors.length > 1 && (
-                                <label className="block space-y-1">
-                                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Vendor</span>
-                                    <ThemedSelect className={FIELD} value={vendorId} disabled={!!busy} onChange={(e) => setVendorId(e.target.value)}>
+                        </div>
+
+                        <div>
+                            <div className="mb-1.5 flex items-center justify-between gap-3">
+                                <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Filter</span>
+                                {filtered && (
+                                    <button
+                                        type="button"
+                                        onClick={clearFilters}
+                                        disabled={!!busy}
+                                        className="text-xs font-medium text-accent-600 hover:underline dark:text-accent-400"
+                                    >
+                                        Clear filter
+                                    </button>
+                                )}
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                                <input
+                                    type="search"
+                                    className={FIELD}
+                                    value={search}
+                                    maxLength={200}
+                                    disabled={!!busy}
+                                    placeholder="Search SKU, title, vendor..."
+                                    aria-label="Search SKU, title or vendor"
+                                    onChange={(e) => setSearch(e.target.value)}
+                                />
+                                {vendors.length > 1 && (
+                                    <ThemedSelect className={FIELD} aria-label="Vendor" value={vendorId} disabled={!!busy} onChange={(e) => setVendorId(e.target.value)}>
                                         <option value="">All vendors</option>
                                         {vendors.map((v) => (
                                             <option key={String(v.id)} value={String(v.id)}>{vendorName(v.name || v.code) || 'Vendor'}</option>
                                         ))}
                                     </ThemedSelect>
-                                </label>
+                                )}
+                                <ThemedSelect className={FIELD} aria-label="Status" value={status} disabled={!!busy} onChange={(e) => setStatus(e.target.value)}>
+                                    {STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                </ThemedSelect>
+                                <ThemedSelect className={FIELD} aria-label="Stock" value={stock} disabled={!!busy} onChange={(e) => setStock(e.target.value)}>
+                                    {STOCKS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                </ThemedSelect>
+                            </div>
+                            {pageStatus === 'pending' && !status && (
+                                <p className={`mt-1.5 ${MUTED}`}>
+                                    The Catalog page is filtered to Pending, but pending products are never sent, so this shows every other status.
+                                </p>
                             )}
                         </div>
 
@@ -213,7 +273,7 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [] }) {
                                         {file.count.toLocaleString()} product{file.count === 1 ? '' : 's'} in the file
                                     </p>
                                     <ul className="mt-1.5 space-y-1 text-sm text-slate-500 dark:text-slate-400">
-                                        {SKIPPED.filter(([key]) => key === 'pending' || file.skipped[key] > 0).map(([key, label]) => (
+                                        {SKIPPED.filter(([key]) => (key === 'pending' && !status) || file.skipped[key] > 0).map(([key, label]) => (
                                             <li key={key} className="flex justify-between gap-3">
                                                 <span>{label}</span>
                                                 <span className="tabular-nums text-slate-900 dark:text-slate-100">{file.skipped[key].toLocaleString()}</span>

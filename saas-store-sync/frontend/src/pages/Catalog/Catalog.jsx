@@ -3939,6 +3939,8 @@ export default function Catalog() {
                 storeId={selectedStore}
                 storeName={selectedStoreData?.name || ''}
                 vendors={storeVendors}
+                pageStatus={statusFilter}
+                pageSearch={search.trim()}
             />
             <TemporaryOfsModal
                 open={temporaryOfsOpen && !!selectedStore}

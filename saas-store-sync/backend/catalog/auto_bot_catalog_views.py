@@ -1,6 +1,6 @@
 """Catalog page, Send to Auto Bot (rules in ``auto_bot_catalog``).
 
-  POST /api/v1/stores/<store>/catalog/auto-bot/prepare/   {store_name, vendor_id, scope}
+  POST /api/v1/stores/<store>/catalog/auto-bot/prepare/   {store_name, vendor_id, scope, status, stock, search}
   GET  /api/v1/stores/<store>/catalog/auto-bot/file/?snapshot=<id>
   POST /api/v1/stores/<store>/catalog/auto-bot/send/      {snapshot}
 """
@@ -56,6 +56,9 @@ class CatalogAutoBotPrepareView(_Base):
                 request.user, store, store_name=name,
                 vendor_id=vendor.id if vendor else None,
                 scope=str(request.data.get('scope') or 'changed'),
+                status=str(request.data.get('status') or '').strip(),
+                stock=str(request.data.get('stock') or '').strip(),
+                search=str(request.data.get('search') or '').strip()[:200],
             )
         except bot_file.AutoBotCatalogError as exc:
             return _error(exc)
