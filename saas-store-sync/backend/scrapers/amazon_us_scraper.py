@@ -94,6 +94,8 @@ _BUYBOX_FORM_SELECTORS = (
 )
 
 _NO_FEATURED_OFFER_PHRASE_RE = re.compile(r"no featured offers available", re.I)
+# #availability wording for a product nobody can buy right now (checked only with no price and no buy button).
+_UNAVAILABLE_PHRASES = ("currently unavailable", "out of stock", "sold out")
 
 _ADD_TO_CART_SELECTORS = (
     "#add-to-cart-button",
@@ -338,6 +340,22 @@ class AmazonParser:
     def oos_without_offer_result(cls, soup: BeautifulSoup):
         """Successful scrape: no featured offer, so stock 0 and no leftover 3P price."""
         if not cls.has_no_featured_offer(soup):
+            return None
+        return ScrapeResult.ok(price=None, stock=0, title=cls.extract_title(soup))
+
+    @classmethod
+    def unavailable_without_price_result(cls, soup: BeautifulSoup):
+        """Successful scrape: "Currently unavailable" with no price and no buy button, so stock 0.
+
+        Before, this page was "no price" and went to Chrome, which read the same
+        page for 1-2 minutes and ended at stock 0 anyway. Seen 2026-12-22: 184 of
+        188 Chrome runs in 30 minutes started from "no price".
+        """
+        el = soup.select_one("#availability") if soup is not None else None
+        if el is None or _amazon_node_hidden(el) or cls.has_visible_add_to_cart(soup):
+            return None
+        text = " ".join(el.get_text(" ", strip=True).split()).lower()
+        if not any(phrase in text for phrase in _UNAVAILABLE_PHRASES):
             return None
         return ScrapeResult.ok(price=None, stock=0, title=cls.extract_title(soup))
 
@@ -1050,6 +1068,10 @@ HTTP_TIMEOUT_ERRORS = (requests.Timeout, curl_errors.Timeout)
 HTTP_CONNECTION_ERRORS = (requests.ConnectionError, curl_errors.ConnectionError)
 HTTP_REQUEST_ERRORS = (requests.RequestException, curl_errors.RequestException)
 _SESSION_PROXY_KEY = "amazon_us_http_proxy"
+# Sessions of the other proxies this lane has used, by proxy index (rotation).
+_PARKED_SESSIONS_KEY = "amazon_us_http_parked"
+# What belongs to one proxy's HTTP session and moves with it when parked.
+_PER_PROXY_KEYS = ("amazon_http_session", _SESSION_PROXY_KEY, "amazon_http_zip_set", "amazon_http_zip_tries")
 ZIP_MAX_TRIES = 2  # delivery-location resets per HTTP session
 _SHOPPING_PROMPT = "blocked_shopping_prompt"
 # HTTP answers that mean the product page does not exist (Amazon's 404).
@@ -1135,16 +1157,58 @@ class AmazonHTTP:
                 existing.close()
             except Exception:
                 pass
+        s = cls._new_http_session(assignment)
+        if session_dict is not None:
+            session_dict["amazon_http_session"] = s
+            session_dict[_SESSION_PROXY_KEY] = assignment
+            session_dict.pop("amazon_http_zip_set", None)
+        return s
+
+    @staticmethod
+    def _new_http_session(assignment) -> curl_requests.Session:
         s = curl_requests.Session(impersonate=HTTP_IMPERSONATE)
         for name, value in _USD_COOKIES.items():
             s.cookies.set(name, value, domain=_US_COOKIE_DOMAIN, path="/", secure=True)
         if assignment is not None:
             s.proxies = assignment.as_requests_proxy()
             logger.info("Amazon US HTTP session via proxy %s", assignment.label)
-        if session_dict is not None:
-            session_dict["amazon_http_session"] = s
-            session_dict[_SESSION_PROXY_KEY] = assignment
-            session_dict.pop("amazon_http_zip_set", None)
+        return s
+
+    @classmethod
+    def _use_proxy(cls, session_dict: dict, assignment) -> curl_requests.Session:
+        """Make ``assignment``'s own HTTP session current and park the one in use.
+
+        Cookies and the delivery ZIP belong to one IP, so each proxy keeps its
+        own session for the whole lane: the ZIP is set once per proxy, not
+        again every time the lane comes back to it.
+        """
+        current = session_dict.get(_SESSION_PROXY_KEY)
+        existing = session_dict.get("amazon_http_session")
+        if existing is not None and current is not None and current.index == assignment.index:
+            return existing
+        parked = session_dict.setdefault(_PARKED_SESSIONS_KEY, {})
+        if existing is not None and current is not None:
+            older = parked.get(current.index, {}).get("amazon_http_session")
+            if older is not None and older is not existing:
+                try:
+                    older.close()  # replaced after a retry moved this lane back to the proxy
+                except Exception:
+                    pass
+            parked[current.index] = {k: session_dict[k] for k in _PER_PROXY_KEYS if k in session_dict}
+        elif existing is not None:
+            try:
+                existing.close()
+            except Exception:
+                pass
+        for key in _PER_PROXY_KEYS:
+            session_dict.pop(key, None)
+        saved = parked.pop(assignment.index, None)
+        if saved:
+            session_dict.update(saved)
+            return session_dict["amazon_http_session"]
+        s = cls._new_http_session(assignment)
+        session_dict["amazon_http_session"] = s
+        session_dict[_SESSION_PROXY_KEY] = assignment
         return s
 
     @classmethod
@@ -1189,11 +1253,19 @@ class AmazonHTTP:
     @classmethod
     def fetch(cls, url: str, session_dict: dict = None) -> ScrapeResult:
         """Fetch an Amazon product page via HTTP and parse price/stock/title."""
-        from .amazon_us_proxies import wait_for_gap
+        from .amazon_us_proxies import reserve_ready_proxy, wait_for_gap
 
-        s = cls._get_session(session_dict)
-        cls._ensure_zip(s, url, session_dict)
-        wait_for_gap((session_dict or {}).get(_SESSION_PROXY_KEY))
+        # Rotation: the page goes to whichever proxy is free (its shared gap has
+        # passed on every worker). Without one, the lane keeps its own proxy and
+        # waits out that proxy's gap, as before.
+        free = reserve_ready_proxy() if session_dict is not None else None
+        if free is not None:
+            s = cls._use_proxy(session_dict, free)
+            cls._ensure_zip(s, url, session_dict)
+        else:
+            s = cls._get_session(session_dict)
+            cls._ensure_zip(s, url, session_dict)
+            wait_for_gap((session_dict or {}).get(_SESSION_PROXY_KEY))
         try:
             resp = s.get(url, timeout=FETCH_TIMEOUT, allow_redirects=True)
         except HTTP_TIMEOUT_ERRORS:
@@ -1253,6 +1325,9 @@ class AmazonHTTP:
             )
 
         if price is None:
+            unavailable = AmazonParser.unavailable_without_price_result(soup)
+            if unavailable is not None:
+                return unavailable
             return ScrapeResult.fail("no_price", "Price not found via HTTP", html, "amazon_us", url)
 
         if stock is None and price is not None:
@@ -1682,6 +1757,9 @@ class AmazonScraper:
             )
 
         if price is None:
+            unavailable = AmazonParser.unavailable_without_price_result(soup)
+            if unavailable is not None:
+                return unavailable
             data = AmazonParser.parse_full(soup, url, html)
             processed = AmazonUSBusinessRules.process_scraped_data(data)
             if processed.get("error_details"):
@@ -2051,8 +2129,10 @@ def close_amazon_us_session(session):
     session.pop("amazon_http_zip_tries", None)
     session.pop(_SESSION_PROXY_KEY, None)
     http_sess = session.pop("amazon_http_session", None)
-    if http_sess:
-        try:
-            http_sess.close()
-        except Exception:
-            pass
+    parked = session.pop(_PARKED_SESSIONS_KEY, None) or {}
+    for sess in [http_sess, *(p.get("amazon_http_session") for p in parked.values())]:
+        if sess:
+            try:
+                sess.close()
+            except Exception:
+                pass

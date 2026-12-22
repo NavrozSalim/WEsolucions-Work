@@ -474,3 +474,56 @@ class TestAmazonUSDeliveryShipping(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+UNAVAILABLE_HTML = """
+<html><body>
+  <span id="productTitle">Old garden hose reel</span>
+  <div id="desktop_buybox">
+    <div id="availability"><span class="a-color-price">Currently unavailable.</span>
+      <span>We don't know when or if this item will be back in stock.</span></div>
+    <span>Add to List</span>
+  </div>
+</body></html>
+"""
+
+
+class TestAmazonUSCurrentlyUnavailable(unittest.TestCase):
+    """A "Currently unavailable" page is stock 0 at once, not "no price" sent on to Chrome."""
+
+    def test_currently_unavailable_without_price_is_stock_zero(self):
+        soup = BeautifulSoup(UNAVAILABLE_HTML, "html.parser")
+        self.assertIsNone(AmazonParser.extract_price(soup, UNAVAILABLE_HTML))
+        result = AmazonParser.unavailable_without_price_result(soup)
+        self.assertTrue(result.success)
+        self.assertIsNone(result.price)
+        self.assertEqual(result.stock, 0)
+        self.assertIn("garden hose", result.title or "")
+
+    def test_buy_button_means_it_is_not_unavailable(self):
+        html = UNAVAILABLE_HTML.replace(
+            "<span>Add to List</span>",
+            '<input id="add-to-cart-button" name="submit.add-to-cart" type="submit" value="Add to Cart">',
+        )
+        self.assertIsNone(AmazonParser.unavailable_without_price_result(BeautifulSoup(html, "html.parser")))
+
+    def test_in_stock_wording_is_left_alone(self):
+        html = UNAVAILABLE_HTML.replace("Currently unavailable.", "In Stock").replace(
+            "We don't know when or if this item will be back in stock.", "")
+        self.assertIsNone(AmazonParser.unavailable_without_price_result(BeautifulSoup(html, "html.parser")))
+
+    def test_http_fetch_returns_stock_zero_without_chrome(self):
+        from unittest import mock
+
+        from scrapers.amazon_us_scraper import AmazonHTTP, close_amazon_us_session
+
+        page = mock.MagicMock(status_code=200, text=UNAVAILABLE_HTML, url="https://www.amazon.com/dp/B001MXG49U")
+        state = {"amazon_http_zip_set": True}
+        self.addCleanup(close_amazon_us_session, state)
+        with mock.patch("scrapers.amazon_us_proxies.acquire_proxy", return_value=None), \
+                mock.patch("scrapers.amazon_us_proxies.wait_for_gap"), \
+                mock.patch("curl_cffi.requests.Session.get", return_value=page), \
+                mock.patch("curl_cffi.requests.Session.post", side_effect=RuntimeError("no network")):
+            result = AmazonHTTP.fetch("https://www.amazon.com/dp/B001MXG49U", state)
+        self.assertTrue(result.success)
+        self.assertEqual(result.stock, 0)
