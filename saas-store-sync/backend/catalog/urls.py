@@ -58,6 +58,11 @@ from .excel_ingest_views import (
     ExcelIngestNextJobView,
     ExcelIngestResultView,
 )
+from .auto_bot_catalog_views import (
+    CatalogAutoBotFileView,
+    CatalogAutoBotPrepareView,
+    CatalogAutoBotSendView,
+)
 from .auto_bot_views import (
     AutoBotJobCancelView,
     AutoBotJobDetailView,
@@ -117,6 +122,9 @@ urlpatterns = [
         CatalogPushListingsCancelView.as_view(),
         name='store-catalog-push-listings-cancel',
     ),
+    path('stores/<uuid:store_pk>/catalog/auto-bot/prepare/', CatalogAutoBotPrepareView.as_view(), name='catalog-auto-bot-prepare'),
+    path('stores/<uuid:store_pk>/catalog/auto-bot/file/', CatalogAutoBotFileView.as_view(), name='catalog-auto-bot-file'),
+    path('stores/<uuid:store_pk>/catalog/auto-bot/send/', CatalogAutoBotSendView.as_view(), name='catalog-auto-bot-send'),
     path('stores/<uuid:store_pk>/catalog/critical-zero/', StoreCriticalZeroView.as_view(), name='catalog-critical-zero'),
     path('stores/<uuid:store_pk>/catalog/failed-zero/', StoreFailedZeroInventoryView.as_view(), name='catalog-failed-zero'),
     path('stores/<uuid:store_pk>/catalog/reset-pending/', CatalogResetListingsPendingView.as_view(), name='catalog-reset-pending'),

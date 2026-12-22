@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+    Bot,
     Search,
     UploadCloud,
     Send,
@@ -54,6 +55,7 @@ import {
     getMydealTemplateStatus,
 } from '../../services/catalogService';
 import MydealUploadModal from '../../components/catalog/MydealUploadModal';
+import SendToAutoBotModal from '../../components/catalog/SendToAutoBotModal';
 import TemporaryOfsModal from '../../components/catalog/TemporaryOfsModal';
 import MydealMarketplaceUploadModal from '../../components/catalog/MydealMarketplaceUploadModal';
 import ListingFormModal from '../../components/listings/ListingFormModal';
@@ -1132,6 +1134,7 @@ export default function Catalog() {
     const [marketplaceLookupOpen, setMarketplaceLookupOpen] = useState(false);
     const [createdReloadNonce, setCreatedReloadNonce] = useState(0);
     const [mydealUploadOpen, setMydealUploadOpen] = useState(false);
+    const [autoBotOpen, setAutoBotOpen] = useState(false);
     const [temporaryOfsOpen, setTemporaryOfsOpen] = useState(false);
     const [mydealDownloadOpen, setMydealDownloadOpen] = useState(false);
     const [mydealDownloading, setMydealDownloading] = useState(false);
@@ -3403,6 +3406,17 @@ export default function Catalog() {
                                         Export
                                     </Button>
                                 </div>
+                                {['reverb', 'etsy'].includes(String(selectedStoreData?.marketplace_code || '').toLowerCase()) && (
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => setAutoBotOpen(true)}
+                                        title="Build the price and stock Excel for the Auto Bot, check it, and send it to the laptops"
+                                    >
+                                        <Bot className="h-4 w-4 mr-1.5" />
+                                        Send to Auto Bot
+                                    </Button>
+                                )}
                             </div>
                             {(() => {
                                 const vendorList = getVendorSummaries(scrapeProgress);
@@ -3919,6 +3933,13 @@ export default function Catalog() {
                 }}
             />
 
+            <SendToAutoBotModal
+                open={autoBotOpen}
+                onClose={() => setAutoBotOpen(false)}
+                storeId={selectedStore}
+                storeName={selectedStoreData?.name || ''}
+                vendors={storeVendors}
+            />
             <TemporaryOfsModal
                 open={temporaryOfsOpen && !!selectedStore}
                 storeId={selectedStore}

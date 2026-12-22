@@ -42,3 +42,27 @@ export function downloadAutoBotFile(jobId, kind) {
         fallbackFilename: `${kind}.xlsx`,
     });
 }
+
+
+/** Catalog page: build a store's price and stock file for the bot. Nothing is queued yet. */
+export async function prepareCatalogBotFile(storeId, { storeName, vendorId, scope }) {
+    const response = await api.post(`/stores/${storeId}/catalog/auto-bot/prepare/`, {
+        store_name: storeName,
+        vendor_id: vendorId || '',
+        scope,
+    });
+    return response.data;
+}
+
+export function downloadCatalogBotFile(storeId, snapshot, fileName) {
+    return apiDownload(api, `/stores/${storeId}/catalog/auto-bot/file/`, {
+        params: { snapshot },
+        fallbackFilename: fileName,
+    });
+}
+
+/** Queue the prepared file for the laptops. */
+export async function sendCatalogBotFile(storeId, snapshot) {
+    const response = await api.post(`/stores/${storeId}/catalog/auto-bot/send/`, { snapshot });
+    return response.data;
+}
