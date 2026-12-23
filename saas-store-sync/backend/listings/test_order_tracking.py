@@ -328,7 +328,7 @@ class BotStatusTests(TrackingTestBase):
     def test_each_bot_is_seen_on_its_own(self):
         data = self.status()
         self.assertEqual({k: v['online'] for k, v in data['bots'].items()},
-                         {'order': False, 'tracking': False, 'inventory': False})
+                         {'order': False, 'tracking': False})  # a Kogan store: the inventory bot is MyDeal only
         self.laptop.get(NEXT, TRACKING)
         data = self.status()
         self.assertTrue(data['bots']['tracking']['online'])
@@ -340,6 +340,8 @@ class BotStatusTests(TrackingTestBase):
         self.assertTrue(data['bots']['order']['online'] and data['laptop_online'])
 
     def test_inventory_bot_token(self):
+        self.store.marketplace = Marketplace.objects.get_or_create(code='mydeal', defaults={'name': 'MyDeal'})[0]
+        self.store.save()
         raw = 'inv-1-' + 'q' * 30
         IngestToken.objects.create(label='inventory-pc', token_hash=hashlib.sha256(raw.encode()).hexdigest(),
                                    token_prefix=raw[:8], scopes=['inventory-bot'], created_by=self.user,

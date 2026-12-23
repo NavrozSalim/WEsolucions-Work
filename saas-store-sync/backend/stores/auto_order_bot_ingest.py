@@ -8,6 +8,11 @@ Token scope: "order-bot". A token with an owner only sees that owner's runs.
   GET  /api/v1/ingest/order-bot/jobs/<id>/file/<orders|mapping|accounts>/
   POST /api/v1/ingest/order-bot/jobs/<id>/progress/          multipart: done, remaining, log (optional)
   POST /api/v1/ingest/order-bot/jobs/<id>/complete/          multipart: exit_code, stdout, done, remaining, log
+  GET  /api/v1/ingest/order-bot/package/version/             newest bot version (one-click laptops)
+  GET  /api/v1/ingest/order-bot/package/                     the bot's files as a zip
+
+A token that also has the scope "order-fetch" is a fetch laptop (see ``fetch_laptops``): it only gets the Fetch jobs
+of its own stores.
 """
 from __future__ import annotations
 
@@ -15,7 +20,9 @@ import logging
 from pathlib import Path
 
 from django.db import transaction
-from django.http import FileResponse
+from django.db.models import Q
+from django.db.models.functions import Trim, Upper
+from django.http import FileResponse, HttpResponse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -27,6 +34,7 @@ from catalog.ingest_views import IngestRateThrottle, _authenticate
 from catalog.models import IngestToken
 
 from . import auto_order_bot as bot
+from . import fetch_laptops, order_bot_package
 from .models import AutoOrderRun
 
 logger = logging.getLogger(__name__)
@@ -46,6 +54,9 @@ class _Base(APIView):
         run = AutoOrderRun.objects.select_related('store').filter(pk=run_id).first()
         if run is None or (token.created_by_id and run.store.user_id != token.created_by_id):
             return None
+        if fetch_laptops.is_fetch_laptop(token) and not (
+                run.kind == AutoOrderRun.Kind.FETCH_ORDERS and fetch_laptops.fetches_for(token, run.store)):
+            return None  # a fetch laptop only reaches its own stores' fetches
         return run
 
 
@@ -81,8 +92,14 @@ class NextJobView(_Base):
         token = self.token(request)
         kinds = _agent_kinds(request)
         regions = _agent_regions(request)
-        bot.note_poll(token, kinds)  # the Orders page shows which agent is online
-        bot.record_poll(token, kinds, regions)  # which countries this laptop is online for (laptop fallback)
+        fetch_only = fetch_laptops.is_fetch_laptop(token)
+        if fetch_only:
+            kinds = [k for k in kinds if k == AutoOrderRun.Kind.FETCH_ORDERS]
+            extra = {k: str(request.query_params.get(k) or '').strip()[:80] for k in ('version', 'shop', 'profile')}
+            bot.record_poll(token, kinds, regions, **extra)
+            fetch_laptops.end_lost_fetches(token)
+        else:
+            bot.record_poll(token, kinds, regions)  # which stores this laptop is online for (Orders page, laptop fallback)
         with transaction.atomic():
             qs = AutoOrderRun.objects.select_for_update(skip_locked=True).filter(
                 status=AutoOrderRun.Status.PENDING, kind__in=kinds,
@@ -91,6 +108,14 @@ class NextJobView(_Base):
                 qs = qs.filter(store__user_id=token.created_by_id)
             if regions:
                 qs = qs.filter(store__region__in=regions)
+            laptop_fetch = Q(kind=AutoOrderRun.Kind.FETCH_ORDERS,
+                             marketplace__in=fetch_laptops.FETCH_LAPTOP_MARKETPLACES)
+            if fetch_only:
+                qs = qs.annotate(store_name_key=Upper(Trim('store__name'))).filter(
+                    laptop_fetch, store__user_id=token.created_by_id,
+                    store_name_key__in=fetch_laptops.laptop_stores(token))
+            else:
+                qs = qs.exclude(laptop_fetch)  # not signed in to these shops: their own laptop fetches them
             run = qs.select_related('store').order_by('started_at').first()
             if run is not None:
                 run.status = AutoOrderRun.Status.RUNNING
@@ -180,6 +205,32 @@ class JobOrdersFileView(_Base):
             run.save(update_fields=['message'])
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({k: v for k, v in result.items() if k != 'order_ids'})
+
+
+class PackageVersionView(_Base):
+    """The newest order bot version, so a laptop knows when to update itself."""
+
+    def get(self, request):
+        self.token(request)
+        try:
+            return Response({'version': order_bot_package.latest_version()})
+        except order_bot_package.PackageError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class PackageView(_Base):
+    """The order bot's files as a zip: one-click setup and the laptop's own updates."""
+
+    def get(self, request):
+        self.token(request)
+        try:
+            version, data = order_bot_package.package()
+        except order_bot_package.PackageError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        res = HttpResponse(data, content_type='application/zip')
+        res['Content-Disposition'] = 'attachment; filename="order-bot.zip"'
+        res['X-Bot-Version'] = version
+        return res
 
 
 def _files(request) -> dict:

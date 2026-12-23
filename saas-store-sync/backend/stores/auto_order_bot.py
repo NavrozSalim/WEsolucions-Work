@@ -181,63 +181,128 @@ LAPTOP_SCOPE = 'order-bot'
 ONLINE_SECONDS = 120
 
 
-# ---- which bots are online (Orders page status line) -------------------------------------------------
-# The order bot and the Tracking Bot may use the same token, so the token's last use cannot tell them apart:
-# each job request (next-job) is remembered per agent. The inventory bot has its own token scope.
-POLL_KEY = 'bot-poll:{user}:{agent}'
-POLL_KEEP_SECONDS = 24 * 3600
+# ---- which bots are online for a store (Orders page status line) ---------------------------------------
+# A light belongs to the store: it is on only when a laptop that can work for this store is running. Each job
+# request (next-job) is remembered on the laptop's token, per agent (the order bot and the Tracking Bot may use the
+# same token) and per set of countries (the AU and the US laptop may too). See record_poll.
 INVENTORY_SCOPE = 'inventory-bot'
+EVERY_REGION = '*'
 
 
 def poll_agent(kinds) -> str:
-    tracking = {AutoOrderRun.Kind.TRACKING, AutoOrderRun.Kind.UPLOAD_TRACKING}
-    return 'tracking' if kinds and set(kinds) <= tracking else 'order'
+    return 'tracking' if kinds and set(kinds) <= set(TRACKING_BOT_KINDS) else 'order'
 
 
-def note_poll(token, kinds) -> None:
-    from django.core.cache import cache
+def _polls(token, agent) -> dict:
+    """{'AU' | 'AU,USA' | '*' (every country): when a laptop with these countries last asked for a job}"""
+    from datetime import datetime
 
-    key = POLL_KEY.format(user=token.created_by_id or 'any', agent=poll_agent(kinds))
-    try:
-        cache.set(key, {'at': timezone.now().isoformat(), 'laptop': token.label or ''}, POLL_KEEP_SECONDS)
-    except Exception:
-        log.exception('could not record the %s agent poll', poll_agent(kinds))
+    poll = token.last_poll.get(agent) if isinstance(token.last_poll, dict) else None
+    if not isinstance(poll, dict):
+        return {}
+    seen = poll.get('seen')
+    if not isinstance(seen, dict):  # written before the times were kept per set of countries
+        seen = {_regions_key(poll.get('regions') or []): poll.get('at')}
+    out = {}
+    for key, at in seen.items():
+        try:
+            out[key] = datetime.fromisoformat(at or '')
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
-def _status(seen_at, laptop):
+def _regions_key(regions) -> str:
+    return ','.join(sorted(regions)) or EVERY_REGION
+
+
+def _covers(key, region) -> bool:
+    return region is None or key == EVERY_REGION or region in key.split(',')
+
+
+def agent_seen(token, agent, region=None):
+    """When this laptop's bot was last heard from (None: never), as a laptop that works for ``region``.
+
+    A bot asks for no new job while it works on one, which can take many minutes. It reports on that job instead
+    (``last_seen_at``), so a busy bot is not shown as offline.
+    """
+    polls = {key: at for key, at in _polls(token, agent).items() if _covers(key, region)}
+    if not polls:
+        return None
+    times = list(polls.values())
+    runs = AutoOrderRun.objects.filter(status=AutoOrderRun.Status.RUNNING, laptop=token.label,
+                                       last_seen_at__isnull=False, claimed_at__isnull=False)
+    if token.created_by_id:
+        runs = runs.filter(store__user_id=token.created_by_id)
+    runs = runs.filter(kind__in=TRACKING_BOT_KINDS) if agent == 'tracking' else runs.exclude(kind__in=TRACKING_BOT_KINDS)
+    for run in runs.select_related('store'):
+        # The job request that got this job came just before it was claimed.
+        if any(_covers(key, run.store.region) and abs(run.claimed_at - at) <= timedelta(seconds=60)
+               for key, at in polls.items()):
+            times.append(run.last_seen_at)
+    return max(times)
+
+
+def _status(seen_at, laptop) -> dict:
     online = bool(seen_at and timezone.now() - seen_at <= timedelta(seconds=ONLINE_SECONDS))
     return {'online': online, 'laptop': laptop or '', 'seen_at': seen_at.isoformat() if seen_at else None}
 
 
-def bots_status(user) -> dict:
-    """{'order' | 'tracking' | 'inventory': {online, laptop, seen_at}} for the Orders page status line."""
-    from datetime import datetime
-
-    from django.core.cache import cache
-
+def _store_tokens(store, scope) -> list:
+    """Active laptop tokens that get this store owner's jobs."""
     from catalog.models import IngestToken
 
-    out = {}
-    for agent in ('order', 'tracking'):
-        best = (None, '')
-        for owner in (getattr(user, 'id', None), 'any'):
-            try:
-                hit = cache.get(POLL_KEY.format(user=owner, agent=agent))
-            except Exception:
-                hit = None
-            if not hit:
-                continue
-            try:
-                at = datetime.fromisoformat(hit['at'])
-            except (KeyError, TypeError, ValueError):
-                continue
-            if best[0] is None or at > best[0]:
-                best = (at, hit.get('laptop', ''))
-        out[agent] = _status(*best)
-    tokens = [t for t in IngestToken.objects.filter(is_active=True, last_used_at__isnull=False)
-              if INVENTORY_SCOPE in (t.scopes or []) and t.created_by_id in (None, getattr(user, 'id', None))]
-    last = max(tokens, key=lambda t: t.last_used_at, default=None)
-    out['inventory'] = _status(last.last_used_at if last else None, last.label if last else '')
+    return [t for t in IngestToken.objects.filter(is_active=True)
+            if scope in (t.scopes or []) and t.created_by_id in (None, store.user_id)]
+
+
+def _newest(found) -> dict:
+    return _status(*max(((at, label) for at, label in found if at), key=lambda x: x[0], default=(None, '')))
+
+
+def order_bot_status(store) -> dict:
+    """The laptop that buys for this store: one of the store's country. Fetch laptops never buy."""
+    from .fetch_laptops import is_fetch_laptop
+
+    return _newest((agent_seen(t, 'order', store.region), t.label)
+                   for t in _store_tokens(store, LAPTOP_SCOPE) if not is_fetch_laptop(t))
+
+
+def order_bot_online(store) -> bool:
+    return order_bot_status(store)['online']
+
+
+def tracking_bot_status(store) -> dict:
+    return _newest((agent_seen(t, 'tracking', store.region), t.label) for t in _store_tokens(store, LAPTOP_SCOPE))
+
+
+def tracking_bot_online(store) -> bool:
+    return tracking_bot_status(store)['online']
+
+
+def bots_status(store) -> dict:
+    """The bots that work for this store, for the Orders page status line. A bot with nothing to do for the store
+    is left out: {'order' | 'fetch' | 'tracking' | 'inventory': {online, laptop, seen_at}}.
+
+    order: buys for the store's country. fetch: the store's own fetch laptop. tracking: the store buys from a vendor
+    whose tracking can be read, or its marketplace takes uploads. inventory: MyDeal stores, on a laptop that runs them.
+    """
+    from catalog.excel_ingest_views import token_stores
+    from catalog.mydeal_templates import store_is_mydeal
+    from listings.order_tracking import TRACKING_VENDORS, upload_marketplace
+
+    from .fetch_laptops import status_for
+
+    out = {'order': order_bot_status(store)}
+    fetch = status_for(store)
+    if fetch and fetch['set_up']:
+        out['fetch'] = {'online': fetch['online'], 'laptop': fetch['label'], 'seen_at': fetch['seen_at']}
+    if set(store.AUTO_BUY_VENDORS_BY_REGION.get(store.region, ())) & set(TRACKING_VENDORS) or upload_marketplace(store):
+        out['tracking'] = tracking_bot_status(store)
+    if store_is_mydeal(store):
+        name = (store.name or '').strip().upper()
+        out['inventory'] = _newest((t.last_used_at, t.label) for t in _store_tokens(store, INVENTORY_SCOPE)
+                                   if not token_stores(t) or name in token_stores(t))
     return out
 
 
@@ -281,7 +346,7 @@ def clear_stuck_tracking_jobs(now=None) -> int:
     return ended
 
 
-def record_poll(token, kinds, regions) -> None:
+def record_poll(token, kinds, regions, **extra) -> None:
     """Remember on the token what this laptop asked for just now (job kinds, store regions; [] = every region).
 
     Kept per agent, as the order bot and the Tracking Bot may share one token. Stored in the database, as the
@@ -291,7 +356,11 @@ def record_poll(token, kinds, regions) -> None:
 
     agent = poll_agent(kinds)
     poll = dict(token.last_poll or {}) if isinstance(token.last_poll, dict) else {}
-    poll[agent] = {'at': timezone.now().isoformat(), 'kinds': list(kinds), 'regions': list(regions)}
+    now = timezone.now()
+    seen = {key: at.isoformat() for key, at in _polls(token, agent).items() if now - at <= timedelta(days=30)}
+    seen[_regions_key(regions)] = now.isoformat()
+    poll[agent] = {'at': now.isoformat(), 'kinds': list(kinds), 'regions': list(regions), 'seen': seen,
+                   **{k: v for k, v in extra.items() if v}}
     token.last_poll = poll
     try:
         IngestToken.objects.filter(pk=token.pk).update(last_poll=poll)
@@ -302,8 +371,6 @@ def record_poll(token, kinds, regions) -> None:
 def laptop_online_for(store, kind) -> bool:
     """True when an order bot laptop that takes ``kind`` jobs for this store's country asked for a job in the
     last two minutes (its token is the store owner's, or has no owner)."""
-    from datetime import datetime
-
     from catalog.models import IngestToken
 
     since = timezone.now() - timedelta(seconds=ONLINE_SECONDS)
@@ -313,22 +380,23 @@ def laptop_online_for(store, kind) -> bool:
         poll = (t.last_poll or {}).get('order') if isinstance(t.last_poll, dict) else None
         if not isinstance(poll, dict):
             continue
-        try:
-            at = datetime.fromisoformat(poll.get('at') or '')
-        except (TypeError, ValueError):
-            continue
-        regions = poll.get('regions') or []
-        if at >= since and kind in (poll.get('kinds') or []) and (not regions or store.region in regions):
+        polled = [at for key, at in _polls(t, 'order').items() if _covers(key, store.region)]
+        if kind in (poll.get('kinds') or []) and polled and max(polled) >= since:
             return True
     return False
 
 
 def laptop_online(user) -> bool:
-    """True when an active order-bot token usable by this user called in during the last two minutes."""
+    """True when an active order-bot token usable by this user called in during the last two minutes.
+    Fetch laptops do not count: they never buy."""
     from catalog.models import IngestToken
+
+    from .fetch_laptops import is_fetch_laptop
+
     since = timezone.now() - timedelta(seconds=ONLINE_SECONDS)
     qs = IngestToken.objects.filter(is_active=True, last_used_at__gte=since)
-    return any(LAPTOP_SCOPE in (t.scopes or []) and t.created_by_id in (None, user.id) for t in qs)
+    return any(LAPTOP_SCOPE in (t.scopes or []) and not is_fetch_laptop(t) and t.created_by_id in (None, user.id)
+               for t in qs)
 
 
 def save_laptop_files(run: AutoOrderRun, files: dict) -> None:

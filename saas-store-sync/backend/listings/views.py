@@ -1436,10 +1436,11 @@ class StoreOrderFetchView(APIView):
         from .auto_purchase_jobs import latest_fetch, run_payload
 
         store = _get_store(request, store_pk)
-        return Response({'fetch': run_payload(latest_fetch(store)), **_bots_payload(store, request.user)})
+        return Response({'fetch': run_payload(latest_fetch(store)), **_bots_payload(store)})
 
     def post(self, request, store_pk):
-        from stores.auto_order_bot import laptop_online
+        from stores.auto_order_bot import order_bot_online
+        from stores.fetch_laptops import status_for
 
         from .auto_purchase_jobs import AutoPurchaseError, run_payload, start_fetch
 
@@ -1448,23 +1449,28 @@ class StoreOrderFetchView(APIView):
             run, created = start_fetch(store, request.user)
         except AutoPurchaseError as exc:
             return Response({'detail': str(exc)}, status=exc.status_code)
-        online = laptop_online(store.user or request.user)
-        msg = 'Fetch sent to the worker laptop.' if created else 'A fetch is already waiting for the laptop.'
+        laptop = status_for(store)
+        online = laptop['online'] if laptop else order_bot_online(store)
+        name = laptop['label'] if laptop else 'worker laptop'
+        msg = f'Fetch sent to the {name}.' if created else f'A fetch is already waiting for the {name}.'
         if not online:
-            msg += ' No laptop is online right now; it starts when the laptop agent is running.'
-        return Response({'fetch': run_payload(run), **_bots_payload(store, request.user), 'message': msg},
+            msg += (f' The {name} is off right now; the fetch starts when its bot is running.' if laptop else
+                    ' No laptop is online right now; it starts when the laptop agent is running.')
+        return Response({'fetch': run_payload(run), **_bots_payload(store), 'message': msg},
                         status=status.HTTP_202_ACCEPTED if created else status.HTTP_200_OK)
 
 
-def _bots_payload(store, user) -> dict:
-    """Orders page status line: which bots are online and the store's last tracking job."""
+def _bots_payload(store) -> dict:
+    """Orders page status line: which of this store's bots are online and the store's last tracking job."""
     from stores.auto_order_bot import bots_status
+    from stores.fetch_laptops import status_for
 
     from .order_tracking import last_tracking_run
 
-    bots = bots_status(store.user or user)
-    # laptop_online: the order bot (kept for older pages); the Tracking Bot may share its token.
-    return {'laptop_online': bots['order']['online'], 'bots': bots, 'tracking_run': last_tracking_run(store)}
+    bots = bots_status(store)
+    # laptop_online: the order bot (kept for older pages).
+    return {'laptop_online': bots['order']['online'], 'bots': bots, 'tracking_run': last_tracking_run(store),
+            'fetch_laptop': status_for(store)}
 
 
 class StoreOrderProcessView(APIView):
@@ -1472,7 +1478,7 @@ class StoreOrderProcessView(APIView):
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
-        from stores.auto_order_bot import laptop_online
+        from stores.auto_order_bot import order_bot_online
 
         from .auto_purchase_check import check_payload
         from .auto_purchase_jobs import AutoPurchaseError, run_payload, start_purchase
@@ -1488,7 +1494,7 @@ class StoreOrderProcessView(APIView):
             return Response({'detail': str(exc)}, status=exc.status_code)
         order.refresh_from_db()
         msg = f'Order {order.invoice_number} sent to the laptop to buy' + (' (forced at a loss).' if force else '.')
-        if not laptop_online(store.user or request.user):
+        if not order_bot_online(store):
             msg += ' No laptop is online right now; it is bought when the laptop agent is running.'
         return Response({
             'message': msg,
@@ -1522,7 +1528,7 @@ class StoreOrderRecheckOrderIdView(APIView):
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
-        from stores.auto_order_bot import laptop_online
+        from stores.auto_order_bot import order_bot_online
 
         from .auto_purchase_check import check_payload
         from .auto_purchase_jobs import AutoPurchaseError, start_order_lookup
@@ -1537,7 +1543,7 @@ class StoreOrderRecheckOrderIdView(APIView):
             return Response({'detail': str(exc)}, status=exc.status_code)
         order.refresh_from_db()
         msg = f'Looking up the vendor order number of {order.invoice_number} on the laptop.'
-        if not laptop_online(store.user or request.user):
+        if not order_bot_online(store):
             msg += ' No laptop is online right now; it runs when the laptop agent is running.'
         return Response({'message': msg, 'purchase_check': check_payload(order.purchase_check)},
                         status=status.HTTP_202_ACCEPTED)
@@ -1577,7 +1583,7 @@ class StoreOrdersGetTrackingView(APIView):
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk):
-        from stores.auto_order_bot import bots_status
+        from stores.auto_order_bot import tracking_bot_online
 
         from .order_tracking import due_checks, selected_tracking_checks, start_tracking
 
@@ -1598,7 +1604,7 @@ class StoreOrdersGetTrackingView(APIView):
             return Response({'detail': "No purchase account for these orders' vendor on the store's Auto "
                                        'Purchasing step.'}, status=status.HTTP_400_BAD_REQUEST)
         msg = f'Getting tracking for {len(due)} order(s) on the laptop (Tracking Bot).'
-        if not bots_status(store.user or request.user)['tracking']['online']:
+        if not tracking_bot_online(store):
             msg += ' The Tracking Bot is not online right now; it runs when the Tracking Bot agent is running.'
         return Response({'message': msg, 'queued': len(due)}, status=status.HTTP_202_ACCEPTED)
 
@@ -1608,7 +1614,7 @@ class StoreOrderGetTrackingView(APIView):
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
-        from stores.auto_order_bot import bots_status
+        from stores.auto_order_bot import tracking_bot_online
 
         from .auto_purchase_jobs import AutoPurchaseError
         from .order_tracking import start_order_tracking
@@ -1622,7 +1628,7 @@ class StoreOrderGetTrackingView(APIView):
         except AutoPurchaseError as exc:
             return Response({'detail': str(exc)}, status=exc.status_code)
         msg = f'Getting the tracking of {order.invoice_number} on the laptop (Tracking Bot).'
-        if not bots_status(store.user or request.user)['tracking']['online']:
+        if not tracking_bot_online(store):
             msg += ' The Tracking Bot is not online right now; it runs when the Tracking Bot agent is running.'
         return _tracking_response(order, msg, status.HTTP_202_ACCEPTED)
 
@@ -1690,7 +1696,7 @@ class StoreOrderUploadTrackingView(APIView):
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
-        from stores.auto_order_bot import bots_status
+        from stores.auto_order_bot import tracking_bot_online
 
         from .auto_purchase_jobs import AutoPurchaseError
         from .order_tracking import UPLOAD_MARKETPLACES, start_upload
@@ -1710,7 +1716,7 @@ class StoreOrderUploadTrackingView(APIView):
                             status=status.HTTP_404_NOT_FOUND)
         msg = (f'Uploading the tracking of {order.invoice_number} to '
                f'{UPLOAD_MARKETPLACES.get(run.marketplace, run.marketplace)} on the laptop (Tracking Bot).')
-        if not bots_status(store.user or request.user)['tracking']['online']:
+        if not tracking_bot_online(store):
             msg += ' The Tracking Bot is not online right now; it runs when the Tracking Bot agent is running.'
         return _tracking_response(order, msg, status.HTTP_202_ACCEPTED)
 
@@ -1729,7 +1735,7 @@ class StoreOrdersUploadTrackingView(APIView):
         return Response(upload_plan(_get_store(request, store_pk)))
 
     def post(self, request, store_pk):
-        from stores.auto_order_bot import bots_status
+        from stores.auto_order_bot import tracking_bot_online
 
         from .auto_purchase_jobs import AutoPurchaseError
         from .order_tracking import UPLOAD_MARKETPLACES, start_store_upload
@@ -1743,7 +1749,7 @@ class StoreOrdersUploadTrackingView(APIView):
             return Response({'detail': str(exc)}, status=exc.status_code)
         msg = (f'Uploading {count} tracking number(s) to {UPLOAD_MARKETPLACES.get(run.marketplace, run.marketplace)} '
                'on the laptop (Tracking Bot). Each one is checked on the marketplace after it is saved.')
-        if not bots_status(store.user or request.user)['tracking']['online']:
+        if not tracking_bot_online(store):
             msg += ' The Tracking Bot is not online right now; it runs when the Tracking Bot agent is running.'
         return Response({'message': msg, 'queued': count}, status=status.HTTP_202_ACCEPTED)
 
@@ -1844,7 +1850,7 @@ class StoreOrderProcessAllView(APIView):
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk):
-        from stores.auto_order_bot import laptop_online
+        from stores.auto_order_bot import order_bot_online
 
         from .auto_purchase_jobs import AutoPurchaseError, process_all
 
@@ -1854,7 +1860,7 @@ class StoreOrderProcessAllView(APIView):
                                  order_ids=_selected_ids(request))
         except AutoPurchaseError as exc:
             return Response({'detail': str(exc)}, status=exc.status_code)
-        if result['queued'] and not laptop_online(store.user or request.user):
+        if result['queued'] and not order_bot_online(store):
             result['message'] += ' No laptop is online right now; they are bought when the laptop agent is running.'
         return Response(result, status=status.HTTP_200_OK)
 

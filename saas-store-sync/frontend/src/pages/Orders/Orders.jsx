@@ -25,6 +25,7 @@ import {
     Upload,
     UploadCloud,
     X,
+    Laptop,
 } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
@@ -67,6 +68,7 @@ import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, Upl
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
 import OrdersSheet, { sheetCellValue } from './OrdersSheet';
+import FetchLaptops from './FetchLaptops';
 
 // Last orders list of each store, kept while the app is open: coming back to Orders shows it
 // at once and refreshes it quietly, instead of an empty page behind "Loading orders…".
@@ -2046,10 +2048,14 @@ export default function Orders() {
     // its orders are fetched by the worker laptop, so the API fetch button is replaced.
     const isAutoPurchaseOnly = !!selectedStoreData?.auto_buy_vendor
         && selectedStoreData?.management_mode !== 'full_store';
-    // The worker laptop can download the orders file from Kogan and BigW (MyDeal) portals only.
-    // Other auto-purchase stores (US Reverb / Etsy) get their orders from Upload today's orders,
-    // and Fetch there loads the orders saved on the server.
-    const laptopFetch = isAutoPurchaseOnly && ['kogan', 'mydeal', 'bigw'].includes(marketplaceCode);
+    // The worker laptop downloads the orders file from the Kogan and BigW (MyDeal) portals. A Reverb store is
+    // fetched by its account's own fetch laptop, once one is set up (Fetch laptops). The other auto-purchase
+    // stores get their orders from Upload today's orders, and Fetch there loads the orders saved on the server.
+    const [fetchLaptop, setFetchLaptop] = useState(null);
+    const [laptopsOpen, setLaptopsOpen] = useState(false);
+    const laptopFetch = isAutoPurchaseOnly
+        && (['kogan', 'mydeal', 'bigw'].includes(marketplaceCode) || !!fetchLaptop?.set_up);
+    const hasFetchLaptops = isAutoPurchaseOnly && ['reverb', 'etsy'].includes(marketplaceCode);
     const uploadOnly = isAutoPurchaseOnly && !laptopFetch;
     // Any store with an Auto buying vendor (also API-connected ones): bot status line and Tracking Bot.
     const isAutoBuyStore = !!selectedStoreData?.auto_buy_vendor;
@@ -2065,12 +2071,14 @@ export default function Orders() {
         setLaptopOnline(!!data?.laptop_online);
         if (data && 'bots' in data) setBots(data.bots || null);
         if (data && 'tracking_run' in data) setTrackingRun(data.tracking_run || null);
+        if (data && 'fetch_laptop' in data) setFetchLaptop(data.fetch_laptop || null);
     };
     useEffect(() => {
         setFetchJob(null);
         setLaptopOnline(null);
         setBots(null);
         setTrackingRun(null);
+        setFetchLaptop(null);
         if (!selectedStore || !isAutoBuyStore) return;
         const store = selectedStore;
         getOrdersFetch(store)
@@ -2146,7 +2154,7 @@ export default function Orders() {
                 if (!isCurrentStore(store)) return;
                 setFetchJob(res.data?.fetch || null);
                 takeBotStatus(res.data);
-                setMessage({ text: res.data?.message || 'Fetch sent to the worker laptop.', variant: res.data?.laptop_online ? 'success' : 'warning' });
+                setMessage({ text: res.data?.message || 'Fetch sent to the worker laptop.', variant: (res.data?.fetch_laptop || { online: res.data?.laptop_online }).online ? 'success' : 'warning' });
             })
             .catch((err) => {
                 setMessage({ text: err.response?.data?.detail || 'Could not start the fetch.', variant: 'error' });
@@ -2355,7 +2363,7 @@ export default function Orders() {
                     fetchWhen={fetchJob?.finished_at ? new Date(fetchJob.finished_at).toLocaleString() : ''}
                     fetchDetail={fetchJob ? (fetchJob.message || fetchJob.error || '') : ''}
                     fetchText={fetchJob ? [
-                        fetchJob.status === 'pending' ? 'waiting for the laptop'
+                        fetchJob.status === 'pending' ? `waiting for the ${fetchLaptop?.label || 'laptop'}${fetchLaptop?.set_up && !fetchLaptop.online ? ' (it is off)' : ''}`
                             : fetchJob.status === 'running' ? `running${fetchJob.laptop ? ` on ${fetchJob.laptop}` : ''}`
                                 : fetchJob.status,
                         fetchJob.finished_at ? new Date(fetchJob.finished_at).toLocaleString() : '',
@@ -2426,7 +2434,7 @@ export default function Orders() {
                                 className="w-full justify-center sm:w-auto"
                                 onClick={handleStartFetch}
                                 disabled={startingFetch || fetchActive}
-                                title="The worker laptop downloads the open orders file from the seller portal"
+                                title={`The ${fetchLaptop?.label || 'worker laptop'} downloads the open orders file from the seller portal`}
                             >
                                 <RefreshCw className={`mr-1.5 h-4 w-4 ${startingFetch || fetchActive ? 'animate-spin' : ''}`} />
                                 {fetchActive ? (fetchJob?.status === 'running' ? 'Fetching…' : 'Waiting for laptop…') : 'Fetch'}
@@ -2442,6 +2450,18 @@ export default function Orders() {
                             >
                                 <RefreshCw className={`mr-1.5 h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
                                 {refreshing ? 'Fetching…' : 'Fetch'}
+                            </Button>
+                        )}
+                        {hasFetchLaptops && (
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                className="w-full justify-center sm:w-auto"
+                                onClick={() => setLaptopsOpen(true)}
+                                title="The laptops that download each account's orders: set one up or see if it is on"
+                            >
+                                <Laptop className="mr-1.5 h-4 w-4" />
+                                Fetch laptops
                             </Button>
                         )}
                         {selectedStoreData?.auto_buy_vendor && (
@@ -2688,6 +2708,14 @@ export default function Orders() {
             </div>
             )}
 
+            <FetchLaptops
+                open={laptopsOpen}
+                onClose={() => setLaptopsOpen(false)}
+                onChanged={() => {
+                    const store = selectedStore;
+                    getOrdersFetch(store).then((res) => { if (isCurrentStore(store)) takeBotStatus(res.data); }).catch(() => {});
+                }}
+            />
             <ConfirmModal
                 open={!!processOrderRow}
                 onClose={() => setProcessOrderRow(null)}
@@ -2823,7 +2851,7 @@ export default function Orders() {
                         <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">
                             {orders.length === 0
                                 ? uploadOnly
-                                    ? `No orders yet. This is an auto-purchase store (Auto buy: ${autoBuyVendorsLabel(selectedStoreData?.auto_buy_vendors?.length ? selectedStoreData.auto_buy_vendors : [selectedStoreData?.auto_buy_vendor])}). Use Upload orders → Upload today's orders with the ${selectedStoreData?.marketplace_name || 'marketplace'} orders file.`
+                                    ? `No orders yet. This is an auto-purchase store (Auto buy: ${autoBuyVendorsLabel(selectedStoreData?.auto_buy_vendors?.length ? selectedStoreData.auto_buy_vendors : [selectedStoreData?.auto_buy_vendor])}). Use Upload orders → Upload today's orders with the ${selectedStoreData?.marketplace_name || 'marketplace'} orders file${marketplaceCode === 'reverb' ? ', or set up a laptop that fetches them with Fetch laptops' : ''}.`
                                     : isAutoPurchaseOnly
                                     ? `No orders yet. This is an auto-purchase store (Auto buy: ${autoBuyVendorsLabel(selectedStoreData?.auto_buy_vendors?.length ? selectedStoreData.auto_buy_vendors : [selectedStoreData?.auto_buy_vendor])}). Click Fetch to download the orders file with the worker laptop, or use Upload orders to upload today's orders or your order history.`
                                     : 'No orders yet. Use “Fetch from marketplace” to pull the latest orders.'
@@ -2926,7 +2954,7 @@ export default function Orders() {
                                             </div>
                                             {showTracking && o.tracking && (
                                                 <div className="mt-2">
-                                                    <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
+                                                    <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots?.tracking ? !!bots.tracking.online : null} />
                                                 </div>
                                             )}
                                             {/* The purchase badge can be long, so it gets its own full-width row. */}
@@ -3121,7 +3149,7 @@ export default function Orders() {
                                                         {showTracking && (
                                                             <td className="px-1 py-2 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                                 <div className="@container/tracking">
-                                                                    <TrackingCell onShowAll={() => setExpandedId(o.id)} order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots ? !!bots.tracking?.online : null} />
+                                                                    <TrackingCell onShowAll={() => setExpandedId(o.id)} order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots?.tracking ? !!bots.tracking.online : null} />
                                                                 </div>
                                                             </td>
                                                         )}
@@ -3282,7 +3310,7 @@ export default function Orders() {
                 open={uploadAllOpen}
                 storeId={selectedStore}
                 orderIds={vendorFiltered ? filteredOrders.map((o) => o.id) : null}
-                trackingOnline={bots ? !!bots.tracking?.online : null}
+                trackingOnline={bots?.tracking ? !!bots.tracking.online : null}
                 onClose={() => setUploadAllOpen(false)}
                 onQueued={(msg) => {
                     setUploadAllOpen(false);

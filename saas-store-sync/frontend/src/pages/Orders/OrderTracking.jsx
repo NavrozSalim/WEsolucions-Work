@@ -5,7 +5,7 @@ import Input from '../../components/ui/Input';
 import { getTrackingCouriers, getUploadTrackingPlan, saveTrackingCouriers, startUploadTracking } from '../../services/listingService';
 
 // Tracking Bot: tracking numbers read from the vendor (Amazon "Track package"), with Replace for each,
-// and the status line of the three laptop bots (order bot, Tracking Bot, inventory bot).
+// and the status line of the store's laptop bots (order bot, fetch laptop, Tracking Bot, inventory bot).
 
 function shortTime(iso) {
     if (!iso) return '';
@@ -412,7 +412,8 @@ export function TrackingDetails({ tracking, formatDate, onReplace, onUpload, upl
     );
 }
 
-const BOTS = [['order', 'Order bot'], ['tracking', 'Tracking Bot'], ['inventory', 'Inventory bot']];
+// The server sends only the bots that work for the selected store; 'fetch' is the store's own fetch laptop.
+const BOTS = [['order', 'Order bot'], ['fetch', 'Fetch laptop'], ['tracking', 'Tracking Bot'], ['inventory', 'Inventory bot']];
 
 function trackingRunText(run) {
     if (!run) return '';
@@ -428,8 +429,8 @@ export function BotStatusLine({ bots, fetchText, trackingRun, fetchFailed = fals
     return (
         <div className="space-y-2 wrap-anywhere">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                {bots && BOTS.map(([key, label]) => {
-                    const b = bots[key] || {};
+                {bots && BOTS.filter(([key]) => bots[key]).map(([key, label]) => {
+                    const b = bots[key];
                     const seen = shortTime(b.seen_at);
                     const title = b.online
                         ? `${label} online${b.laptop ? ` (${b.laptop})` : ''}`

@@ -91,7 +91,7 @@ def start_due(now=None) -> list[str]:
             continue
         fetch_id = None
         try:
-            run, _created = start_fetch(store, store.user)
+            run, _created = start_fetch(store, store.user, scheduled=True)
             fetch_id = run.id
             note = f'{at}: fetching orders on the laptop, then {_label(row.vendor)} orders are sent to buy.'
         except AutoPurchaseError as exc:

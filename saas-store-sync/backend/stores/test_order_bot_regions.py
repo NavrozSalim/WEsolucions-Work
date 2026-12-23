@@ -35,7 +35,7 @@ class OrderBotRegionTests(TestCase):
 
     def _run(self, store, marketplace):
         return AutoOrderRun.objects.create(store=store, user=self.user, account_name='acct', vendor='amazon',
-                                           marketplace=marketplace, kind=AutoOrderRun.Kind.FETCH_ORDERS,
+                                           marketplace=marketplace, kind=AutoOrderRun.Kind.RUN,
                                            status=AutoOrderRun.Status.PENDING)
 
     def claim(self, **params):

@@ -1,0 +1,251 @@
+"""Fetch laptops: one laptop per account downloads its own shop's Reverb orders file and never buys."""
+import io
+import re
+import zipfile
+from datetime import timedelta
+from unittest import mock
+
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from catalog.models import IngestToken
+from listings.auto_purchase_jobs import AutoPurchaseError, start_fetch
+from listings.models import MarketplaceOrder
+from marketplace.models import Marketplace
+from stores import order_bot_package
+from stores.models import AutoOrderRun, Store
+
+User = get_user_model()
+NEXT = '/api/v1/ingest/order-bot/next-job/'
+LAPTOPS = '/api/v1/fetch-laptops/'
+HEADER = ('Order ID,SKU,Buyer Name,Order Source,Date,Quantity,Title,Order Status,Buyer Address 1,Buyer City,'
+          'Buyer State,Buyer Postal Code,Buyer Country,Product Price')
+
+
+def reverb_csv(*orders):
+    """orders: (order id, status[, sku])."""
+    rows = [f'{o[0]},{o[2] if len(o) > 2 else "GTR-1"},Ann Lee,reverb,12/20/2026,1,Guitar,{o[1]},1 Main St,Austin,TX,'
+            f'78701,US,90.00' for o in orders]
+    return SimpleUploadedFile('orders.csv', '\n'.join([HEADER, *rows]).encode())
+
+
+@override_settings(DEBUG=True, ENCRYPTION_KEY=Fernet.generate_key().decode(), FRONTEND_URL='https://app.example.com')
+class FetchLaptopTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username='fl', email='fl@example.com', password='pw12345678')
+        self.reverb = Marketplace.objects.get_or_create(code='reverb', defaults={'name': 'Reverb'})[0]
+        self.etsy = Marketplace.objects.get_or_create(code='etsy', defaults={'name': 'Etsy'})[0]
+        self.wms = self.store('WMS')
+        self.zak = self.store('ZAK')
+        self.c = APIClient()
+        self.c.force_authenticate(self.user)
+        queue = mock.patch('listings.auto_purchase_check.queue_purchase_checks', return_value={'queued': 1})
+        self.queue = queue.start()
+        self.addCleanup(queue.stop)
+
+    def store(self, name, marketplace=None, user=None, **kw):
+        return Store.objects.create(**{**dict(
+            user=user or self.user, name=name, region='USA', api_token='t', marketplace=marketplace or self.reverb,
+            auto_buy_vendor='amazon'), **kw})
+
+    def laptop(self, raw):
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f'Bearer {raw}')
+        return c
+
+    def set_up(self, account='WMS'):
+        res = self.c.post(LAPTOPS, {'account': account}, format='json')
+        self.assertEqual(res.status_code, 200, getattr(res, 'data', ''))
+        text = res.content.decode('ascii')
+        return self.laptop(re.search(r'SPH_TOKEN=([\w-]+)"', text)[1]), text, res
+
+    def buying_laptop(self):
+        import hashlib
+
+        raw = 'buying-' + 'z' * 30
+        IngestToken.objects.create(label='us-laptop', token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+                                   token_prefix=raw[:8], scopes=['order-bot'], created_by=self.user)
+        return self.laptop(raw)
+
+    def ask(self, laptop, **params):
+        return laptop.get(NEXT, {'kinds': 'run,fetch_orders,purchase', 'regions': 'us', **params}).data
+
+    def fetch_url(self, store=None):
+        return f'/api/v1/stores/{(store or self.wms).id}/orders/fetch-file/'
+
+    # ---------------------------------------------------------------- setup file and list
+
+    def test_setup_file_for_an_account(self):
+        _, text, res = self.set_up()
+        self.assertIn('WMS-fetch-laptop-setup.bat', res['Content-Disposition'])
+        self.assertIn('set "SPH_SERVER=https://app.example.com"\r\nset "SPH_TOKEN=', text)
+        self.assertNotIn('{{', text)
+        self.assertNotIn('\n', text.replace('\r\n', ''))
+        token = IngestToken.objects.get()
+        self.assertEqual((token.stores, token.scopes, token.created_by), (
+            ['WMS', 'WMS-ETSY'], ['order-bot', 'order-fetch'], self.user))
+
+    def test_new_setup_file_replaces_the_old_laptop_only_for_that_account(self):
+        old, _, _ = self.set_up()
+        zak, _, _ = self.set_up('ZAK')
+        new, _, _ = self.set_up()
+        self.assertEqual(old.get(NEXT).status_code, 403)
+        self.assertEqual((new.get(NEXT).status_code, zak.get(NEXT).status_code), (200, 200))
+
+    def test_only_own_us_auto_buy_accounts(self):
+        other = User.objects.create_user(username='ot', email='ot@example.com', password='pw12345678')
+        self.store('INHA', user=other)
+        self.store('MANUAL', auto_buy_vendor='')
+        self.store('WMS-ETSY', self.etsy)
+        rows = self.c.get(LAPTOPS).data['accounts']
+        self.assertEqual([r['account'] for r in rows], ['WMS', 'ZAK'])
+        self.assertEqual([(s['name'], s['can_fetch']) for s in rows[0]['stores']], [('WMS', True), ('WMS-ETSY', False)])
+        self.assertIsNone(rows[0]['laptop'])
+        for account in ('INHA', 'MANUAL', '', 'x" & del'):
+            self.assertEqual(self.c.post(LAPTOPS, {'account': account}, format='json').status_code, 400)
+        self.assertFalse(IngestToken.objects.exists())
+
+    def test_list_shows_the_laptop_and_removing_it_stops_it(self):
+        laptop, _, _ = self.set_up()
+        row = self.c.get(LAPTOPS).data['accounts'][0]['laptop']
+        self.assertEqual((row['online'], row['seen_at']), (False, None))
+        self.ask(laptop, version='a' * 40, shop='wms-music', profile='WMS Reverb')
+        row = self.c.get(LAPTOPS).data['accounts'][0]['laptop']
+        self.assertEqual((row['online'], row['version'], row['shop'], row['profile'], row['label']),
+                         (True, 'aaaaaaa', 'wms-music', 'WMS Reverb', 'WMS fetch laptop'))
+        other = APIClient()
+        other.force_authenticate(User.objects.create_user(username='o2', email='o2@example.com', password='pw12345678'))
+        self.assertEqual(other.delete(f"{LAPTOPS}{row['id']}/").status_code, 404)
+        self.assertEqual(self.c.delete(f"{LAPTOPS}{row['id']}/").status_code, 204)
+        self.assertEqual(laptop.get(NEXT).status_code, 403)
+
+    # ---------------------------------------------------------------- who gets which job
+
+    def test_fetch_goes_only_to_the_stores_own_laptop(self):
+        buying = self.buying_laptop()
+        wms, _, _ = self.set_up()
+        zak, _, _ = self.set_up('ZAK')
+        self.assertEqual(self.c.post(self.fetch_url()).status_code, 202)
+        self.assertIsNone(self.ask(buying)['job_id'])
+        self.assertIsNone(self.ask(zak)['job_id'])
+        job = self.ask(wms)
+        self.assertEqual((job['kind'], job['marketplace'], job['store_name']), ('fetch_orders', 'reverb', 'WMS'))
+        self.assertEqual(zak.get(job['status_url']).status_code, 404)
+        self.assertEqual(wms.get(job['status_url']).status_code, 200)
+
+    def test_fetch_laptop_never_gets_a_purchase_or_its_files(self):
+        wms, _, _ = self.set_up()
+        run = AutoOrderRun.objects.create(store=self.wms, user=self.user, account_name='a', vendor='amazon', place=True,
+                                          marketplace='reverb', kind=AutoOrderRun.Kind.PURCHASE,
+                                          status=AutoOrderRun.Status.PENDING)
+        self.assertIsNone(self.ask(wms)['job_id'])
+        for path in ('', 'file/orders/', 'file/accounts/'):
+            self.assertEqual(wms.get(f'/api/v1/ingest/order-bot/jobs/{run.id}/{path}').status_code, 404)
+        self.assertEqual(self.ask(self.buying_laptop())['job_id'], str(run.id))
+
+    def test_fetch_laptop_does_not_make_the_buying_bot_look_online(self):
+        wms, _, _ = self.set_up()
+        self.ask(wms)
+        data = self.c.get(self.fetch_url()).data
+        self.assertFalse(data['laptop_online'])
+        self.assertEqual((data['fetch_laptop']['set_up'], data['fetch_laptop']['online']), (True, True))
+        self.assertEqual(self.c.get(self.fetch_url(self.zak)).data['fetch_laptop']['set_up'], False)
+
+    # ---------------------------------------------------------------- Fetch
+
+    def test_fetch_needs_a_laptop_and_says_when_it_is_off(self):
+        res = self.c.post(self.fetch_url())
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('No fetch laptop is set up for WMS', res.data['detail'])
+        self.set_up()
+        self.assertIn('WMS fetch laptop is off right now', self.c.post(self.fetch_url()).data['message'])
+
+    def test_scheduled_ordering_does_not_fetch_reverb(self):
+        self.set_up()
+        with self.assertRaisesMessage(AutoPurchaseError, 'only when you click Fetch'):
+            start_fetch(self.wms, self.user, scheduled=True)
+        self.assertFalse(AutoOrderRun.objects.exists())
+
+    def upload(self, laptop, *orders):
+        self.c.post(self.fetch_url())
+        job = self.ask(laptop)
+        res = laptop.post(job['upload_url'], {'file': reverb_csv(*orders)}, format='multipart')
+        laptop.post(job['complete_url'], {'exit_code': 0 if res.status_code == 200 else 1}, format='multipart')
+        return res
+
+    def test_fetched_file_adds_the_open_orders_and_buys_nothing(self):
+        wms, _, _ = self.set_up()
+        res = self.upload(wms, ('100', 'paid'), ('99', 'shipped'), ('98', 'shipped', ''))  # an old order without SKU
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(list(MarketplaceOrder.objects.values_list('store__name', 'external_order_key')), [('WMS', '100')])
+        self.queue.assert_called_once()
+        self.assertFalse(AutoOrderRun.objects.exclude(kind=AutoOrderRun.Kind.FETCH_ORDERS).exists())
+        self.assertEqual(self.c.get(self.fetch_url()).data['fetch']['status'], 'finished')
+
+    def test_file_of_another_shop_is_refused(self):
+        for key in ('50', '51', '52'):
+            MarketplaceOrder.objects.create(store=self.zak, user=self.user, external_order_key=key, environment='production')
+        wms, _, _ = self.set_up()
+        res = self.upload(wms, ('50', 'shipped'), ('51', 'shipped'), ('52', 'shipped'), ('60', 'paid'))
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('looks like the ZAK shop, not WMS', res.data['error'])
+        self.assertFalse(MarketplaceOrder.objects.filter(store=self.wms).exists())
+
+    def test_fetch_cut_off_by_a_restart_can_be_clicked_again(self):
+        wms, _, _ = self.set_up()
+        self.c.post(self.fetch_url())
+        first = self.ask(wms)['job_id']
+        self.assertIsNone(self.ask(wms)['job_id'])  # the laptop asks again: the first fetch is over
+        run = AutoOrderRun.objects.get(pk=first)
+        self.assertEqual(run.status, 'failed')
+        self.assertIn('restarted during this fetch', run.stdout)
+        self.assertEqual(self.c.post(self.fetch_url()).status_code, 202)
+
+    # ---------------------------------------------------------------- the bot's files
+
+    def github_zip(self, **extra):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as z:
+            for name, text in {'agent.py': 'x', 'setup/setup.ps1': 'y', 'tests/test_a.py': 'z', **extra}.items():
+                z.writestr(f'NavrozSalim-Order-Bot-abc/{name}', text)
+        return out.getvalue()
+
+    def test_package_is_handed_out_with_a_token_and_kept_when_github_is_down(self):
+        wms, _, _ = self.set_up()
+        url = '/api/v1/ingest/order-bot/package/'
+        self.assertIn(APIClient().get(url).status_code, (401, 403))
+
+        def github(path, accept, timeout):
+            return mock.Mock(text='a' * 40 + '\n', content=self.github_zip())
+        with mock.patch.object(order_bot_package, '_get', side_effect=github) as get:
+            res = wms.get(url)
+            self.assertEqual(wms.get(url).status_code, 200)
+            self.assertEqual(get.call_count, 2)  # version and zip once, then from the cache
+        with zipfile.ZipFile(io.BytesIO(res.content)) as z:
+            self.assertEqual(sorted(z.namelist()), ['agent.py', 'setup/setup.ps1', 'version.txt'])
+        cache.delete(order_bot_package.VERSION_KEY)
+        with mock.patch.object(order_bot_package, '_get', side_effect=OSError('down')):
+            self.assertEqual(wms.get(url).content, res.content)
+            self.assertEqual(wms.get(url + 'version/').data['version'], 'a' * 40)
+            cache.clear()
+            self.assertEqual(wms.get(url).status_code, 503)
+
+    def test_package_with_an_unsafe_name_is_refused(self):
+        with self.assertRaises(order_bot_package.PackageError):
+            order_bot_package.repack(self.github_zip(**{'../evil.py': 'x'}), 'a' * 40)
+
+    def test_laptop_seen_long_ago_is_offline(self):
+        from stores.fetch_laptops import status_for
+
+        wms, _, _ = self.set_up()
+        self.ask(wms)
+        token = IngestToken.objects.get()
+        token.last_poll['order']['seen'] = {'USA': (timezone.now() - timedelta(minutes=5)).isoformat()}
+        token.save()
+        self.assertFalse(status_for(self.wms)['online'])

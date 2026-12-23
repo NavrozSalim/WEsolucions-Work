@@ -3,8 +3,8 @@
 Both are ``stores.AutoOrderRun`` rows picked up by the worker laptop through the
 order-bot ingest endpoints:
 
-* ``fetch_orders``: the laptop opens the Kogan / BigW seller portal in its signed-in
-  Chrome profile, downloads the open-orders file and uploads it; the server imports it
+* ``fetch_orders``: the laptop opens the Kogan / BigW seller portal (or, on the account's own
+  fetch laptop, the Reverb orders page) in its signed-in Chrome profile, downloads the open-orders file and uploads it; the server imports it
   (``order_file_import``) and checks every order (``auto_purchase_check``).
 * ``purchase``: only after the user clicks Process on an order that passed the check.
   The server writes a one-order orders file, a mapping with each line's vendor URL and
@@ -60,7 +60,7 @@ def bot_marketplace_or_error(store) -> str:
     mp = _bot().bot_marketplace(store)
     if mp not in SUPPORTED_MARKETPLACES:
         raise AutoPurchaseError(
-            'The worker laptop fetches Kogan and BigW (MyDeal) orders files only. For Reverb and Etsy stores use '
+            'The worker laptop fetches Kogan, BigW (MyDeal) and Reverb orders files only. For other stores use '
             "Upload orders, then Upload today's orders."
         )
     return mp
@@ -132,13 +132,31 @@ def latest_fetch(store):
     return AutoOrderRun.objects.filter(store=store, kind=AutoOrderRun.Kind.FETCH_ORDERS).order_by('-started_at').first()
 
 
-def start_fetch(store, user):
-    """Queue a Fetch for the laptop (one at a time per store)."""
+def _fetch_laptop_marketplace(store, scheduled) -> str:
+    """Reverb: the account's own laptop downloads the orders file, only when the user clicks Fetch."""
+    from stores import fetch_laptops
+
+    code = fetch_laptops.marketplace_code(store)
+    if code not in fetch_laptops.FETCH_LAPTOP_MARKETPLACES:
+        return ''
+    if scheduled:
+        raise AutoPurchaseError(f'{code.capitalize()} orders are fetched only when you click Fetch')
+    if fetch_laptops.laptop_for(store) is None:
+        raise AutoPurchaseError(
+            f'No fetch laptop is set up for {store.name} yet. Click Fetch laptops to set one up, or use Upload '
+            "orders, then Upload today's orders."
+        )
+    return code
+
+
+def start_fetch(store, user, *, scheduled=False):
+    """Queue a Fetch for the laptop (one at a time per store). ``scheduled``: started by scheduled ordering,
+    not by a click."""
     from stores.models import AutoOrderRun
 
     if not store.is_auto_purchase:
         raise AutoPurchaseError("Choose an Auto buying vendor on the store's Auto Purchasing step first.")
-    marketplace = bot_marketplace_or_error(store)
+    marketplace = _fetch_laptop_marketplace(store, scheduled) or bot_marketplace_or_error(store)
     if _bot().runner_mode() == 'local':
         raise AutoPurchaseError('Fetch needs the worker laptop (AUTO_ORDER_BOT_RUNNER is set to local).')
     with transaction.atomic():
@@ -155,8 +173,9 @@ def start_fetch(store, user):
 def import_fetched_file(run, filename: str, data: bytes) -> dict:
     """Laptop uploaded the portal's orders file: import it and check every order."""
     from .auto_purchase_check import queue_purchase_checks
-    from .order_file_import import import_order_file
+    from .order_file_import import check_file_is_this_shop, import_order_file
 
+    check_file_is_this_shop(run.store, filename, data)
     result = import_order_file(run.store, run.user, filename, data)
     queued = queue_purchase_checks(run.store, result.get('order_ids') or [])
     if queued.get('queued'):

@@ -408,12 +408,13 @@ def _us_country(raw: str) -> str:
 
 def _reverb_row(g, rownum, skipped, *, all_statuses=False):
     order_id, sku = g('Order ID'), g('SKU')
-    if not order_id or not sku:
-        raise OrderFileError(f'Row {rownum}: Order ID or SKU is blank.')
     status = g('Order Status')
+    # The status first: the file has the shop's whole history, and an old order without a SKU must not stop it.
     if status.casefold() != REVERB_OPEN_STATUS and not all_statuses:
         skipped.append((rownum, f'Order {order_id} status is "{status or "blank"}", not paid'))
         return None
+    if not order_id or not sku:
+        raise OrderFileError(f'Row {rownum}: Order ID or SKU is blank.')
     qty = _qty(g('Quantity'), rownum)
     # What the buyer paid for the item after any discount code; the listing price when it is blank.
     subtotal = _money(g('Order Subtotal'), 'Order Subtotal', rownum, required=False)
@@ -560,6 +561,43 @@ def _line_items(order: ParsedOrder) -> list:
         }
         for ln in order.lines
     ]
+
+
+def order_ids_in_file(filename: str, data: bytes) -> tuple[str, set[str]]:
+    """(file format, every order ID in the file whatever its status)."""
+    headers, rows = _read_rows(filename, data)
+    fmt = detect_format(headers)
+    column = {'kogan': 'orderid', 'bigw': 'order no'}.get(fmt, 'order id')
+    index = next((i for i, h in enumerate(headers) if h.casefold() == column), None)
+    if fmt is None or index is None:
+        return '', set()
+    return fmt, {r[index].strip() for r in rows if index < len(r) and r[index].strip()}
+
+
+def check_file_is_this_shop(store, filename: str, data: bytes) -> None:
+    """A fetched Reverb / Etsy file lists the shop's whole order history. When its orders are mostly saved on another
+    store of the same owner, the laptop's Chrome was signed in to that other shop: import nothing."""
+    from collections import Counter
+
+    from .models import Environment, MarketplaceOrder
+
+    fmt, ids = order_ids_in_file(filename, data)
+    if fmt not in ('reverb', 'etsy') or not ids:
+        return
+    counts = Counter(
+        MarketplaceOrder.objects.filter(
+            store__user_id=store.user_id, store__marketplace_id=store.marketplace_id,
+            environment=Environment.PRODUCTION, external_order_key__in=ids,
+        ).values_list('store_id', 'store__name')
+    )
+    here = sum(n for (store_id, _), n in counts.items() if store_id == store.id)
+    others = [(n, name) for (store_id, name), n in counts.items() if store_id != store.id]
+    if others and max(others)[0] > here:
+        n, name = max(others)
+        raise OrderFileError(
+            f'This looks like the {name} shop, not {store.name}: {n} of its {len(ids)} orders are already saved on '
+            f'{name}. Nothing was added. Check which shop the laptop is signed in to.'
+        )
 
 
 def check_file_fits_store(fmt: str, store) -> None:

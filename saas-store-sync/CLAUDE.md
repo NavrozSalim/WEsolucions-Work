@@ -93,6 +93,8 @@ Other folders next to them, so nobody is confused:
 - Backend tests: `python backend/manage.py test listings users stores catalog` (or one module, e.g.
   `listings.test_order_sheet`). CI runs pre-commit and `manage.py test`.
 - Frontend build (needs the API base): `cd frontend && VITE_API_URL=/api/v1 npm run build`.
+- Local runs always use `backend/db.sqlite3`: settings ignore a sqlite `DATABASE_URL`. For a throwaway database, use a
+  separate settings module that overrides `DATABASES`.
 - Tests sit beside the code as `test_<feature>.py`. Add one for every backend change.
 
 ## Deploy (the owner runs these; Claude has no SSH to any server)
@@ -112,6 +114,10 @@ Other folders next to them, so nobody is confused:
 - Order bot: one laptop per country. Each laptop's `agent.json` has `"regions": ["au"]` or `["us"]`; the server
   (`stores/auto_order_bot_ingest.py`) then hands it only that country's store jobs. The US laptop has
   `"vpn_account": ""`.
+- Fetch laptops (US Reverb): one laptop per account (WMS, ZAK, INHA, ...) that only downloads the orders file when the
+  user clicks Fetch; it never buys, and the buying laptop never gets a Reverb fetch. Set up with Orders, Fetch laptops,
+  Download setup (`stores/fetch_laptops.py`, Order bot README "One-click fetch laptops"). These laptops update
+  themselves from the Order bot's `main` through the app, so a push there reaches them without `git pull`.
 - Bots update on the laptop with `git pull` inside the bot's own folder (not the Listing Runner folder for the
   Reverb bot), then restart the bot's start script.
 
