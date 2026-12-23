@@ -6,13 +6,14 @@ const ACCEPT = '.xlsx,.xls,.csv';
 
 function marketplaceKind(code, name) {
     const c = String(code || '').trim().toLowerCase();
-    if (['walmart', 'sears', 'reverb', 'kogan', 'mydeal'].includes(c)) return c;
+    if (['walmart', 'sears', 'reverb', 'kogan', 'mydeal', 'etsy'].includes(c)) return c;
     const n = String(name || '').trim().toLowerCase();
     if (n.includes('walmart')) return 'walmart';
     if (n.includes('sears')) return 'sears';
     if (n.includes('reverb')) return 'reverb';
     if (n.includes('kogan')) return 'kogan';
     if (n.includes('mydeal') || n === 'woolworths' || n === 'wmp') return 'mydeal';
+    if (n.includes('etsy')) return 'etsy';
     return '';
 }
 
@@ -44,6 +45,15 @@ function templateCopy(kind) {
                     'Reverb: Vendor Name, Vendor ID, Marketplace Name, Store Name, SKU, Vendor URL, Action.',
                 deleteHint:
                     'Delete only the SKUs in this file. Same Reverb columns; set Action to Delete. Leave Replace store catalog unchecked.',
+            };
+        case 'etsy':
+            return {
+                catalogTitle: 'Etsy catalog template',
+                deleteTitle: 'Etsy delete template',
+                catalogHint:
+                    'Etsy: Vendor Name, Vendor ID, Marketplace Name, Store Name, SKU, Vendor URL, Action.',
+                deleteHint:
+                    'Delete only the SKUs in this file. Same Etsy columns; set Action to Delete. Leave Replace store catalog unchecked.',
             };
         case 'kogan':
             return {

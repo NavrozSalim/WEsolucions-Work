@@ -481,7 +481,7 @@ class SearsCatalogRulesTests(SimpleTestCase):
         self.assertNotEqual(sears, reverb)
 
     def test_delete_template_keeps_marketplace_columns_and_sets_action(self):
-        for kind in ('walmart', 'sears', 'reverb', 'kogan', 'mydeal', 'other'):
+        for kind in ('walmart', 'sears', 'reverb', 'kogan', 'mydeal', 'etsy', 'other'):
             headers, rows = sample_template_rows_for_kind(kind, action='delete')
             catalog_h, _ = sample_template_rows_for_kind(kind, action='catalog')
             self.assertEqual(headers, catalog_h)
