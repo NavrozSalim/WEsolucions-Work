@@ -199,7 +199,7 @@ class JobOrdersFileView(_Base):
         if not upload:
             return Response({'error': 'file is required.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            result = import_fetched_file(run, upload.name, upload.read())
+            result = import_fetched_file(run, upload.name, upload.read(), note=str(request.data.get('note') or ''))
         except OrderFileError as exc:
             run.message = f'The downloaded file could not be imported: {exc}'
             run.save(update_fields=['message'])

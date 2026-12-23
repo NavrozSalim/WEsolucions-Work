@@ -202,11 +202,11 @@ class AutoPurchaseJobTests(TestCase):
         res = self.c.post(f'/api/v1/stores/{us.id}/orders/fetch-file/')
         self.assertEqual(res.status_code, 400)
         self.assertIn('No fetch laptop is set up for R yet', res.data['detail'])
-        us.marketplace = Marketplace.objects.get_or_create(code='etsy', defaults={'name': 'Etsy'})[0]
+        us.marketplace = Marketplace.objects.get_or_create(code='temu', defaults={'name': 'Temu'})[0]
         us.save()
         res = self.c.post(f'/api/v1/stores/{us.id}/orders/fetch-file/')
         self.assertEqual(res.status_code, 400)
-        self.assertIn('Kogan, BigW (MyDeal) and Reverb', res.data['detail'])
+        self.assertIn('Kogan, BigW (MyDeal), Reverb and Etsy', res.data['detail'])
 
     # ------------------------------------------------------------------ Process
 

@@ -105,7 +105,7 @@ class FetchLaptopTests(TestCase):
         self.store('WMS-ETSY', self.etsy)
         rows = self.c.get(LAPTOPS).data['accounts']
         self.assertEqual([r['account'] for r in rows], ['WMS', 'ZAK'])
-        self.assertEqual([(s['name'], s['can_fetch']) for s in rows[0]['stores']], [('WMS', True), ('WMS-ETSY', False)])
+        self.assertEqual([(s['name'], s['can_fetch']) for s in rows[0]['stores']], [('WMS', True), ('WMS-ETSY', True)])
         self.assertIsNone(rows[0]['laptop'])
         for account in ('INHA', 'MANUAL', '', 'x" & del'):
             self.assertEqual(self.c.post(LAPTOPS, {'account': account}, format='json').status_code, 400)
@@ -187,6 +187,31 @@ class FetchLaptopTests(TestCase):
         self.queue.assert_called_once()
         self.assertFalse(AutoOrderRun.objects.exclude(kind=AutoOrderRun.Kind.FETCH_ORDERS).exists())
         self.assertEqual(self.c.get(self.fetch_url()).data['fetch']['status'], 'finished')
+
+    def test_etsy_store_is_fetched_by_the_accounts_laptop(self):
+        etsy = self.store('WMS-ETSY', self.etsy)
+        wms, _, _ = self.set_up()
+        with self.assertRaisesMessage(AutoPurchaseError, 'Etsy orders are fetched only when you click Fetch'):
+            start_fetch(etsy, self.user, scheduled=True)
+        head = ('Order ID,Order Date,Ship By Date,Status,Buyer Name,Street Address,City,State,ZIP Code,Country,'
+                'Item Title,SKU,Quantity,Item Price\r\n')
+        row = '3456789012,23/12/2026,28/12/2026,Open,Test Buyer,"12 Main St, Apt 4",Springfield,IL,62704,,Stand,A1,2,5.00\r\n'
+        for rows, count, note in ((row, 1, 'Left out 1: 3456789013 (no ZIP code).'), ('', 1, '')):  # then no open orders
+            self.assertEqual(self.c.post(self.fetch_url(etsy)).status_code, 202)
+            job = self.ask(wms)
+            self.assertEqual((job['marketplace'], job['store_name']), ('etsy', 'WMS-ETSY'))
+            file = SimpleUploadedFile('etsy-orders-2026-12-23.csv', ('\ufeff' + head + rows).encode())
+            res = wms.post(job['upload_url'], {'file': file, 'note': note}, format='multipart')
+            self.assertEqual(res.status_code, 200, res.data)
+            wms.post(job['complete_url'], {'exit_code': 0}, format='multipart')
+            shown = self.c.get(self.fetch_url(etsy)).data['fetch']
+            self.assertEqual(shown['status'], 'finished')
+            self.assertIn(note, shown['message'])
+            self.assertEqual(MarketplaceOrder.objects.filter(store=etsy).count(), count)
+        address = MarketplaceOrder.objects.get(store=etsy).customer_info_json['shippingAddress']
+        self.assertEqual((address['line1'], address['city'], address['state'], address['postcode']),
+                         ('12 Main St, Apt 4', 'Springfield', 'IL', '62704'))
+        self.assertFalse(AutoOrderRun.objects.exclude(kind=AutoOrderRun.Kind.FETCH_ORDERS).exists())
 
     def test_file_of_another_shop_is_refused(self):
         for key in ('50', '51', '52'):

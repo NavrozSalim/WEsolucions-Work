@@ -60,7 +60,7 @@ def bot_marketplace_or_error(store) -> str:
     mp = _bot().bot_marketplace(store)
     if mp not in SUPPORTED_MARKETPLACES:
         raise AutoPurchaseError(
-            'The worker laptop fetches Kogan, BigW (MyDeal) and Reverb orders files only. For other stores use '
+            'The laptops fetch Kogan, BigW (MyDeal), Reverb and Etsy orders files only. For other stores use '
             "Upload orders, then Upload today's orders."
         )
     return mp
@@ -133,7 +133,7 @@ def latest_fetch(store):
 
 
 def _fetch_laptop_marketplace(store, scheduled) -> str:
-    """Reverb: the account's own laptop downloads the orders file, only when the user clicks Fetch."""
+    """Reverb and Etsy: the account's own laptop downloads the orders file, only when the user clicks Fetch."""
     from stores import fetch_laptops
 
     code = fetch_laptops.marketplace_code(store)
@@ -170,8 +170,9 @@ def start_fetch(store, user, *, scheduled=False):
         return _new_run(store, user, kind=AutoOrderRun.Kind.FETCH_ORDERS, marketplace=marketplace), True
 
 
-def import_fetched_file(run, filename: str, data: bytes) -> dict:
-    """Laptop uploaded the portal's orders file: import it and check every order."""
+def import_fetched_file(run, filename: str, data: bytes, note: str = '') -> dict:
+    """Laptop uploaded the portal's orders file: import it and check every order. ``note``: what the laptop left
+    out of the file and why (Etsy orders without a full address), shown with the result."""
     from .auto_purchase_check import queue_purchase_checks
     from .order_file_import import check_file_is_this_shop, import_order_file
 
@@ -180,6 +181,9 @@ def import_fetched_file(run, filename: str, data: bytes) -> dict:
     queued = queue_purchase_checks(run.store, result.get('order_ids') or [])
     if queued.get('queued'):
         result['message'] += f" Checking stock and profit for {queued['queued']} order(s)."
+    note = ' '.join(note.split())[:1000]
+    if note:
+        result['message'] += f' {note}'
     run.message = f"Fetched {filename}. {result['message']}"
     run.save(update_fields=['message'])
     return result

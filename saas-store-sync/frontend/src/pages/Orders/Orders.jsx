@@ -2048,8 +2048,8 @@ export default function Orders() {
     // its orders are fetched by the worker laptop, so the API fetch button is replaced.
     const isAutoPurchaseOnly = !!selectedStoreData?.auto_buy_vendor
         && selectedStoreData?.management_mode !== 'full_store';
-    // The worker laptop downloads the orders file from the Kogan and BigW (MyDeal) portals. A Reverb store is
-    // fetched by its account's own fetch laptop, once one is set up (Fetch laptops). The other auto-purchase
+    // The worker laptop downloads the orders file from the Kogan and BigW (MyDeal) portals. A Reverb or Etsy store
+    // is fetched by its account's own fetch laptop, once one is set up (Fetch laptops). The other auto-purchase
     // stores get their orders from Upload today's orders, and Fetch there loads the orders saved on the server.
     const [fetchLaptop, setFetchLaptop] = useState(null);
     const [laptopsOpen, setLaptopsOpen] = useState(false);

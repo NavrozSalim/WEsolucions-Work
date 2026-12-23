@@ -76,7 +76,6 @@ export default function FetchLaptops({ open, storeName, onClose, onChanged }) {
     const row = accounts?.find((a) => a.stores.some((s) => s.name === storeName)) || null;
     const laptop = row?.laptop || null;
     const state = laptopState(laptop);
-    const waiting = row ? row.stores.filter((s) => !s.can_fetch).map((s) => s.name) : [];
     const details = [
         laptop?.shop && `Reverb shop ${laptop.shop}`,
         laptop?.profile && `Chrome profile ${laptop.profile}`,
@@ -113,11 +112,6 @@ export default function FetchLaptops({ open, storeName, onClose, onChanged }) {
                                 {state.text}
                             </p>
                             {details && <p className="mt-1 wrap-break-word text-xs text-slate-500 dark:text-slate-400">{details}</p>}
-                            {waiting.length > 0 && (
-                                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                    {waiting.join(', ')}: Etsy fetch is not ready yet, use Upload orders.
-                                </p>
-                            )}
                         </div>
                         <div className="flex flex-wrap items-center justify-end gap-2">
                             {laptop && (

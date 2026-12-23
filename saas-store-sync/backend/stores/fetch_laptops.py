@@ -17,8 +17,8 @@ from datetime import timedelta
 from django.utils import timezone
 
 FETCH_SCOPE = 'order-fetch'
-# Fetched by the account's own laptop. Etsy joins when the bot can read its orders page.
-FETCH_LAPTOP_MARKETPLACES = ('reverb',)
+# Fetched by the account's own laptop.
+FETCH_LAPTOP_MARKETPLACES = ('reverb', 'etsy')
 # Stores that belong to one account: the Reverb store and the Etsy store with this ending.
 ACCOUNT_MARKETPLACES = ('reverb', 'etsy')
 ETSY_ENDING = '-ETSY'
