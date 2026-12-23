@@ -117,7 +117,8 @@ Other folders next to them, so nobody is confused:
 - Fetch laptops (US Reverb): one laptop per account (WMS, ZAK, INHA, ...) that only downloads the orders file when the
   user clicks Fetch; it never buys, and the buying laptop never gets a Reverb fetch. Set up with Orders, Fetch laptops,
   Download setup (`stores/fetch_laptops.py`, Order bot README "One-click fetch laptops"). These laptops update
-  themselves from the Order bot's `main` through the app, so a push there reaches them without `git pull`.
+  themselves from the Order bot's `main` through the app, so a push there reaches them without `git pull`, in about
+  2 minutes and only between orders. The order's first line in the bot window says which bot version it ran with.
 - US buying laptop: one laptop buys for all US stores, set up with Orders, Buying laptop, Download setup
   (`stores/buying_laptop.py`, Order bot README "One-click buying laptop"). It also updates itself from the Order bot's
   `main`. The AU laptop is still set up by hand.

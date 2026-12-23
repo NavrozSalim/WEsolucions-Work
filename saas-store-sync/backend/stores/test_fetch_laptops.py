@@ -259,6 +259,16 @@ class FetchLaptopTests(TestCase):
             cache.clear()
             self.assertEqual(wms.get(url).status_code, 503)
 
+    def test_a_push_reaches_the_laptops_within_a_minute_and_github_is_asked_once(self):
+        wms, _, _ = self.set_up()
+        url = '/api/v1/ingest/order-bot/package/version/'
+        with mock.patch.object(order_bot_package.requests, 'get', side_effect=self.github) as get, \
+                mock.patch.object(order_bot_package.cache, 'set', wraps=cache.set) as kept:
+            for _ in range(3):
+                self.assertEqual(wms.get(url).data['version'], 'a' * 40)
+        self.assertEqual(get.call_count, 1)
+        self.assertIn(mock.call(order_bot_package.VERSION_KEY, 'a' * 40, 60), kept.call_args_list)
+
     def github(self, url, headers, timeout):
         """GitHub as on 2026-12-23: the API refuses callers without a token, git's own addresses work."""
         if url.startswith('https://api.github.com/') and 'Authorization' not in headers:
