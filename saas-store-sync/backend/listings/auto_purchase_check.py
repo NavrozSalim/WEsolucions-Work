@@ -888,10 +888,35 @@ def is_loss_only(check) -> bool:
     )
 
 
-def can_force(check) -> bool:
+def delivery_late(check) -> bool:
+    """The bot did not buy because every delivery option at checkout was later than its limit."""
+    from .auto_purchase_jobs import BOT_STATUS_LABELS
+
+    # The saved error is read too: a Recheck replaces the lines, not the last purchase's error.
+    return any(ln.get('delivery_late') for ln in check.lines_json or []) or (
+        check.purchase_status == 'failed' and BOT_STATUS_LABELS['delivery_too_late'] in (check.purchase_error or ''))
+
+
+def force_reasons(check) -> list[str]:
+    """The problems Force process would accept for this order: 'loss', 'late', both, or none (no Force button).
+
+    Other problems cannot be forced: without stock, a vendor URL or a price there is nothing to buy.
+    """
     from .models import PURCHASE_LOCKED
 
-    return is_loss_only(check) and check.purchase_status not in PURCHASE_LOCKED
+    loss = is_loss_only(check)
+    if check.purchase_status in PURCHASE_LOCKED or not (loss or check.status == 'buyable'):
+        return []
+    return (['loss'] if loss else []) + (['late'] if delivery_late(check) else [])
+
+
+def can_force(check) -> bool:
+    return bool(force_reasons(check))
+
+
+def forced_late(check) -> bool:
+    """The order was sent with Force process and a late delivery was accepted."""
+    return bool(check.forced_at) and any(ln.get('late_accepted') for ln in check.lines_json or [])
 
 
 def check_payload(check) -> dict | None:
@@ -909,6 +934,8 @@ def check_payload(check) -> dict | None:
         'shipping_cents': check.shipping_cents,
         'earning_cents': check.earning_cents,
         'can_force': can_force(check),
+        'force_reasons': force_reasons(check),
+        'forced_late': forced_late(check),
         'forced_at': check.forced_at.isoformat() if check.forced_at else None,
         'forced_loss_cents': check.forced_loss_cents,
         'requested_at': check.requested_at.isoformat() if check.requested_at else None,

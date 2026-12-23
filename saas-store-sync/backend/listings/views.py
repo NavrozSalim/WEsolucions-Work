@@ -1480,7 +1480,7 @@ class StoreOrderProcessView(APIView):
     def post(self, request, store_pk, pk):
         from stores.auto_order_bot import order_bot_online
 
-        from .auto_purchase_check import check_payload
+        from .auto_purchase_check import check_payload, forced_late
         from .auto_purchase_jobs import AutoPurchaseError, run_payload, start_purchase
 
         store = _get_store(request, store_pk)
@@ -1493,7 +1493,10 @@ class StoreOrderProcessView(APIView):
         except AutoPurchaseError as exc:
             return Response({'detail': str(exc)}, status=exc.status_code)
         order.refresh_from_db()
-        msg = f'Order {order.invoice_number} sent to the laptop to buy' + (' (forced at a loss).' if force else '.')
+        check = order.purchase_check
+        forced = [text for on, text in ((check.forced_loss_cents is not None, 'forced at a loss'),
+                                        (forced_late(check), 'late delivery accepted')) if on]
+        msg = f'Order {order.invoice_number} sent to the laptop to buy' + (f" ({', '.join(forced)})." if forced else '.')
         if not order_bot_online(store):
             msg += ' No laptop is online right now; it is bought when the laptop agent is running.'
         return Response({

@@ -63,7 +63,7 @@ import {
     submitOrderShipping,
 } from '../../services/listingService';
 import ConfirmModal from '../../components/ui/ConfirmModal';
-import { AttentionNote, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSummary, purchaseLocked } from './PurchaseCheck';
+import { AttentionNote, forceText, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSummary, purchaseLocked } from './PurchaseCheck';
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
@@ -2740,13 +2740,16 @@ export default function Orders() {
                 onConfirm={confirmProcess}
                 loading={!!processingId}
                 variant={processForce ? 'danger' : 'primary'}
-                title={processForce ? 'Buy this order at a loss?' : 'Buy this order?'}
+                title={processForce ? forceText(processOrderRow?.purchase_check).title : 'Buy this order?'}
                 confirmLabel={processForce ? 'Force process' : 'Process'}
                 message={processOrderRow ? (() => {
                     const c = processOrderRow.purchase_check || {};
                     const cur = (v) => (v == null ? '—' : `${v < 0 ? '-' : ''}A$${(Math.abs(v) / 100).toFixed(2)}`);
                     const items = (c.lines || []).map((l) => `${l.quantity} × ${l.sku}`).join(', ');
-                    return (processForce ? `This order LOSES ${cur(Math.abs(c.earning_cents || 0))}. ` : '')
+                    const forced = processForce ? forceText(c) : {};
+                    return (forced.loss ? `This order LOSES ${cur(Math.abs(c.earning_cents || 0))}. ` : '')
+                        + (forced.late ? 'The delivery is later than the limit: the bot takes the earliest one the vendor offers, whatever the date. ' : '')
+                        + (forced.late && !forced.loss ? 'It still stops if the order would make a loss. ' : '')
                         + `Order ${processOrderRow.invoice_number}: buy ${items} from ${autoBuyVendorsLabel([(c.lines || []).find((l) => l.auto_buy_vendor)?.auto_buy_vendor || selectedStoreData?.auto_buy_vendor])} `
                         + `on the worker laptop and ship to ${customerName(processOrderRow)}. Cost ${cur(c.cost_cents)}, `
                         + `shipping ${cur(c.shipping_cents ?? 0)}, earning ${cur(c.earning_cents)}. The laptop stops if the vendor price went up.`

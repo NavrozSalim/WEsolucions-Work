@@ -4,6 +4,7 @@ import {
     AlertCircle, AlertTriangle, BadgePercent, Ban, CheckCircle2, Filter, Loader2, Redo2, RefreshCw, RotateCcw,
     ShoppingCart, Square, Truck, Undo2, UploadCloud, X,
 } from 'lucide-react';
+import { forceText } from './PurchaseCheck';
 
 // Orders Sheet: the orders on this page as a spreadsheet. Type, paste (from Excel or Google
 // Sheets), clear, undo; every change saves at once. Customer, address and notes edits are kept
@@ -108,11 +109,11 @@ const ACTION_COLUMNS = [
                 return { label: 'Stop', tone: 'danger', icon: 'stop', busy: a.busy.stoppingId === o.id, title: 'Stop buying this order', run: () => a.stop(o) };
             }
             if (pc.purchase_status === 'purchased') return { label: 'Bought', tone: 'done', icon: 'check', disabled: true, title: 'Already purchased' };
+            if (pc.can_force) {
+                return { label: 'Force', tone: 'warn', icon: 'alert', busy: a.busy.processingId === o.id, title: forceText(pc).hint, run: () => a.force(o) };
+            }
             if (pc.status === 'buyable') {
                 return { label: 'Process', tone: 'primary', icon: 'cart', busy: a.busy.processingId === o.id, title: "Buy this order from the store's vendor on the worker laptop", run: () => a.process(o) };
-            }
-            if (pc.can_force) {
-                return { label: 'Force', tone: 'warn', icon: 'alert', busy: a.busy.processingId === o.id, title: 'Buy this order even though it makes a loss', run: () => a.force(o) };
             }
             return null;
         },

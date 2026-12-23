@@ -400,6 +400,85 @@ class AutoPurchaseJobTests(TestCase):
         self.assertIn('Delivery too late, not bought', c.purchase_error)
         self.assertIn('18 days', c.purchase_error)
 
+    def shown(self, order):
+        return {o['id']: o for o in self.c.get(self.url()).data['orders']}[str(order.id)]['purchase_check']
+
+    def force(self, order):
+        """Click Force process; the message shown and the mapping the laptop gets."""
+        res = self.c.post(self.url(f'{order.id}/process/'), {'force': True}, format='json')
+        self.assertEqual(res.status_code, 202, res.data)
+        job = self.claim()
+        return res.data['message'], job, xlsx_rows(b''.join(self.laptop.get(job['files']['mapping']).streaming_content))
+
+    def too_late(self, order, job):
+        self.complete(job, 0, done=[], remaining=[
+            {'order_id': order.invoice_number, 'sku': sku, 'status': 'delivery_too_late',
+             'error': 'not bought: earliest delivery is Thu 31 Dec 2026 (8 days); more than 7 days'}
+            for sku in ('TFS-KAZ-1-New', 'TFS-KAZ-2-New')])
+
+    def test_a_late_delivery_can_be_forced_and_keeps_the_profit_limit(self):
+        order = self.costed_order()
+        self.assertEqual(self.shown(order)['force_reasons'], [])
+        self.c.post(self.url(f'{order.id}/process/'))
+        job = self.claim()
+        self.assertFalse(self.shown(order)['can_force'])   # being bought
+        self.assertNotIn('Late Delivery OK', xlsx_rows(
+            b''.join(self.laptop.get(job['files']['mapping']).streaming_content))[0])
+        self.too_late(order, job)
+        shown = self.shown(order)
+        self.assertEqual((shown['can_force'], shown['force_reasons'], shown['forced_late']), (True, ['late'], False))
+
+        message, job, mapping = self.force(order)
+        self.assertIn('(late delivery accepted)', message)
+        self.assertEqual([(r['Late Delivery OK'], r['Max Price'], r['Max Total']) for r in mapping],
+                         [('yes', '30.00', '36.51'), ('yes', '8.00', '19.48')])
+        c = self.check(order)
+        self.assertIsNotNone(c.forced_at)
+        self.assertIsNone(c.forced_loss_cents)
+        self.assertTrue(self.shown(order)['forced_late'])
+
+        # The delivery fee now makes a loss: the bot stops again, and Force accepts both.
+        self.complete(job, 0, done=[], remaining=[
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': 'loss_after_delivery', 'error': 'above Max Total',
+             'delivery_date': '2026-12-31', 'delivery_days': 8, 'delivery_fee': 14.99, 'checkout_total': 44.99}])
+        self.assertEqual(self.shown(order)['force_reasons'], ['loss', 'late'])
+        message, _, mapping = self.force(order)
+        self.assertIn('(forced at a loss, late delivery accepted)', message)
+        self.assertEqual([(r['Late Delivery OK'], r['Max Total']) for r in mapping], [('yes', None)] * 2)
+
+    def test_an_order_that_failed_late_before_can_be_forced_also_after_a_recheck(self):
+        order = self.costed_order()
+        OrderPurchaseCheck.objects.filter(order=order).update(
+            purchase_status='failed', purchase_error='IS-4420: Delivery too late, not bought (not bought: 8 days)')
+        self.assertEqual(self.shown(order)['force_reasons'], ['late'])
+        OrderPurchaseCheck.objects.filter(order=order).update(status='checking')
+        self.assertEqual(self.shown(order)['force_reasons'], [])
+
+    def test_process_after_a_force_does_not_accept_late_again(self):
+        order = self.costed_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        self.too_late(order, self.claim())
+        self.force(order)
+        run = AutoOrderRun.objects.order_by('-started_at').first()
+        self.c.post(self.url(f'{order.id}/stop/'))
+        self.assertEqual(self.c.post(self.url(f'{order.id}/process/')).status_code, 202)
+        self.assertIsNone(self.check(order).forced_at)
+        self.assertFalse(self.shown(order)['forced_late'])
+        self.assertNotEqual(self.check(order).purchase_run_id, run.id)
+
+    def test_other_failures_cannot_be_forced(self):
+        order = self.costed_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        self.complete(self.claim(), 0, done=[], remaining=[
+            {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': 'out_of_stock', 'error': 'need 1'}])
+        self.assertEqual(self.shown(order)['force_reasons'], [])
+        OrderPurchaseCheck.objects.filter(order=order).update(
+            status='blocked', reasons=['Out of stock: X'], purchase_error='X: Delivery too late, not bought')
+        self.assertEqual(self.shown(order)['force_reasons'], [])
+        res = self.c.post(self.url(f'{order.id}/process/'), {'force': True}, format='json')
+        self.assertEqual(res.status_code, 409)
+        self.assertIn('a loss or a late delivery', res.data['detail'])
+
     def test_partly_bought_order_is_locked(self):
         order = self.buyable_order()
         self.c.post(self.url(f'{order.id}/process/'))

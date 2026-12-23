@@ -295,30 +295,33 @@ def line_max_totals(check) -> list:
     return [s + sh for s, sh in zip(spends, shares)]
 
 
-def write_mapping_file(check, vendor: str, path: Path, *, profit_guard: bool = True) -> None:
-    """SKU | Vendor | Vendor URL | Vendor SKU | Max Price | Max Total.
+def write_mapping_file(check, vendor: str, path: Path, *, profit_guard: bool = True, late_ok: bool = False) -> None:
+    """SKU | Vendor | Vendor URL | Vendor SKU | Max Price | Max Total (| Late Delivery OK).
 
     Max Price: the checked vendor price per unit. Max Total: the most the line may cost at checkout
-    (items + delivery fee) and still make a profit; the bot does not buy above it. Blank for Force process.
+    (items + delivery fee) and still make a profit; the bot does not buy above it. Blank for Force process of a loss.
+    Late Delivery OK (only for Force process of a late delivery): the bot takes the earliest delivery, whatever its date.
     """
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.append(['SKU', 'Vendor', 'Vendor URL', 'Vendor SKU', 'Max Price', 'Max Total'])
+    ws.append(['SKU', 'Vendor', 'Vendor URL', 'Vendor SKU', 'Max Price', 'Max Total']
+              + (['Late Delivery OK'] if late_ok else []))
     totals = line_max_totals(check) if profit_guard else [None] * len(check.lines_json or [])
     for ln, max_total in zip(check.lines_json or [], totals):
         ws.append([ln['sku'], vendor, ln['vendor_url'], ln.get('vendor_id') or '', _money(ln['vendor_price_cents']),
-                   _money(max_total) if max_total is not None else ''])
+                   _money(max_total) if max_total is not None else ''] + (['yes'] if late_ok else []))
     wb.save(path)
 
 
 def start_purchase(order, user, *, force=False):
     """User clicked Process: validate, lock the order and queue the purchase for the laptop.
 
-    ``force`` (Force process) also buys an order whose only problem is a loss.
+    ``force`` (Force process) also buys an order whose only problem is a loss, a delivery later than the bot's
+    limit, or both. Only the problem the user was shown is accepted: a late delivery keeps the profit limit.
     """
     from stores.models import AutoOrderRun
 
-    from .auto_purchase_check import is_loss_only
+    from .auto_purchase_check import force_reasons
     from .models import OrderPurchaseCheck, PurchaseCheckStatus, PurchaseStatus, PURCHASE_LOCKED
 
     store = order.store
@@ -329,18 +332,18 @@ def start_purchase(order, user, *, force=False):
     marketplace = purchase_marketplace_or_error(store)
     with transaction.atomic():
         check = OrderPurchaseCheck.objects.select_for_update().filter(order=order).first()
-        forced = False
-        if check is not None and force and check.status != PurchaseCheckStatus.BUYABLE:
-            if not is_loss_only(check):
+        if check is not None and check.purchase_status in PURCHASE_LOCKED:
+            raise AutoPurchaseError('This order is already being bought or was bought.', 409)
+        accepted = force_reasons(check) if check is not None and force else []
+        if check is None or (check.status != PurchaseCheckStatus.BUYABLE and not accepted):
+            if check is not None and force:
                 raise AutoPurchaseError(
-                    'Force process only buys an order whose only problem is a loss. Fix the other problems first.',
+                    'Force process only buys an order whose only problem is a loss or a late delivery. '
+                    'Fix the other problems first.',
                     409,
                 )
-            forced = True
-        elif check is None or check.status != PurchaseCheckStatus.BUYABLE:
             raise AutoPurchaseError('This order has not passed the stock and profit check.', 409)
-        if check.purchase_status in PURCHASE_LOCKED:
-            raise AutoPurchaseError('This order is already being bought or was bought.', 409)
+        loss, late = 'loss' in accepted, 'late' in accepted
         if not check.checked_at or timezone.now() - check.checked_at > max_check_age():
             raise AutoPurchaseError('The check is too old. Click Recheck, then Process.', 409)
         lines = check.lines_json or []
@@ -365,7 +368,7 @@ def start_purchase(order, user, *, force=False):
         )
         run_dir = Path(run.run_dir)
         write_order_file(order, marketplace, run_dir / 'orders.xlsx', skus=[ln.get('sku') for ln in lines])
-        write_mapping_file(check, account.vendor, run_dir / 'mapping.xlsx', profit_guard=not forced)
+        write_mapping_file(check, account.vendor, run_dir / 'mapping.xlsx', profit_guard=not loss, late_ok=late)
         _bot().write_accounts_file(store.user, run_dir / 'accounts.json')
         run.command = json.dumps(_bot().build_command(
             store, marketplace, account.name, run_dir / 'orders.xlsx', run_dir / 'mapping.xlsx',
@@ -380,12 +383,13 @@ def start_purchase(order, user, *, force=False):
         check.purchase_error = ''
         check.vendor_order_number = ''
         check.purchased_at = None
-        check.forced_at = timezone.now() if forced else None
-        check.forced_loss_cents = check.earning_cents if forced else None
+        check.forced_at = timezone.now() if accepted else None
+        check.forced_loss_cents = check.earning_cents if loss else None
+        check.lines_json = [{**ln, 'late_accepted': late} for ln in lines]
         check.save(update_fields=[
             'purchase_status', 'purchase_run_id', 'purchase_requested_at', 'purchase_requested_by',
             'purchase_error', 'vendor_order_number', 'purchased_at', 'forced_at', 'forced_loss_cents',
-            'updated_at',
+            'lines_json', 'updated_at',
         ])
     logger.info('Auto purchase queued: order %s run %s account %s', order.id, run.id, account.name)
     return run
@@ -918,6 +922,8 @@ def _apply_delivery(check, by_sku) -> list:
     notes, extra = [], 0
     for ln in lines:
         r = by_sku.get(str(ln.get('sku') or '').strip().upper()) or {}
+        if r.get('status') == 'delivery_too_late':
+            ln['delivery_late'] = True  # kept until the next Recheck: Force process accepts it
         if str(r.get('delivery_date') or '').strip():
             ln['delivery_date'] = str(r['delivery_date']).strip()[:10]
             ln['delivery_days'] = _result_int(r.get('delivery_days'))

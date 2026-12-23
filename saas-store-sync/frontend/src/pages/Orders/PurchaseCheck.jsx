@@ -9,6 +9,19 @@ function money(cents) {
     return `${n < 0 ? '-' : ''}A$${Math.abs(n).toFixed(2)}`;
 }
 
+/** What Force process accepts for this order, in words: a loss, a delivery later than the bot's limit, or both. */
+export function forceText(check) {
+    const why = check?.force_reasons || (check?.can_force ? ['loss'] : []);
+    const loss = why.includes('loss');
+    const late = why.includes('late');
+    return {
+        loss,
+        late,
+        title: loss && late ? 'Buy at a loss with a late delivery?' : late ? 'Buy with a late delivery?' : 'Buy this order at a loss?',
+        hint: `Buy this order even though ${[loss && 'it makes a loss', late && 'the delivery is late'].filter(Boolean).join(' and ')}`,
+    };
+}
+
 const LINE_RESULT = {
     ok: { label: 'OK', cls: 'text-emerald-700 dark:text-emerald-400' },
     not_mapped: { label: 'Not mapped', cls: 'text-rose-600 dark:text-rose-400' },
@@ -421,7 +434,7 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                             onClick={onForce}
                             disabled={processing}
                             className="inline-flex min-h-8 items-center gap-1 rounded-md bg-amber-500 px-2.5 text-xs font-medium text-white hover:bg-amber-600 disabled:opacity-60"
-                            title="Buy this order even though it makes a loss"
+                            title={forceText(check).hint}
                         >
                             <AlertTriangle className="h-3.5 w-3.5" /> {processing ? 'Sending…' : 'Force process'}
                         </button>
@@ -458,7 +471,8 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                         onRecheckOrderId={onRecheckOrderId} recheckingOrderId={recheckingOrderId} />
                     {check.forced_at && (
                         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
-                            Force processed at a loss of {money(Math.abs(check.forced_loss_cents || 0))} on {new Date(check.forced_at).toLocaleString()}.
+                            Force processed{check.forced_loss_cents != null && ` at a loss of ${money(Math.abs(check.forced_loss_cents))}`}
+                            {check.forced_late && `${check.forced_loss_cents != null ? ' and' : ''} with a late delivery accepted`} on {new Date(check.forced_at).toLocaleString()}.
                         </p>
                     )}
                     {!locked && (check.reasons || []).length > 0 && (
