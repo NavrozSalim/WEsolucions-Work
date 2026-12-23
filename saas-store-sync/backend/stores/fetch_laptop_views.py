@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import re
 
-from django.conf import settings
 from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -19,50 +18,8 @@ from users.drf_permissions import HasProductPermission
 from users.org_scope import stores_for_user
 
 from . import fetch_laptops as fl
+from .laptop_setup_file import app_address, fetch_setup_file
 from .models import AutoOrderRun
-
-# One file to double-click. It only gets the bot from the app and starts its setup window; everything else is in the
-# bot's own setup/setup.ps1. Values are checked before they are put in: no quotes, percent signs or line breaks.
-SETUP_BAT = r'''@echo off
-setlocal
-title {account} fetch laptop setup
-set "SPH_SERVER={server}"
-set "SPH_TOKEN={token}"
-set "SPH_ACCOUNT={account}"
-set "SPH_ROOT=%USERPROFILE%\SellerPilotFetchBot"
-echo.
-echo  Setting up this laptop to fetch {account} orders.
-echo  This takes a few minutes. Keep this window open.
-echo.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $root=$env:SPH_ROOT; New-Item -ItemType Directory -Force -Path $root | Out-Null; $zip=Join-Path $root 'bot.zip'; try {{ Invoke-WebRequest -UseBasicParsing -Headers @{{Authorization='Bearer '+$env:SPH_TOKEN}} -Uri ($env:SPH_SERVER+'/api/v1/ingest/order-bot/package/') -OutFile $zip }} catch {{ $code=0; if ($_.Exception.Response) {{ $code=[int]$_.Exception.Response.StatusCode }}; if ($code -eq 401 -or $code -eq 403) {{ Write-Host ' This setup file is no longer valid. Download a new one in the app: Orders, Fetch laptops.' }} else {{ Write-Host (' The bot could not be downloaded: '+$_.Exception.Message) }}; exit 1 }}; Expand-Archive -Force -Path $zip -DestinationPath (Join-Path $root 'app'); Remove-Item $zip"
-if errorlevel 1 goto failed
-powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%SPH_ROOT%\app\setup\setup.ps1"
-if errorlevel 1 goto failed
-exit /b 0
-:failed
-echo.
-echo  Setup did not finish. The reason is shown above.
-echo  You can double-click this file again; it carries on where it stopped.
-echo.
-pause
-exit /b 1
-'''
-
-
-def setup_file(server: str, account: str, token: str) -> str:
-    for value, pattern in ((server, r'https?://[A-Za-z0-9.:-]+'), (account, r'[A-Za-z0-9 ._-]{1,60}'),
-                           (token, r'[A-Za-z0-9_-]{20,}')):
-        if not re.fullmatch(pattern, value):
-            raise ValueError('This account name cannot be used in a setup file: use letters, numbers, spaces and "-".')
-    return SETUP_BAT.format(server=server, account=account, token=token).replace('\n', '\r\n')
-
-
-def _server(request) -> str:
-    """The address of this app that the laptop calls."""
-    url = (getattr(settings, 'FRONTEND_URL', '') or '').strip().rstrip('/')
-    if not url or 'localhost' in url or '127.0.0.1' in url:
-        url = request.build_absolute_uri('/').rstrip('/')
-    return url
 
 
 def _accounts(user) -> dict:
@@ -119,11 +76,11 @@ class FetchLaptopsView(APIView):
                                        'vendor on the Auto Purchasing step.'}, status=status.HTTP_400_BAD_REQUEST)
         owner = request.user.id if request.user.id in owners else owners[0]
         try:
-            setup_file(_server(request), account, 'x' * 20)  # check the values before the old laptop stops working
+            fetch_setup_file(app_address(request), account, 'x' * 20)  # check the values before the old laptop stops working
         except ValueError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         _, raw = fl.create_token(owner, account)
-        res = HttpResponse(setup_file(_server(request), account, raw), content_type='application/octet-stream')
+        res = HttpResponse(fetch_setup_file(app_address(request), account, raw), content_type='application/octet-stream')
         name = re.sub(r'[^A-Za-z0-9-]+', '-', account).strip('-') or 'store'
         res['Content-Disposition'] = f'attachment; filename="{name}-fetch-laptop-setup.bat"'
         res['Cache-Control'] = 'no-store'

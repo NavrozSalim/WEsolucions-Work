@@ -4,6 +4,7 @@ from .views import StoreViewSet
 from . import auto_order_bot_views as aob
 from . import auto_order_bot_ingest as aoi
 from . import fetch_laptop_views as flv
+from .buying_laptop_views import BuyingLaptopView
 
 router = DefaultRouter()
 router.register(r'stores', StoreViewSet, basename='store')
@@ -23,9 +24,12 @@ urlpatterns = [
     # Fetch laptops: one-click setup file per account (Orders page)
     path('fetch-laptops/', flv.FetchLaptopsView.as_view(), name='fetch-laptops'),
     path('fetch-laptops/<uuid:token_id>/', flv.FetchLaptopDetailView.as_view(), name='fetch-laptop'),
+    # The US buying laptop: one-click setup file (Orders page)
+    path('buying-laptop/', BuyingLaptopView.as_view(), name='buying-laptop'),
     # Laptop agent (ingest bearer token with scope "order-bot")
     path('ingest/order-bot/package/version/', aoi.PackageVersionView.as_view(), name='order-bot-package-version'),
     path('ingest/order-bot/package/', aoi.PackageView.as_view(), name='order-bot-package'),
+    path('ingest/order-bot/buy-setup/', aoi.BuySetupView.as_view(), name='order-bot-buy-setup'),
     path('ingest/order-bot/next-job/', aoi.NextJobView.as_view(), name='order-bot-next-job'),
     path('ingest/order-bot/jobs/<uuid:run_id>/', aoi.JobStatusView.as_view(), name='order-bot-job-status'),
     path('ingest/order-bot/jobs/<uuid:run_id>/file/<str:kind>/', aoi.JobFileView.as_view(), name='order-bot-job-file'),

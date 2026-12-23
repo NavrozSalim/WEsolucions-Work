@@ -10,9 +10,10 @@ Token scope: "order-bot". A token with an owner only sees that owner's runs.
   POST /api/v1/ingest/order-bot/jobs/<id>/complete/          multipart: exit_code, stdout, done, remaining, log
   GET  /api/v1/ingest/order-bot/package/version/             newest bot version (one-click laptops)
   GET  /api/v1/ingest/order-bot/package/                     the bot's files as a zip
+  GET  /api/v1/ingest/order-bot/buy-setup/                   the stores and purchase accounts of a buying laptop
 
 A token that also has the scope "order-fetch" is a fetch laptop (see ``fetch_laptops``): it only gets the Fetch jobs
-of its own stores.
+of its own stores. One with the scope "order-buy" is a one-click buying laptop (see ``buying_laptop``): US orders only.
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from catalog.ingest_views import IngestRateThrottle, _authenticate
 from catalog.models import IngestToken
 
 from . import auto_order_bot as bot
-from . import fetch_laptops, order_bot_package
+from . import buying_laptop, fetch_laptops, order_bot_package
 from .models import AutoOrderRun
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,11 @@ class NextJobView(_Base):
         kinds = _agent_kinds(request)
         regions = _agent_regions(request)
         fetch_only = fetch_laptops.is_fetch_laptop(token)
-        if fetch_only:
+        if buying_laptop.is_buying_laptop(token):
+            regions = [buying_laptop.REGION]  # whatever the laptop asks for
+            bot.record_poll(token, kinds, regions, version=str(request.query_params.get('version') or '')[:80],
+                            cards=str(request.query_params.get('cards') or '')[:2000])
+        elif fetch_only:
             kinds = [k for k in kinds if k == AutoOrderRun.Kind.FETCH_ORDERS]
             extra = {k: str(request.query_params.get(k) or '').strip()[:80] for k in ('version', 'shop', 'profile')}
             bot.record_poll(token, kinds, regions, **extra)
@@ -205,6 +210,18 @@ class JobOrdersFileView(_Base):
             run.save(update_fields=['message'])
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({k: v for k, v in result.items() if k != 'order_ids'})
+
+
+class BuySetupView(_Base):
+    """Setup of a one-click buying laptop: which stores it buys for and with which purchase accounts."""
+
+    def get(self, request):
+        token = self.token(request)
+        if not buying_laptop.is_buying_laptop(token):
+            return Response({'error': 'This is not a buying laptop.'}, status=status.HTTP_403_FORBIDDEN)
+        stores = buying_laptop.buying_stores(token.created_by_id)
+        accounts, _ = buying_laptop.purchase_accounts(stores)
+        return Response({'stores': [s.name for s in stores], 'accounts': accounts})
 
 
 class PackageVersionView(_Base):

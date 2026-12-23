@@ -69,6 +69,7 @@ import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../componen
 import DropdownMenu from '../../components/ui/DropdownMenu';
 import OrdersSheet, { sheetCellValue } from './OrdersSheet';
 import FetchLaptops from './FetchLaptops';
+import BuyingLaptop from './BuyingLaptop';
 
 // Last orders list of each store, kept while the app is open: coming back to Orders shows it
 // at once and refreshes it quietly, instead of an empty page behind "Loading orders…".
@@ -2053,12 +2054,15 @@ export default function Orders() {
     // stores get their orders from Upload today's orders, and Fetch there loads the orders saved on the server.
     const [fetchLaptop, setFetchLaptop] = useState(null);
     const [laptopsOpen, setLaptopsOpen] = useState(false);
+    const [buyingLaptopOpen, setBuyingLaptopOpen] = useState(false);
     const laptopFetch = isAutoPurchaseOnly
         && (['kogan', 'mydeal', 'bigw'].includes(marketplaceCode) || !!fetchLaptop?.set_up);
     const hasFetchLaptops = isAutoPurchaseOnly && ['reverb', 'etsy'].includes(marketplaceCode);
     const uploadOnly = isAutoPurchaseOnly && !laptopFetch;
     // Any store with an Auto buying vendor (also API-connected ones): bot status line and Tracking Bot.
     const isAutoBuyStore = !!selectedStoreData?.auto_buy_vendor;
+    // US stores share one buying laptop with a one-click setup. The AU laptops are set up by hand.
+    const hasBuyingLaptop = ['amazon', 'ebay'].includes(selectedStoreData?.auto_buy_vendor);
 
     // Auto Purchasing: Fetch (laptop downloads the marketplace orders file).
     const [fetchJob, setFetchJob] = useState(null);
@@ -2464,6 +2468,18 @@ export default function Orders() {
                                 Fetch laptops
                             </Button>
                         )}
+                        {hasBuyingLaptop && (
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                className="w-full justify-center sm:w-auto"
+                                onClick={() => setBuyingLaptopOpen(true)}
+                                title="The laptop that buys the US orders: set it up or see if it is on"
+                            >
+                                <Laptop className="mr-1.5 h-4 w-4" />
+                                Buying laptop
+                            </Button>
+                        )}
                         {selectedStoreData?.auto_buy_vendor && (
                             <div
                                 className={`relative w-full rounded-lg sm:w-auto ${uploadDragOver ? 'ring-2 ring-accent-500 ring-offset-2 ring-offset-white dark:ring-offset-slate-900' : ''}`}
@@ -2717,6 +2733,7 @@ export default function Orders() {
                     getOrdersFetch(store).then((res) => { if (isCurrentStore(store)) takeBotStatus(res.data); }).catch(() => {});
                 }}
             />
+            <BuyingLaptop open={buyingLaptopOpen} storeId={selectedStore} onClose={() => setBuyingLaptopOpen(false)} />
             <ConfirmModal
                 open={!!processOrderRow}
                 onClose={() => setProcessOrderRow(null)}
