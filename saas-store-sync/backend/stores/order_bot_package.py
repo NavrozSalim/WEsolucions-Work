@@ -30,28 +30,51 @@ class PackageError(Exception):
     pass
 
 
-def _get(path, accept, timeout):
-    repo = getattr(settings, 'ORDER_BOT_GITHUB_REPO', '') or 'NavrozSalim/Order-Bot'
-    headers = {'Accept': accept, 'User-Agent': 'order-bot-package'}
-    token = getattr(settings, 'ORDER_BOT_GITHUB_TOKEN', '')
-    if token:
-        headers['Authorization'] = f'Bearer {token}'
-    res = requests.get(f'https://api.github.com/repos/{repo}/{path}', headers=headers, timeout=timeout)
-    res.raise_for_status()
+def _get(url, timeout, **headers):
+    res = requests.get(url, headers={'User-Agent': 'order-bot-package', **headers}, timeout=timeout)
+    if res.status_code >= 400:
+        raise ValueError(f'GitHub answered {res.status_code}: {" ".join(res.text[:200].split())}')
     return res
+
+
+def _repo() -> tuple[str, str, str]:
+    return (getattr(settings, 'ORDER_BOT_GITHUB_REPO', '') or 'NavrozSalim/Order-Bot',
+            getattr(settings, 'ORDER_BOT_GITHUB_BRANCH', '') or 'main',
+            getattr(settings, 'ORDER_BOT_GITHUB_TOKEN', ''))
+
+
+def _read_version() -> str:
+    """The newest commit of the branch. A public repo is read the way ``git pull`` does: GitHub throttles its API
+    for callers without a token (429). A private repo is read through the API with the token."""
+    repo, branch, token = _repo()
+    if token:
+        version = _get(f'https://api.github.com/repos/{repo}/commits/{branch}', 15,
+                       Accept='application/vnd.github.sha', Authorization=f'Bearer {token}').text.strip().lower()
+    else:
+        refs = _get(f'https://github.com/{repo}.git/info/refs?service=git-upload-pack', 15).text
+        found = re.search(rf'([0-9a-f]{{40}}) refs/heads/{re.escape(branch)}$', refs, re.M)
+        version = found[1] if found else ''
+    if not re.fullmatch(r'[0-9a-f]{40}', version):
+        raise ValueError(f'no commit id for the branch {branch}')
+    return version
+
+
+def _read_zip(version) -> bytes:
+    repo, _, token = _repo()
+    if token:
+        return _get(f'https://api.github.com/repos/{repo}/zipball/{version}', 60,
+                    Accept='application/vnd.github+json', Authorization=f'Bearer {token}').content
+    return _get(f'https://codeload.github.com/{repo}/zip/{version}', 60).content
 
 
 def latest_version() -> str:
     version = cache.get(VERSION_KEY)
     if version:
         return version
-    branch = getattr(settings, 'ORDER_BOT_GITHUB_BRANCH', '') or 'main'
     try:
-        version = _get(f'commits/{branch}', 'application/vnd.github.sha', 15).text.strip().lower()
-        if not re.fullmatch(r'[0-9a-f]{40}', version):
-            raise ValueError('not a commit id')
+        version = _read_version()
     except Exception as exc:
-        log.warning('order bot version could not be read from GitHub: %s', type(exc).__name__)
+        log.warning('order bot version could not be read from GitHub: %s: %s', type(exc).__name__, exc)
         version = cache.get(LAST_KEY)
         if not version:
             raise PackageError(UNAVAILABLE) from None
@@ -85,14 +108,14 @@ def package() -> tuple[str, bytes]:
     if data:
         return version, data
     try:
-        raw = _get(f'zipball/{version}', 'application/vnd.github+json', 60).content
+        raw = _read_zip(version)
         if len(raw) > MAX_BYTES:
             raise ValueError('package too large')
         data = repack(raw, version)
     except PackageError:
         raise
     except Exception as exc:
-        log.warning('order bot package could not be read from GitHub: %s', type(exc).__name__)
+        log.warning('order bot package could not be read from GitHub: %s: %s', type(exc).__name__, exc)
         last = cache.get(LAST_KEY)
         data = cache.get(ZIP_KEY.format(version=last)) if last else None
         if not data:

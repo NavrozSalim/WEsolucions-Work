@@ -221,20 +221,43 @@ class FetchLaptopTests(TestCase):
         url = '/api/v1/ingest/order-bot/package/'
         self.assertIn(APIClient().get(url).status_code, (401, 403))
 
-        def github(path, accept, timeout):
-            return mock.Mock(text='a' * 40 + '\n', content=self.github_zip())
-        with mock.patch.object(order_bot_package, '_get', side_effect=github) as get:
+        with mock.patch.object(order_bot_package.requests, 'get', side_effect=self.github) as get:
             res = wms.get(url)
             self.assertEqual(wms.get(url).status_code, 200)
             self.assertEqual(get.call_count, 2)  # version and zip once, then from the cache
         with zipfile.ZipFile(io.BytesIO(res.content)) as z:
             self.assertEqual(sorted(z.namelist()), ['agent.py', 'setup/setup.ps1', 'version.txt'])
         cache.delete(order_bot_package.VERSION_KEY)
-        with mock.patch.object(order_bot_package, '_get', side_effect=OSError('down')):
+        with mock.patch.object(order_bot_package.requests, 'get', side_effect=OSError('down')):
             self.assertEqual(wms.get(url).content, res.content)
             self.assertEqual(wms.get(url + 'version/').data['version'], 'a' * 40)
             cache.clear()
             self.assertEqual(wms.get(url).status_code, 503)
+
+    def github(self, url, headers, timeout):
+        """GitHub as on 2026-12-23: the API refuses callers without a token, git's own addresses work."""
+        if url.startswith('https://api.github.com/') and 'Authorization' not in headers:
+            return mock.Mock(status_code=429, text='{"message":"This endpoint is temporarily being throttled."}')
+        refs = f"001e# service=git-upload-pack\n0000015b{'b' * 40} HEAD\0multi_ack\n" \
+               f"003f{'c' * 40} refs/heads/main-old\n003d{'a' * 40} refs/heads/main\n0000"
+        text = 'a' * 40 if '/commits/' in url else refs
+        return mock.Mock(status_code=200, text=text, content=self.github_zip())
+
+    def test_private_repo_is_read_with_the_token(self):
+        with override_settings(ORDER_BOT_GITHUB_TOKEN='t'), \
+                mock.patch.object(order_bot_package.requests, 'get', side_effect=self.github) as get:
+            self.assertEqual(order_bot_package.package()[0], 'a' * 40)
+        for call in get.call_args_list:
+            self.assertTrue(call.args[0].startswith('https://api.github.com/'))
+            self.assertEqual(call.kwargs['headers']['Authorization'], 'Bearer t')
+
+    def test_the_log_says_what_github_answered_and_the_laptop_gets_503(self):
+        wms, _, _ = self.set_up()
+        busy = mock.Mock(status_code=429, text='slow down')
+        with mock.patch.object(order_bot_package.requests, 'get', return_value=busy), \
+                self.assertLogs('stores.order_bot_package', 'WARNING') as logs:
+            self.assertEqual(wms.get('/api/v1/ingest/order-bot/package/').status_code, 503)
+        self.assertIn('GitHub answered 429: slow down', logs.output[0])
 
     def test_package_with_an_unsafe_name_is_refused(self):
         with self.assertRaises(order_bot_package.PackageError):
