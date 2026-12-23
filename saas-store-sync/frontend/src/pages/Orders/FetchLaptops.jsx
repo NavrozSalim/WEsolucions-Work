@@ -15,8 +15,9 @@ function laptopState(laptop) {
     return { dot: 'bg-amber-500', text: 'Setup file downloaded, laptop not started yet' };
 }
 
-/** Orders page: one laptop per US account that downloads its orders file. Set up with one file to double-click. */
-export default function FetchLaptops({ open, onClose, onChanged }) {
+/** Orders page: the laptop that downloads the open store's orders file. Set up with one file to double-click.
+ *  A Reverb store and its Etsy store (WMS, WMS-ETSY) share one account and one laptop. */
+export default function FetchLaptops({ open, storeName, onClose, onChanged }) {
     const [accounts, setAccounts] = useState(null);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState('');
@@ -72,14 +73,24 @@ export default function FetchLaptops({ open, onClose, onChanged }) {
         );
     }
 
+    const row = accounts?.find((a) => a.stores.some((s) => s.name === storeName)) || null;
+    const laptop = row?.laptop || null;
+    const state = laptopState(laptop);
+    const waiting = row ? row.stores.filter((s) => !s.can_fetch).map((s) => s.name) : [];
+    const details = [
+        laptop?.shop && `Reverb shop ${laptop.shop}`,
+        laptop?.profile && `Chrome profile ${laptop.profile}`,
+    ].filter(Boolean).join(' · ');
+    const working = busy === row?.account;
+
     return (
-        <Modal open={open} onClose={onClose} title="Fetch laptops">
-            <div className="max-h-[65vh] space-y-4 overflow-y-auto">
+        <Modal open={open} onClose={onClose} title={`${row?.account || storeName} fetch laptop`}>
+            <div className="space-y-4">
                 <p className="text-sm text-slate-600 dark:text-slate-400">
-                    Each account has its own laptop. It downloads that account&apos;s orders when you click Fetch. It never buys.
+                    This laptop downloads the {row?.account || storeName} orders when you click Fetch. It never buys.
                 </p>
                 {error && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
-                {downloaded && (
+                {downloaded && downloaded === row?.account && (
                     <div role="status" className="rounded-lg bg-accent-50 px-3 py-2 text-sm text-slate-700 dark:bg-accent-500/10 dark:text-slate-200">
                         <p className="font-medium">{downloaded} setup file downloaded</p>
                         <p className="mt-0.5">
@@ -89,62 +100,41 @@ export default function FetchLaptops({ open, onClose, onChanged }) {
                     </div>
                 )}
                 {accounts === null && !error && <p className="text-sm text-slate-500 dark:text-slate-400">Loading…</p>}
-                {accounts?.length === 0 && (
+                {accounts !== null && !row && (
                     <p className="text-sm text-slate-500 dark:text-slate-400">
-                        No US Reverb or Etsy store with an Auto buying vendor yet. Choose one on the store&apos;s Auto Purchasing step.
+                        {storeName} needs an Auto buying vendor first. Choose one on the store&apos;s Auto Purchasing step.
                     </p>
                 )}
-                {accounts?.length > 0 && (
-                    <ul className="divide-y divide-slate-200 dark:divide-slate-700">
-                        {accounts.map((row) => {
-                            const state = laptopState(row.laptop);
-                            const waiting = row.stores.filter((s) => !s.can_fetch).map((s) => s.name);
-                            const details = [
-                                row.laptop?.shop && `Reverb shop ${row.laptop.shop}`,
-                                row.laptop?.profile && `Chrome profile ${row.laptop.profile}`,
-                            ].filter(Boolean).join(' · ');
-                            return (
-                                <li key={row.account} className="py-3 first:pt-0 last:pb-0">
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="min-w-0">
-                                            <p className="font-medium text-slate-900 dark:text-slate-100">{row.account}</p>
-                                            <p className="flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-400">
-                                                <span className={`h-2 w-2 shrink-0 rounded-full ${state.dot}`} aria-hidden="true" />
-                                                {state.text}
-                                            </p>
-                                            {details && <p className="wrap-break-word text-xs text-slate-500 dark:text-slate-400">{details}</p>}
-                                            {waiting.length > 0 && (
-                                                <p className="text-xs text-slate-500 dark:text-slate-400">
-                                                    {waiting.join(', ')}: Etsy fetch is not ready yet, use Upload orders.
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div className="flex shrink-0 flex-col items-end gap-1">
-                                            <Button
-                                                size="sm"
-                                                variant={row.laptop ? 'secondary' : 'primary'}
-                                                disabled={!!busy}
-                                                onClick={() => (row.laptop ? setConfirm({ kind: 'replace', row }) : download(row))}
-                                            >
-                                                <Download className="h-4 w-4" />
-                                                {busy === row.account ? 'Please wait…' : row.laptop ? 'New setup file' : 'Download setup'}
-                                            </Button>
-                                            {row.laptop && (
-                                                <button
-                                                    type="button"
-                                                    className="px-1 text-xs text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
-                                                    disabled={!!busy}
-                                                    onClick={() => setConfirm({ kind: 'remove', row })}
-                                                >
-                                                    Remove
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                </li>
-                            );
-                        })}
-                    </ul>
+                {row && (
+                    <>
+                        <div>
+                            <p className="flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-slate-100">
+                                <span className={`h-2 w-2 shrink-0 rounded-full ${state.dot}`} aria-hidden="true" />
+                                {state.text}
+                            </p>
+                            {details && <p className="mt-1 wrap-break-word text-xs text-slate-500 dark:text-slate-400">{details}</p>}
+                            {waiting.length > 0 && (
+                                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                    {waiting.join(', ')}: Etsy fetch is not ready yet, use Upload orders.
+                                </p>
+                            )}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                            {laptop && (
+                                <Button variant="ghost" disabled={!!busy} onClick={() => setConfirm({ kind: 'remove', row })}>
+                                    Remove
+                                </Button>
+                            )}
+                            <Button
+                                variant={laptop ? 'secondary' : 'primary'}
+                                disabled={!!busy}
+                                onClick={() => (laptop ? setConfirm({ kind: 'replace', row }) : download(row))}
+                            >
+                                <Download className="h-4 w-4" />
+                                {working ? 'Please wait…' : laptop ? 'New setup file' : 'Download setup'}
+                            </Button>
+                        </div>
+                    </>
                 )}
             </div>
         </Modal>

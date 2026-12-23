@@ -2458,7 +2458,7 @@ export default function Orders() {
                                 size="sm"
                                 className="w-full justify-center sm:w-auto"
                                 onClick={() => setLaptopsOpen(true)}
-                                title="The laptops that download each account's orders: set one up or see if it is on"
+                                title="The laptop that downloads this store's orders: set it up or see if it is on"
                             >
                                 <Laptop className="mr-1.5 h-4 w-4" />
                                 Fetch laptops
@@ -2710,6 +2710,7 @@ export default function Orders() {
 
             <FetchLaptops
                 open={laptopsOpen}
+                storeName={selectedStoreData?.name || ''}
                 onClose={() => setLaptopsOpen(false)}
                 onChanged={() => {
                     const store = selectedStore;
