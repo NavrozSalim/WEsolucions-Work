@@ -358,7 +358,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
         : isWalmart
             ? 'Walmart credentials (JSON)'
             : isEtsy
-                ? 'Etsy credentials (JSON)'
+                ? (isFullStore ? 'Etsy credentials (JSON)' : 'Etsy credentials (JSON, optional)')
                 : 'API Key / Credentials JSON';
     const credentialsPlaceholder = isSears
         ? '{"seller_id":"...","email":"...","secret_key":"...","location_id":"..."}'
@@ -553,7 +553,11 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                 if (!form[`${prefix}_seller_token`]?.trim()) errs.push(`MyDeal ${envLabel} Seller Token is required`);
             }
         } else {
-            if (!form.api_token?.trim()) errs.push('API key is required');
+            if (!form.api_token?.trim()) {
+                // Etsy, Inventory only: orders come from the fetch laptop or an uploaded file, so no API is needed.
+                if (isEtsy && isFullStore) errs.push('A managed Etsy store needs Etsy API credentials. Without them, choose Inventory only');
+                else if (!isEtsy) errs.push('API key is required');
+            }
             else if (isSears || isWalmart || isEtsy) {
                 try {
                     const data = JSON.parse(form.api_token.trim());
@@ -1148,7 +1152,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                                     placeholder={credentialsPlaceholder}
                                                     value={form.api_token}
                                                     onChange={(e) => setForm((f) => ({ ...f, api_token: e.target.value }))}
-                                                    required
+                                                    required={!isEtsy || isFullStore}
                                                 />
                                                 {isStructuredCreds && (
                                                     <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -1156,7 +1160,9 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                                             ? 'Required: seller_id, email, secret_key. Optional: location_id (needed for inventory sync). Use Test Connection before continuing.'
                                                             : isWalmart
                                                                 ? 'Required keys: client_id, client_secret. Use Test Connection to verify with Walmart (GET /v3/items) before continuing.'
-                                                                : 'Required: api_key (keystring:shared_secret) and access_token and/or refresh_token. Optional: shop_id. Use Test Connection before continuing.'}
+                                                                : isFullStore
+                                                                    ? 'Required: api_key (keystring:shared_secret) and access_token and/or refresh_token. Optional: shop_id. Use Test Connection before continuing. No Etsy API? Choose Inventory only above.'
+                                                                    : 'No Etsy API? Leave this empty. Orders still come in with Fetch or an uploaded file, but prices and stock are not sent to Etsy automatically. You can add the API later in Store Settings.'}
                                                     </p>
                                                 )}
                                                 {isStructuredCreds && (

@@ -113,8 +113,10 @@ class StoreViewSet(viewsets.ModelViewSet):
         need a separate manual "Connect" click for supported marketplaces.
         """
         from django.utils import timezone as tz
-        from stores.credentials import verify_store_connection
+        from stores.credentials import verify_store_connection, works_without_api
 
+        if works_without_api(store.marketplace, store.management_mode, store.api_token):
+            return  # no API details on purpose: 'pending', not an error
         valid, _msg = verify_store_connection(store)
         store.connection_status = 'connected' if valid else 'error'
         store.last_validated_at = tz.now()
@@ -299,8 +301,15 @@ class StoreViewSet(viewsets.ModelViewSet):
 
     def _run_connection_test(self, store):
         from django.utils import timezone as tz
-        from stores.credentials import marketplace_kind, verify_store_connection
+        from stores.credentials import marketplace_kind, verify_store_connection, works_without_api
 
+        if works_without_api(store.marketplace, store.management_mode, store.api_token):
+            return Response(
+                {'valid': False, 'connection_status': store.connection_status,
+                 'message': 'This store has no Etsy API details, so there is no connection to test. Fetch and orders '
+                            'files work without them.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         valid, err_msg = verify_store_connection(store)
         store.last_validated_at = tz.now()
         if valid:

@@ -615,6 +615,7 @@ class StoreSerializer(serializers.ModelSerializer):
             requires_structured_credentials,
             validate_api_token_shape,
             verify_store_connection,
+            works_without_api,
         )
 
         is_kogan = bool(mkt and (str(mkt.code or '').strip().lower() == 'kogan' or str(mkt.name or '').strip().lower() == 'kogan'))
@@ -772,7 +773,10 @@ class StoreSerializer(serializers.ModelSerializer):
             validated_data['api_token'] = ''
         else:
             token_raw = (req.get('api_token') or '').strip()
-            if not token_raw:
+            if works_without_api(mkt, management_mode, token_raw):
+                validated_data['api_token'] = ''
+                is_structured = False  # nothing to check with Etsy
+            elif not token_raw:
                 raise ValidationError({'api_token': 'API key is required.'})
             if is_structured:
                 validated_data['api_token'] = validate_api_token_shape(mkt, token_raw)

@@ -46,6 +46,13 @@ def requires_structured_credentials(marketplace) -> bool:
     return marketplace_kind(marketplace) in ('sears', 'walmart', 'etsy')
 
 
+def works_without_api(marketplace, management_mode, api_token) -> bool:
+    """An Inventory only Etsy store without API details: its orders come from the fetch laptop or an uploaded file,
+    and its prices and stock go out with the Auto Bot. It stays 'pending', so nothing is sent through the API."""
+    return marketplace_kind(marketplace) == 'etsy' and (management_mode or '') != 'full_store' \
+        and not (api_token or '').strip()
+
+
 def _etsy_has_api_key(data: dict) -> bool:
     api_key = (
         data.get('api_key')
