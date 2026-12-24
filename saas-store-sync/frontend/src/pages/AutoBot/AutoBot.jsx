@@ -9,6 +9,7 @@ import EmptyState from '../../components/design/EmptyState';
 import { formatDateTime } from '../../utils/format';
 import {
     cancelAutoBotJob,
+    continueAutoBotStore,
     createAutoBotJob,
     deleteAutoBotJob,
     downloadAutoBotFile,
@@ -17,6 +18,7 @@ import {
     getAutoBotLaptops,
 } from '../../services/autoBotService';
 import FileDropzone from '../../components/ui/FileDropzone';
+import ListingLaptops from './ListingLaptops';
 
 const STATUS_VARIANT = {
     pending: 'warning',
@@ -49,6 +51,7 @@ const DOT = {
 };
 
 const POLL_MS = 5000;
+const IDLE_POLL_MS = 15000;
 const ONLINE_MS = 2 * 60 * 1000;
 
 function hintFor(jobType) {
@@ -107,6 +110,8 @@ export default function AutoBot() {
         return jobs.map((j, i) => [j, i]).sort((a, b) => live(a[0]) - live(b[0]) || a[1] - b[1]).map(([j]) => j);
     }, [jobs]);
     const [laptops, setLaptops] = useState([]);
+    const [accounts, setAccounts] = useState([]);
+    const [canSetUp, setCanSetUp] = useState(false);
     const [now, setNow] = useState(() => Date.now());
     const [jobType, setJobType] = useState('etsy-stock');
     const [storeName, setStoreName] = useState('');
@@ -124,6 +129,8 @@ export default function AutoBot() {
             setJobTypes(jobData.job_types || []);
             setJobs(jobData.jobs || []);
             setLaptops(laptopData.laptops || []);
+            setAccounts(laptopData.accounts || []);
+            setCanSetUp(Boolean(laptopData.can_set_up));
             setNow(laptopData.now ? Date.parse(laptopData.now) : Date.now());
         } catch (err) {
             setError(errorText(err, 'Could not load Auto Bot jobs.'));
@@ -136,10 +143,15 @@ export default function AutoBot() {
 
     const active = jobs.some((job) => job.status === 'pending' || job.status === 'claimed');
     useEffect(() => {
-        if (!active) return undefined;
-        const timer = window.setInterval(load, POLL_MS);
+        const timer = window.setInterval(load, active ? POLL_MS : IDLE_POLL_MS);
         return () => window.clearInterval(timer);
     }, [active, load]);
+
+    // The stores of the chosen job: AMH for Reverb, AMH-ETSY for Etsy. Both have the value AMH, so the choice stays.
+    const stores = jobTypes.find((type) => type.value === jobType)?.stores || [];
+    const anyOnline = accounts.some((row) => row.laptop?.online)
+        || laptops.some((l) => l.last_used_at && now - Date.parse(l.last_used_at) < ONLINE_MS);
+    const anyLaptop = laptops.length > 0 || accounts.some((row) => row.laptop?.started);
 
     const onSubmit = async (event) => {
         event.preventDefault();
@@ -169,6 +181,19 @@ export default function AutoBot() {
             await load();
         } catch (err) {
             setError(errorText(err, 'Could not cancel the job.'));
+        } finally {
+            setBusyId('');
+        }
+    };
+
+    const onContinue = async (job) => {
+        setBusyId(job.id);
+        setError('');
+        try {
+            await continueAutoBotStore(job.id);
+            await load();
+        } catch (err) {
+            setError(errorText(err, 'Could not continue the store.'));
         } finally {
             setBusyId('');
         }
@@ -242,18 +267,16 @@ export default function AutoBot() {
                                 </button>
                             </div>
                             <div>
-                                <label htmlFor="autobot-store" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-                                    Store <span className="font-normal text-slate-400">(optional)</span>
-                                </label>
-                                <input
-                                    id="autobot-store"
+                                <Select
+                                    label="Store"
                                     value={storeName}
                                     onChange={(e) => setStoreName(e.target.value)}
-                                    placeholder="e.g. AMH"
-                                    className="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs outline-hidden focus:border-accent-500 focus:ring-1 focus:ring-accent-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+                                    options={[{ value: '', label: 'All stores in the file' }, ...stores]}
                                 />
                                 <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                                    Leave empty to split the file by store_name: one job per store, each on a free laptop that has that store set up.
+                                    {storeName
+                                        ? 'Only the rows of this store run. A row without a store_name counts as this store.'
+                                        : 'One job for each store_name in the file. Each job runs on the laptop of its store.'}
                                 </p>
                             </div>
                         </div>
@@ -284,19 +307,20 @@ export default function AutoBot() {
                     <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
                         <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Laptops</h2>
                         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                            Any laptop can run any store it has set up. A store runs one job at a time (Etsy and Reverb together), oldest first.
+                            One laptop per account runs its Reverb and Etsy jobs, one at a time, oldest first.
                         </p>
                     </div>
-                    {laptops.length > 0 && !laptops.some((l) => l.last_used_at && now - Date.parse(l.last_used_at) < ONLINE_MS) && (
+                    {anyLaptop && !anyOnline && (
                         <p className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
                             Every laptop is offline. A job you send will wait until one comes back online.
                         </p>
                     )}
-                    {laptops.length === 0 ? (
-                        <p className="px-5 py-6 text-sm text-slate-500 dark:text-slate-400">
-                            No laptop is set up yet. Jobs wait here until one starts.
-                        </p>
-                    ) : (
+                    <ListingLaptops accounts={accounts} canSetUp={canSetUp} onChanged={load} onError={setError} />
+                    {laptops.length > 0 && (
+                        <>
+                        <h3 className="border-y border-slate-100 bg-slate-50 px-5 py-2 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
+                            Set up by hand
+                        </h3>
                         <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                             {laptops.map((laptop) => {
                                 const seen = laptop.last_used_at ? Date.parse(laptop.last_used_at) : 0;
@@ -335,6 +359,7 @@ export default function AutoBot() {
                                 );
                             })}
                         </ul>
+                        </>
                     )}
                 </section>
             </div>
@@ -367,24 +392,29 @@ export default function AutoBot() {
                         {sortedJobs.map((job) => {
                             const running = job.status === 'pending' || job.status === 'claimed';
                             const hasCounts = job.done_count !== null && job.done_count !== undefined;
-                            const total = hasCounts ? job.done_count + (job.remaining_count || 0) : 0;
-                            const pct = total ? Math.round((job.done_count / total) * 100) : 0;
+                            const live = !hasCounts && job.live?.total ? job.live : null;
+                            const done = live ? live.done : job.done_count;
+                            const total = live ? live.total : hasCounts ? job.done_count + (job.remaining_count || 0) : 0;
+                            const pct = total ? Math.round((done / total) * 100) : 0;
+                            const store = job.store_label || job.store_name;
                             return (
                                 <li key={job.id} className="px-5 py-4">
                                     <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] lg:items-center lg:gap-6">
                                         <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{job.job_label}</span>
-                                                {job.store_name && <Badge>{job.store_name}</Badge>}
+                                                {store && <Badge>{store}</Badge>}
                                                 <Badge variant={STATUS_VARIANT[job.status] || 'default'}>
                                                     {STATUS_LABEL[job.status] || job.status}
                                                 </Badge>
                                                 {job.status === 'pending' && !job.has_laptop && (
-                                                    <Badge variant="error">No laptop is set up for store {job.store_name}</Badge>
+                                                    <Badge variant="error">No laptop is set up for {store}</Badge>
                                                 )}
                                                 {job.status === 'pending' && job.has_laptop && job.queue_position > 1 && (
                                                     <Badge>{job.queue_position - 1} ahead for {job.store_name}</Badge>
                                                 )}
+                                                {job.live?.waiting && <Badge variant="warning">Needs you at the laptop</Badge>}
+                                                {job.held && <Badge variant="error">Etsy restricted this shop</Badge>}
                                             </div>
                                             <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400" title={job.file_name}>
                                                 <FileSpreadsheet className="mr-1 inline h-3.5 w-3.5 -translate-y-px" aria-hidden />
@@ -397,17 +427,17 @@ export default function AutoBot() {
                                             </p>
                                         </div>
                                         <div className="min-w-0">
-                                            {hasCounts ? (
+                                            {hasCounts || live ? (
                                                 <>
                                                     <div className="flex items-baseline justify-between gap-2 text-xs">
                                                         <span className="font-medium tabular-nums text-slate-900 dark:text-slate-100">
-                                                            {job.done_count} of {total} finished
+                                                            {done} of {total} {live ? 'processed' : 'finished'}
                                                         </span>
                                                         <span className="tabular-nums text-slate-500 dark:text-slate-400">{pct}%</span>
                                                     </div>
                                                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                                                         <div
-                                                            className={`h-full rounded-full ${job.remaining_count ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                                            className={`h-full rounded-full ${live ? 'bg-accent-500' : job.remaining_count ? 'bg-amber-500' : 'bg-emerald-500'}`}
                                                             style={{ width: `${pct}%` }}
                                                         />
                                                     </div>
@@ -416,7 +446,9 @@ export default function AutoBot() {
                                                     )}
                                                 </>
                                             ) : (
-                                                <span className="text-xs text-slate-400">{running ? 'Not started yet' : '—'}</span>
+                                                <span className="text-xs text-slate-400">
+                                                    {job.status === 'claimed' ? 'Starting' : running ? 'Not started yet' : '—'}
+                                                </span>
                                             )}
                                         </div>
                                         <div className="flex flex-wrap items-center gap-2 lg:w-[22rem] lg:flex-nowrap lg:justify-end">
@@ -455,6 +487,22 @@ export default function AutoBot() {
                                             </button>
                                         </div>
                                     </div>
+                                    {job.live?.waiting && (
+                                        <p role="status" className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                                            The bot waits for you at the {job.laptop || 'laptop'}: {job.live.waiting}
+                                        </p>
+                                    )}
+                                    {job.held && (
+                                        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+                                            <p className="min-w-0 flex-1">
+                                                Etsy said that access to {store} is restricted, so its Etsy jobs wait. Open the shop
+                                                on its laptop. When it opens normally, click Continue.
+                                            </p>
+                                            <Button size="sm" variant="secondary" disabled={busyId === job.id} onClick={() => onContinue(job)}>
+                                                Continue
+                                            </Button>
+                                        </div>
+                                    )}
                                     {job.note && <JobNote note={job.note} />}
                                 </li>
                             );

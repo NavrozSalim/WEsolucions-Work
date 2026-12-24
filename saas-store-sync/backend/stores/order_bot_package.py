@@ -43,10 +43,11 @@ def _repo() -> tuple[str, str, str]:
             getattr(settings, 'ORDER_BOT_GITHUB_TOKEN', ''))
 
 
-def _read_version() -> str:
+def read_version(source=None) -> str:
     """The newest commit of the branch. A public repo is read the way ``git pull`` does: GitHub throttles its API
-    for callers without a token (429). A private repo is read through the API with the token."""
-    repo, branch, token = _repo()
+    for callers without a token (429). A private repo is read through the API with the token.
+    ``source`` is (repo, branch, token); the order bot's when left out."""
+    repo, branch, token = source or _repo()
     if token:
         version = _get(f'https://api.github.com/repos/{repo}/commits/{branch}', 15,
                        Accept='application/vnd.github.sha', Authorization=f'Bearer {token}').text.strip().lower()
@@ -59,8 +60,8 @@ def _read_version() -> str:
     return version
 
 
-def _read_zip(version) -> bytes:
-    repo, _, token = _repo()
+def read_zip(version, source=None) -> bytes:
+    repo, _, token = source or _repo()
     if token:
         return _get(f'https://api.github.com/repos/{repo}/zipball/{version}', 60,
                     Accept='application/vnd.github+json', Authorization=f'Bearer {token}').content
@@ -72,7 +73,7 @@ def latest_version() -> str:
     if version:
         return version
     try:
-        version = _read_version()
+        version = read_version()
     except Exception as exc:
         log.warning('order bot version could not be read from GitHub: %s: %s', type(exc).__name__, exc)
         version = cache.get(LAST_KEY)
@@ -108,7 +109,7 @@ def package() -> tuple[str, bytes]:
     if data:
         return version, data
     try:
-        raw = _read_zip(version)
+        raw = read_zip(version)
         if len(raw) > MAX_BYTES:
             raise ValueError('package too large')
         data = repack(raw, version)

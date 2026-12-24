@@ -29,7 +29,8 @@ from openpyxl import Workbook, load_workbook
 from stores.models import Store
 from users.org_scope import organization_user_ids
 
-from .excel_ingest_views import STORE_CLAIM_HOLD, busy_stores, reported_stores, token_stores
+from . import listing_laptops as ll
+from .excel_ingest_views import STORE_CLAIM_HOLD, busy_stores
 from .excel_jobs import JOB_TYPES
 from .marketplace_catalog import store_is_etsy, store_is_reverb
 from .marketplace_push import MANUAL_SYNC_STATUSES, quantize_posted_price
@@ -68,7 +69,8 @@ def job_type_for(store) -> str:
 
 
 def clean_store_name(raw) -> str:
-    return str(raw or '').strip().upper()[:64]
+    """The bots know AMH-ETSY as AMH."""
+    return ll.account_name(str(raw or '').strip()[:64])
 
 
 def _team_ids(user, store) -> set:
@@ -263,14 +265,7 @@ def active_job(user, store, job_type: str, store_name: str) -> HebScrapeJob | No
 
 def laptop_state(tokens, vendor: str, store_name: str) -> dict:
     """``free``, ``busy``, ``offline`` or ``none`` (no laptop is set up for this store), and a laptop name."""
-    usable = []
-    for tok in tokens:
-        stores, can_run = token_stores(tok), reported_stores(tok)
-        if vendor not in (tok.scopes or []) or (stores and store_name not in stores):
-            continue
-        if can_run is not None and store_name not in can_run:
-            continue
-        usable.append(tok)
+    usable = ll.laptops_for(tokens, vendor, store_name)
     if not usable:
         return {'state': 'none', 'laptop': ''}
     now = timezone.now()
@@ -297,7 +292,7 @@ def prepare(
     if not job_type:
         raise AutoBotCatalogError('The Auto Bot only works with Reverb and Etsy stores.')
     if not store_name:
-        raise AutoBotCatalogError('Enter the store name the bot uses.')
+        raise AutoBotCatalogError('Choose the store.')
     if scope not in SCOPES:
         raise AutoBotCatalogError('Choose changed products or all products.')
     if status == 'pending':
@@ -308,17 +303,19 @@ def prepare(
         user, store, store_name, vendor_id=vendor_id, scope=scope, status=status, stock=stock, search=search,
     )
     stamp = timezone.localtime().strftime('%Y-%m-%d %H%M')
+    label = ll.store_label(JOB_TYPES[job_type]['vendor'], store_name)
     snapshot = {
         'id': uuid.uuid4().hex,
         'store_name': store_name,
         'job_type': job_type,
-        'file_name': f'{store_name} price and stock {stamp}.xlsx'.replace('/', '-').replace('\\', '-'),
+        'file_name': f'{label} price and stock {stamp}.xlsx'.replace('/', '-').replace('\\', '-'),
         'rows': rows,
     }
     save_snapshot(user, store, snapshot)
     return {
         'snapshot': snapshot['id'],
         'store_name': store_name,
+        'store_label': label,
         'job_label': JOB_TYPES[job_type]['label'],
         'file_name': snapshot['file_name'],
         'count': len(rows),

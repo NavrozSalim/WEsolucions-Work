@@ -10,6 +10,7 @@ Routes (``vendor`` is 'reverb' or 'etsy'):
   GET  /api/v1/ingest/<vendor>/next-job/
   GET  /api/v1/ingest/<vendor>/jobs/<job_id>/
   GET  /api/v1/ingest/<vendor>/jobs/<job_id>/file/
+  POST /api/v1/ingest/<vendor>/jobs/<job_id>/progress/    {done, total, sku, waiting}
   POST /api/v1/ingest/<vendor>/                       (multipart results)
   POST /api/v1/ingest/<vendor>/jobs/<job_id>/complete/
 """
@@ -30,6 +31,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import listing_laptops as ll
 from .excel_jobs import EXCEL_JOB_VENDORS, ExcelJobError, read_sheet
 from .ingest_views import (
     IngestRateThrottle,
@@ -42,6 +44,8 @@ logger = logging.getLogger(__name__)
 
 # Results may still be posted after a cancel so the page keeps what finished.
 _RESULT_STATUSES = (HebScrapeJob.Status.CLAIMED, HebScrapeJob.Status.CANCELLED)
+# The Etsy bot's exit code for "Access is temporarily restricted": the store waits for a person (see held_jobs).
+EXIT_RESTRICTED = 4
 
 
 def _excel_cfg(vendor: str) -> dict:
@@ -62,6 +66,10 @@ def _owned_job(job_id, vendor: str, token: IngestToken) -> HebScrapeJob | None:
     uid = token.created_by_id
     if uid is None:
         return job
+    if ll.is_listing_laptop(token):
+        mine = job.claimed_by_token_id == token.id or (
+            job.store_name in token_stores(token) and job.requested_by_id in ll.team_ids(token.created_by))
+        return job if mine else None
     owner = job.store.user_id if job.store_id else job.requested_by_id
     return job if owner == uid else None
 
@@ -105,15 +113,24 @@ def _pick_excel_job(vendor: str, token: IngestToken, can_run: set | None = None)
         job_type__gt='',
     )
     stores = token_stores(token)
-    if stores:
-        base = base.filter(store_name__in=stores)
-    if token.created_by_id:
-        base = base.filter(requested_by_id=token.created_by_id)
+    if ll.is_listing_laptop(token):
+        base = base.filter(ll.jobs_of(token))
+    else:
+        if stores:
+            base = base.filter(store_name__in=stores)
+        if token.created_by_id:
+            base = base.filter(requested_by_id=token.created_by_id)
+        reserved = ll.reserved_jobs(vendor)
+        if reserved is not None:
+            base = base.exclude(reserved)
     if can_run is not None:
         base = base.filter(store_name__in=[*can_run, ''])
     busy = busy_stores()
     if busy:
         base = base.exclude(store_name__in=busy)
+    held = ll.held_filter() if vendor == 'etsy' else None
+    if held is not None:
+        base = base.exclude(held)
     return base.order_by('requested_at').first()
 
 
@@ -147,6 +164,24 @@ def reported_stores(token: IngestToken) -> list[str] | None:
         return None
 
 
+def _claimed_before(token: IngestToken, vendor: str) -> HebScrapeJob | None:
+    """A job this listing laptop already has while it asks for work (it does one at a time).
+
+    Not started: the answer that gave it out was lost, so it gets the same job again. Started: the laptop was
+    switched off halfway, so the job ends here instead of holding the store.
+    """
+    if not ll.is_listing_laptop(token):
+        return None
+    for job in ll.claimed(token).filter(vendor_code=vendor).order_by('claimed_at'):
+        if not (job.stats or {}).get('live'):
+            return job
+        job.status = HebScrapeJob.Status.FAILED
+        job.completed_at = timezone.now()
+        job.note = ll.RESTARTED
+        job.save(update_fields=['status', 'completed_at', 'note'])
+    return None
+
+
 def _not_found() -> Response:
     return Response({'error': 'Job not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -168,8 +203,9 @@ class ExcelIngestNextJobView(_ExcelIngestBase):
         token = self._auth(request, vendor)
         can_run = _stores_param(request)
         remember_stores(token, can_run)
+        ll.note_poll(token, str(request.query_params.get('version') or '').strip())
         with transaction.atomic():
-            job = _pick_excel_job(vendor, token, can_run)
+            job = _claimed_before(token, vendor) or _pick_excel_job(vendor, token, can_run)
             if job is not None:
                 job.status = HebScrapeJob.Status.CLAIMED
                 job.claimed_at = timezone.now()
@@ -227,6 +263,29 @@ class ExcelIngestJobFileView(_ExcelIngestBase):
         )
 
 
+class ExcelIngestProgressView(_ExcelIngestBase):
+    """How far the bot is, and what it waits for when it needs a person at the laptop. Answers if it must stop."""
+
+    def post(self, request, job_id, vendor=None, *args, **kwargs):
+        token = self._auth(request, vendor)
+        job = _owned_job(job_id, vendor, token)
+        if job is None or job.claimed_by_token_id != token.id:
+            return _not_found()
+        if job.status == HebScrapeJob.Status.CLAIMED:
+            def number(key):
+                try:
+                    return max(0, int(request.data.get(key) or 0))
+                except (TypeError, ValueError):
+                    return 0
+
+            job.stats = {'live': {
+                'done': number('done'), 'total': number('total'), 'sku': str(request.data.get('sku') or '')[:120],
+                'waiting': str(request.data.get('waiting') or '').strip()[:300], 'at': timezone.now().isoformat(),
+            }}
+            job.save(update_fields=['stats'])
+        return Response({'cancelled': job.status == HebScrapeJob.Status.CANCELLED})
+
+
 class ExcelIngestResultView(_ExcelIngestBase):
     """Laptop posts the finished and remaining Excel files the bot wrote.
 
@@ -280,6 +339,8 @@ class ExcelIngestResultView(_ExcelIngestBase):
             'total': job.done_count + job.remaining_count,
             'exit_code': exit_code,
         }
+        if vendor == 'etsy' and exit_code == EXIT_RESTRICTED:
+            job.stats['restricted'] = True
         note = str(request.data.get('note') or '')[:2000]
         if note:
             job.note = note

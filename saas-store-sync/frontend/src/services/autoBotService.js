@@ -24,6 +24,25 @@ export async function deleteAutoBotJob(jobId) {
     await api.delete(`/auto-bot/jobs/${jobId}/`);
 }
 
+/** Etsy restricted the shop and a person looked at it: its waiting jobs may start again. */
+export async function continueAutoBotStore(jobId) {
+    const response = await api.post(`/auto-bot/jobs/${jobId}/continue/`);
+    return response.data;
+}
+
+/** The one-click setup file of an account's listing laptop. An earlier laptop of the account stops working. */
+export function downloadListingLaptopSetup(account) {
+    return apiDownload(api, '/auto-bot/laptops/setup/', {
+        method: 'post',
+        data: { account },
+        fallbackFilename: `${account}-listing-laptop-setup.bat`,
+    });
+}
+
+export function removeListingLaptop(id) {
+    return api.delete(`/auto-bot/laptops/${id}/`);
+}
+
 export async function getAutoBotLaptops() {
     const response = await api.get('/auto-bot/laptops/');
     return response.data;

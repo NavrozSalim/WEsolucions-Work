@@ -15,6 +15,8 @@ import io
 
 from openpyxl import Workbook, load_workbook
 
+from stores.fetch_laptops import ETSY_ENDING, account_name
+
 EXCEL_JOB_VENDORS: dict[str, dict] = {
     'reverb': {'scope': 'reverb', 'label': 'Reverb'},
     'etsy': {'scope': 'etsy', 'label': 'Etsy'},
@@ -45,6 +47,13 @@ _SKU_TEMPLATE = (
     ['store_name', 'sku', 'new_sku', 'upc'],
     ['IQ', 'IQ-EXAMPLE-001', 'IQ-EXAMPLE-001-1', ''],
 )
+
+
+def _for_etsy(template):
+    header, example = template
+    return header, [example[0] + ETSY_ENDING, *example[1:]]
+
+
 _REVERB_CREATE_TEMPLATE = (
     ['store_name', 'title', 'description', 'remove_branding', 'price', 'quantity', 'Category',
      'Subcategory', 'sku', 'photos', 'status', 'upc', 'free_shipping'],
@@ -66,9 +75,9 @@ SAMPLE_TEMPLATES: dict[str, tuple[list[str], list[str]]] = {
     'reverb-create': _REVERB_CREATE_TEMPLATE,
     'reverb-stock': _STOCK_TEMPLATE,
     'reverb-sku': _SKU_TEMPLATE,
-    'etsy-create': _ETSY_CREATE_TEMPLATE,
-    'etsy-stock': _STOCK_TEMPLATE,
-    'etsy-sku': _SKU_TEMPLATE,
+    'etsy-create': _for_etsy(_ETSY_CREATE_TEMPLATE),
+    'etsy-stock': _for_etsy(_STOCK_TEMPLATE),
+    'etsy-sku': _for_etsy(_SKU_TEMPLATE),
 }
 
 
@@ -148,11 +157,28 @@ def validate_upload(job_type: str, file) -> int:
     return rows
 
 
-def split_by_store(file, only_store: str = '') -> dict[str, bytes]:
+def _row_store(raw, vendor: str, only_store: str, number: int) -> str:
+    """The account a row belongs to. On an Etsy sheet AMH and AMH-ETSY are the same shop; the bots know it as AMH."""
+    store = str(raw if raw is not None else '').strip().upper()
+    if store.endswith('.0'):
+        store = store[:-2]
+    if not store:
+        if only_store:
+            return only_store
+        raise ExcelJobError(f'Row {number} has no store_name.')
+    if vendor == 'etsy':
+        return account_name(store)
+    if store.endswith(ETSY_ENDING) and vendor == 'reverb' and not only_store:
+        raise ExcelJobError(f'Row {number} is for {store}, an Etsy store. Choose an Etsy job, or remove that row.')
+    return store
+
+
+def split_by_store(file, only_store: str = '', vendor: str = '') -> dict[str, bytes]:
     """One .xlsx per store_name, each with the uploaded header and that store's rows.
 
     Each laptop is assigned to a store, so a file with IQ and AMH rows becomes
-    two jobs that run on two laptops. ``only_store`` keeps just that store.
+    two jobs that run on two laptops. ``only_store`` keeps just that store; a row
+    without a store_name then belongs to it.
     """
     wb = _open(file)
     try:
@@ -169,12 +195,9 @@ def split_by_store(file, only_store: str = '') -> dict[str, bytes]:
             values = list(values or [])[: len(header)]
             if not any(v is not None and str(v).strip() for v in values):
                 continue
-            raw = values[store_col] if store_col < len(values) else None
-            store = str(raw if raw is not None else '').strip().upper()
-            if store.endswith('.0'):
-                store = store[:-2]
-            if not store:
-                raise ExcelJobError(f'Row {number} has no store_name.')
+            values += [None] * (store_col + 1 - len(values))
+            store = _row_store(values[store_col], vendor, only_store, number)
+            values[store_col] = store
             groups.setdefault(store, []).append(values)
     finally:
         wb.close()
@@ -182,7 +205,8 @@ def split_by_store(file, only_store: str = '') -> dict[str, bytes]:
 
     if only_store:
         if only_store not in groups:
-            raise ExcelJobError(f'The Excel has no rows for store {only_store}.')
+            label = only_store + (ETSY_ENDING if vendor == 'etsy' else '')
+            raise ExcelJobError(f'The Excel has no rows for store {label}.')
         groups = {only_store: groups[only_store]}
 
     out: dict[str, bytes] = {}

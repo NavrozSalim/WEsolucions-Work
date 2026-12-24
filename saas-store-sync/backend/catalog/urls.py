@@ -56,6 +56,7 @@ from .excel_ingest_views import (
     ExcelIngestJobFileView,
     ExcelIngestJobStatusView,
     ExcelIngestNextJobView,
+    ExcelIngestProgressView,
     ExcelIngestResultView,
 )
 from .auto_bot_catalog_views import (
@@ -63,8 +64,10 @@ from .auto_bot_catalog_views import (
     CatalogAutoBotPrepareView,
     CatalogAutoBotSendView,
 )
+from . import listing_laptop_views as llv
 from .auto_bot_views import (
     AutoBotJobCancelView,
+    AutoBotJobContinueView,
     AutoBotJobDetailView,
     AutoBotJobDownloadView,
     AutoBotJobListCreateView,
@@ -157,6 +160,14 @@ urlpatterns = [
         name='ingest-heb-complete-job',
     ),
     # Auto Bot Excel jobs (Reverb / Etsy). Must sit before the generic <str:vendor> routes.
+    # Listing laptop (Reverb and Etsy listing bots): its setup file and its own updates
+    path('ingest/listing-bot/package/version/', llv.PackageVersionView.as_view(), name='listing-bot-package-version'),
+    path('ingest/listing-bot/package/', llv.PackageView.as_view(), name='listing-bot-package'),
+    path(
+        'ingest/<excel_vendor:vendor>/jobs/<uuid:job_id>/progress/',
+        ExcelIngestProgressView.as_view(),
+        name='ingest-excel-job-progress',
+    ),
     path('ingest/<excel_vendor:vendor>/', ExcelIngestResultView.as_view(), name='ingest-excel-results'),
     path('ingest/<excel_vendor:vendor>/next-job/', ExcelIngestNextJobView.as_view(), name='ingest-excel-next-job'),
     path(
@@ -182,7 +193,10 @@ urlpatterns = [
         AutoBotJobDownloadView.as_view(),
         name='auto-bot-job-download',
     ),
+    path('auto-bot/jobs/<uuid:job_id>/continue/', AutoBotJobContinueView.as_view(), name='auto-bot-job-continue'),
     path('auto-bot/laptops/', AutoBotLaptopsView.as_view(), name='auto-bot-laptops'),
+    path('auto-bot/laptops/setup/', llv.SetupFileView.as_view(), name='auto-bot-laptop-setup'),
+    path('auto-bot/laptops/<uuid:token_id>/', llv.LaptopView.as_view(), name='auto-bot-laptop'),
     path('auto-bot/templates/<str:job_type>/', AutoBotTemplateView.as_view(), name='auto-bot-template'),
     path('ingest/<str:vendor>/', VendorIngestView.as_view(), name='ingest-vendor'),
     path(

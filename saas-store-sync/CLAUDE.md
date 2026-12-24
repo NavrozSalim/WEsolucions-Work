@@ -122,6 +122,13 @@ Other folders next to them, so nobody is confused:
 - US buying laptop: one laptop buys for all US stores, set up with Orders, Buying laptop, Download setup
   (`stores/buying_laptop.py`, Order bot README "One-click buying laptop"). It also updates itself from the Order bot's
   `main`. The AU laptop is still set up by hand.
+- Listing laptops (Reverb and Etsy listing bots): one laptop per account (MMS, AMH, TSS, ZAK, WMS, INHA, SSL, IQ) runs
+  that account's Reverb and Etsy jobs. Set up with Auto Bot, Laptops, Download setup (`catalog/listing_laptops.py`,
+  Listing Runner README "One-click laptop"). The app hands out one package of three repos: Listing Runner, Reverb bot and
+  Etsy bot (`catalog/listing_bot_package.py`), and these laptops update themselves from their `main` between jobs, so a
+  push to any of the three reaches them in about 2 minutes. An Etsy store is shown as `AMH-ETSY`; the bots and the
+  database keep `AMH`. When Etsy says "access restricted" (exit code 4), that shop's Etsy jobs wait for Continue on the
+  page. Laptops set up by hand (own `stores.json`, VPN) keep working for accounts without a listing laptop.
 - Bots update on the laptop with `git pull` inside the bot's own folder (not the Listing Runner folder for the
   Reverb bot), then restart the bot's start script.
 
@@ -148,6 +155,7 @@ Other folders next to them, so nobody is confused:
 - Auto Purchasing: check on `heavy-au`, retries on proxy and refused pages, one job per store, laptops declare
   their stores, the bot's own "STOPPED" line is shown as the error. Order bot now retries Chrome start once and
   says which Chrome holds the profile when it still fails.
+- One-click listing laptops (2026-12-24): built and tested without a browser; first real try on one laptop still to do.
 - Other recent streams: Temporary OFS, vendor portal (inventory upload, Vendor POs), vendor feeds (V8, Nora,
   Wallkoala, Costway), Reverb listing bot pacing.
 - `UI-review-2026-12-14.md` lists review items; some are already fixed. Check before assuming one is open.

@@ -4,7 +4,7 @@ import { Bot, Download, Loader2, X } from 'lucide-react';
 import Button from '../ui/Button';
 import ThemedSelect from '../ui/ThemedSelect';
 import { vendorName } from '../../utils/format';
-import { downloadCatalogBotFile, prepareCatalogBotFile, sendCatalogBotFile } from '../../services/autoBotService';
+import { downloadCatalogBotFile, getAutoBotJobs, prepareCatalogBotFile, sendCatalogBotFile } from '../../services/autoBotService';
 
 const FIELD = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100';
 const MUTED = 'text-xs text-slate-500 dark:text-slate-400';
@@ -45,12 +45,12 @@ function errorText(err, fallback) {
 function laptopNotice(file) {
     const { state, laptop } = file.laptop || {};
     if (file.active_job) {
-        return ['wait', `${file.store_name} already has a price and stock job waiting or running. Let it finish, or cancel it on the Auto Bot page.`];
+        return ['wait', `${file.store_label} already has a price and stock job waiting or running. Let it finish, or cancel it on the Auto Bot page.`];
     }
     if (state === 'free') return ['ok', `${laptop} is online and free. The job starts on its next check.`];
     if (state === 'busy') return ['wait', `${laptop} is online but a job is already running. This one waits its turn.`];
     if (state === 'offline') return ['wait', 'No laptop is online. The job waits until one comes back, and prices may be old by then.'];
-    return ['wait', `No laptop is set up for ${file.store_name}. Check the store name. The job waits until a laptop has that store.`];
+    return ['wait', `No laptop is set up for ${file.store_label}. The job waits until a laptop has that store.`];
 }
 
 function savedName(storeId) {
@@ -61,6 +61,12 @@ function savedName(storeId) {
     }
 }
 
+/** 'WMS-ETSY' and 'WMS' are the same account. */
+function accountName(name) {
+    const text = String(name || '').trim().toUpperCase();
+    return text.replace(/[\s_-]*ETSY$/, '').trim() || text;
+}
+
 /** Builds the bot's price and stock Excel for a store, lets the user check it, and queues it. */
 export default function SendToAutoBotModal({ open, ...props }) {
     // Mounted fresh on every open, so it always starts from the current catalog.
@@ -68,7 +74,10 @@ export default function SendToAutoBotModal({ open, ...props }) {
 }
 
 function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [], pageStatus = '', pageSearch = '' }) {
-    const [name, setName] = useState(() => savedName(storeId) || storeName || '');
+    // The bot's name of this store. The last choice for this store stays, else the store's own name.
+    const [name, setName] = useState(() => accountName(savedName(storeId) || storeName));
+    const [jobTypes, setJobTypes] = useState([]);
+    const [jobLabel, setJobLabel] = useState('');
     const [vendorId, setVendorId] = useState('');
     const [scope, setScope] = useState('changed');
     // Starts from the filter already set on the Catalog page.
@@ -89,7 +98,7 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [], pageSt
         setFile(null);
         if (!name.trim()) {
             setLoading(false);
-            setError('Enter the store name the bot uses.');
+            setError('Choose the store.');
             return;
         }
         try {
@@ -114,6 +123,18 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [], pageSt
             requestRef.current += 1;
         };
     }, [load]);
+
+    useEffect(() => {
+        getAutoBotJobs().then((data) => setJobTypes(data.job_types || [])).catch(() => {});
+    }, []);
+    // The labels of this store's bot: AMH for Reverb, AMH-ETSY for Etsy. Kept while the next file is built.
+    if (file && file.job_label !== jobLabel) setJobLabel(file.job_label);
+    const listed = (jobTypes.find((type) => type.label === jobLabel) || jobTypes[0])?.stores || [];
+    const storeOptions = [
+        // A store whose name is not in the bots' list keeps its own name until another one is chosen.
+        ...(name && !listed.some((s) => s.value === name) ? [{ value: name, label: name }] : []),
+        ...listed,
+    ];
 
     useEffect(() => {
         const onKey = (e) => { if (e.key === 'Escape' && busy !== 'send') onClose(); };
@@ -186,7 +207,7 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [], pageSt
                 {sent ? (
                     <div className="px-5 py-5">
                         <p role="status" className={`rounded-lg px-3 py-2.5 text-sm ${NOTICE.ok}`}>
-                            {sent.count.toLocaleString()} product{sent.count === 1 ? '' : 's'} queued for {sent.store_name}.
+                            {sent.count.toLocaleString()} product{sent.count === 1 ? '' : 's'} queued for {file?.store_label || sent.store_name}.
                             {sent.removed > 0 && ` ${sent.removed.toLocaleString()} went back to pending since you opened this and were taken out.`}
                             {' '}Follow the progress on the Auto Bot page.
                         </p>
@@ -194,11 +215,14 @@ function SendToAutoBotDialog({ onClose, storeId, storeName, vendors = [], pageSt
                 ) : (
                     <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
                         <div>
-                            <label className="block space-y-1">
-                                <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Store name for the bot</span>
-                                <input className={FIELD} value={name} maxLength={64} disabled={!!busy} onChange={(e) => setName(e.target.value)} />
-                                <span className={`block ${MUTED}`}>Written on every row. It must match the name in the laptop&apos;s bot.</span>
-                            </label>
+                            <div className="space-y-1">
+                                <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">Store</span>
+                                <ThemedSelect className={FIELD} aria-label="Store" value={name} disabled={!!busy} onChange={(e) => setName(e.target.value)}>
+                                    {!name && <option value="">Choose the store</option>}
+                                    {storeOptions.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                                </ThemedSelect>
+                                <span className={`block ${MUTED}`}>The job runs on the laptop of this store.</span>
+                            </div>
                         </div>
 
                         <div>

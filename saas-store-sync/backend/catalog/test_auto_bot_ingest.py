@@ -293,7 +293,7 @@ class AutoBotIngestTests(TestCase):
         self.assertEqual(resp.status_code, 201, resp.content)
         jobs = {j['store_name']: j for j in resp.json()['jobs']}
         self.assertEqual(set(jobs), {'AMH', 'IQ'})
-        self.assertEqual(jobs['IQ']['file_name'], 'Mixed - IQ.xlsx')
+        self.assertEqual(jobs['IQ']['file_name'], 'Mixed - IQ-ETSY.xlsx')
 
         iq = HebScrapeJob.objects.get(id=jobs['IQ']['id'])
         with iq.input_file.open('rb') as fh:
