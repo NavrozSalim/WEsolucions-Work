@@ -128,7 +128,9 @@ Other folders next to them, so nobody is confused:
   Etsy bot (`catalog/listing_bot_package.py`), and these laptops update themselves from their `main` between jobs, so a
   push to any of the three reaches them in about 2 minutes. An Etsy store is shown as `AMH-ETSY`; the bots and the
   database keep `AMH`. When Etsy says "access restricted" (exit code 4), that shop's Etsy jobs wait for Continue on the
-  page. Laptops set up by hand (own `stores.json`, VPN) keep working for accounts without a listing laptop.
+  page. Setup asks which SoftEther connection (IP) and which Chrome profile to use; the bot connects that IP and checks it
+  before it opens a shop. Laptops set up by hand (own `stores.json`, VPN) keep working for accounts without a listing
+  laptop, but never run the old and the new runner on one laptop: they would change the IP under each other.
 - Bots update on the laptop with `git pull` inside the bot's own folder (not the Listing Runner folder for the
   Reverb bot), then restart the bot's start script.
 
