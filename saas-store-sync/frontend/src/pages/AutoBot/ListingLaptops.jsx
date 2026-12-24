@@ -18,10 +18,11 @@ function laptopState(laptop) {
         const { done = 0, total = 0 } = laptop.live || {};
         return { dot: 'bg-emerald-500', text: `Running ${laptop.job_label}${total ? `, ${done} of ${total}` : ''}` };
     }
+    if (laptop.busy_with) return { dot: 'bg-emerald-500', text: `Online, working on ${laptop.busy_with} first` };
     return { dot: 'bg-emerald-500', text: 'Online, free' };
 }
 
-/** Auto Bot page: one laptop per account, set up with one file to double-click. It runs the account's Reverb and Etsy jobs. */
+/** Auto Bot page: the laptop of each account, set up with one file to double-click. A laptop can run several accounts. */
 export default function ListingLaptops({ accounts, canSetUp, onChanged, onError }) {
     const [busy, setBusy] = useState('');
     const [downloaded, setDownloaded] = useState('');
@@ -53,7 +54,8 @@ export default function ListingLaptops({ accounts, canSetUp, onChanged, onError 
                     <div className="flex-1">
                         <p className="font-medium">{downloaded} setup file downloaded</p>
                         <p className="mt-0.5">
-                            Double-click it on the {downloaded} laptop. If Windows shows a warning, click More info, then Run
+                            Double-click it on the laptop that must run {downloaded}. That can be a laptop that already runs
+                            other accounts: they stay, and each account keeps its own IP and sign-ins. If Windows shows a warning, click More info, then Run
                             anyway. Keep the file private: it connects that laptop to your account.
                         </p>
                     </div>
@@ -75,6 +77,9 @@ export default function ListingLaptops({ accounts, canSetUp, onChanged, onError 
                             <div className="min-w-0 flex-1" title={laptop?.version ? `Bot version ${laptop.version}` : undefined}>
                                 <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{row.account}</p>
                                 <p className={MUTED}>{state.text}</p>
+                                {laptop?.shares_with?.length > 0 && (
+                                    <p className={MUTED}>Same laptop as {laptop.shares_with.join(', ')}</p>
+                                )}
                                 {laptop?.missing?.length > 0 && (
                                     <p className={MUTED}>
                                         Not signed in to {laptop.missing.join(' and ')} yet. The bot asks for it when it starts.
@@ -121,8 +126,8 @@ export default function ListingLaptops({ accounts, canSetUp, onChanged, onError 
                 onConfirm={() => (confirm.kind === 'replace' ? download(confirm.row) : remove(confirm.row))}
                 title={confirm?.kind === 'replace' ? `New setup file for ${confirm.row.account}?` : `Remove the ${confirm?.row.account} laptop?`}
                 message={confirm?.kind === 'replace'
-                    ? `The ${confirm.row.account} laptop you have now stops taking jobs. Run the new file on the laptop you want to use.`
-                    : 'It stops taking jobs. Its jobs wait until another laptop has this store set up.'}
+                    ? `The laptop you have now stops taking ${confirm.row.account} jobs. Run the new file on the laptop you want to use.`
+                    : `It stops taking ${confirm?.row.account} jobs. They wait until another laptop has this store set up.`}
                 confirmLabel={confirm?.kind === 'replace' ? 'Download setup' : 'Remove'}
                 variant={confirm?.kind === 'replace' ? 'primary' : 'danger'}
             />

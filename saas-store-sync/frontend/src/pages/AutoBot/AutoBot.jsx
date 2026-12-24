@@ -302,7 +302,8 @@ export default function AutoBot() {
                     <div className="border-b border-slate-100 px-5 py-4 dark:border-slate-800">
                         <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Laptops</h2>
                         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                            One laptop per account runs its Reverb and Etsy jobs, one at a time, oldest first.
+                            Each account has its own setup file. Run the files of several accounts on one laptop and it
+                            runs them all, one job at a time.
                         </p>
                     </div>
                     {anyLaptop && !anyOnline && (

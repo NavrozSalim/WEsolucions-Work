@@ -17,6 +17,7 @@ from rest_framework.test import APIClient
 
 from catalog import listing_bot_package as bots
 from catalog import listing_laptops as ll
+from catalog.auto_bot_catalog import laptop_state
 from catalog.models import HebScrapeJob, IngestToken
 from catalog.test_auto_bot_ingest import make_token, xlsx
 from users.models import Organization
@@ -207,6 +208,30 @@ class ListingLaptopTests(TestCase):
         etsy = self.job()
         self.assertIsNone(self.poll(hand, 'etsy')['job_id'])
         self.assertEqual(self.poll(client, 'etsy', shops='reverb,etsy')['job_id'], etsy['id'])
+
+    def test_one_laptop_with_several_accounts(self):
+        """It has a token for each account. While it works for MMS, AMH is not shown as switched off."""
+        amh, mms = self.new_laptop(), self.new_laptop('MMS')
+        self.poll(amh, 'reverb', accounts='AMH,MMS')
+        self.assertEqual(self.account()['laptop']['shares_with'], [])       # only one of them says so
+        self.poll(mms, 'reverb', 'MMS', accounts='AMH,MMS')
+        self.assertEqual((self.account()['laptop']['shares_with'], self.account('MMS')['laptop']['shares_with']), (['MMS'], ['AMH']))
+        waiting, job = self.job(job_type='reverb-stock'), self.job(job_type='reverb-stock', stores=('MMS',))
+        self.assertEqual(self.poll(mms, 'reverb', 'MMS', accounts='AMH,MMS')['job_id'], job['id'])   # never the job of AMH
+        IngestToken.objects.filter(label='AMH listing laptop').update(last_used_at=timezone.now() - timedelta(minutes=30))
+        row = self.account()['laptop']
+        self.assertEqual((row['online'], row['busy_with'], row['job_label']), (True, 'MMS', ''))
+        self.assertEqual(self.account('MMS')['laptop']['busy_with'], '')
+        state = lambda: laptop_state(ll.tokens([self.user.id]), 'reverb', 'AMH')['state']
+        self.assertEqual(state(), 'busy')
+        mms.post(f'/api/v1/ingest/reverb/jobs/{job["id"]}/complete/', {'status': 'done'}, format='json')
+        self.assertEqual((state(), self.account()['laptop']['busy_with']), ('free', ''))
+        self.assertEqual(self.poll(amh, 'reverb', accounts='AMH,MMS')['job_id'], waiting['id'])
+        new = self.new_laptop('MMS')                                        # MMS is moved to its own laptop
+        self.assertEqual(self.account()['laptop']['shares_with'], [])
+        self.assertEqual((self.poll_status(mms), self.poll_status(new)), (403, 200))
+        IngestToken.objects.filter(label='AMH listing laptop').update(last_used_at=timezone.now() - timedelta(minutes=30))
+        self.assertFalse(self.account()['laptop']['online'])
 
     def test_reverb_and_etsy_of_an_account_never_run_together(self):
         client = self.new_laptop()

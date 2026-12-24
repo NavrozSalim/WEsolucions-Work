@@ -122,8 +122,9 @@ Other folders next to them, so nobody is confused:
 - US buying laptop: one laptop buys for all US stores, set up with Orders, Buying laptop, Download setup
   (`stores/buying_laptop.py`, Order bot README "One-click buying laptop"). It also updates itself from the Order bot's
   `main`. The AU laptop is still set up by hand.
-- Listing laptops (Reverb and Etsy listing bots): one laptop per account (MMS, AMH, TSS, ZAK, WMS, INHA, SSL, IQ) runs
-  that account's Reverb and Etsy jobs. Set up with Auto Bot, Laptops, Download setup (`catalog/listing_laptops.py`,
+- Listing laptops (Reverb and Etsy listing bots): each account (MMS, AMH, TSS, ZAK, WMS, INHA, SSL, IQ) has its own setup
+  file. One laptop can run one account or several (run the files one after the other; each account has its own token, IP
+  and Chrome, the accounts take turns, one job at a time). Set up with Auto Bot, Laptops, Download setup (`catalog/listing_laptops.py`,
   Listing Runner README "One-click laptop"). The app hands out one package of three repos: Listing Runner, Reverb bot and
   Etsy bot (`catalog/listing_bot_package.py`), and these laptops update themselves from their `main` between jobs, so a
   push to any of the three reaches them in about 2 minutes. An Etsy store is shown as `AMH-ETSY`; the bots and the

@@ -1,9 +1,11 @@
-"""Listing laptops: one laptop per account (AMH, WMS, ...) that runs the Reverb and Etsy listing bots for it.
+"""Listing laptops: the laptop of an account (AMH, WMS, ...) that runs the Reverb and Etsy listing bots for it.
 
 Set up with one file (Auto Bot page, Download setup). It is an ``IngestToken`` with the scopes ``reverb``, ``etsy``
 and ``listing-laptop``; its ``stores`` holds the one account. AMH and AMH-ETSY are the same account.
 
 * It runs the jobs of its owner's team, for its own account only.
+* One laptop can be set up for several accounts. It then has one token for each, does one job at a time and the accounts
+  take turns. With every poll it tells which accounts it has (``same_laptop``), only so the page can say so.
 * Once it has asked for work, the account's jobs go to it and no longer to a laptop set up by hand.
 * A laptop can be signed in to one marketplace only. It then gets no jobs of the other one.
 * Laptops set up by hand (no ``listing-laptop`` scope) keep working for every other store.
@@ -65,12 +67,14 @@ def last_poll(token) -> dict:
     return poll if isinstance(poll, dict) else {}
 
 
-def note_poll(token, version: str, shops: str = '') -> None:
-    """Remember that this laptop asks for work, with which bot version, and which marketplaces it is signed in to."""
+def note_poll(token, version: str, shops: str = '', accounts: str = '') -> None:
+    """Remember that this laptop asks for work, with which bot version, which marketplaces it is signed in to, and all
+    accounts it runs when it has several."""
     if not is_listing_laptop(token):
         return
     now, poll = timezone.now(), last_poll(token)
-    new = {'version': version[:60], 'shops': [v for v in EXCEL_JOB_VENDORS if v in shops.lower().split(',')]}
+    new = {'version': version[:60], 'shops': [v for v in EXCEL_JOB_VENDORS if v in shops.lower().split(',')],
+           'accounts': [name for name in LISTING_ACCOUNTS if name in accounts.upper().split(',')]}
     if {key: poll.get(key) for key in new} == new and poll.get('at', '') > (now - POLL_KEPT).isoformat():
         return
     token.last_poll = {**(token.last_poll or {}), 'listing': {'at': now.isoformat(), **new}}
@@ -126,8 +130,18 @@ def laptops_for(found, vendor: str, store: str) -> list:
 
 # --- the laptop itself -------------------------------------------------------------------------------
 
-def is_online(token) -> bool:
-    return is_started(token) and bool(token.last_used_at) and timezone.now() - token.last_used_at <= ONLINE
+def same_laptop(token, found) -> list:
+    """The tokens of ``found`` for other accounts on this same laptop. Both must say so: an account that was moved to
+    another laptop no longer counts."""
+    mine, names = account_of(token), last_poll(token).get('accounts') or []
+    return [t for t in found if t.id != token.id and is_listing_laptop(t) and account_of(t) in names
+            and mine in (last_poll(t).get('accounts') or [])]
+
+
+def is_online(token, same=()) -> bool:
+    """``same``: the laptop's other accounts. It asks for no work for this one while it does a job of another one."""
+    seen = [t.last_used_at for t in (token, *same) if t.last_used_at]
+    return is_started(token) and bool(seen) and timezone.now() - max(seen) <= ONLINE
 
 
 def claimed(token):

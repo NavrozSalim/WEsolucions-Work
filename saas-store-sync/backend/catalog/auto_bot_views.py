@@ -305,9 +305,12 @@ class AutoBotLaptopsView(APIView):
         for name in ll.LISTING_ACCOUNTS:
             tok, laptop = own.get(name), None
             if tok is not None:
-                job = running.get(tok.id)
+                job, same = running.get(tok.id), ll.same_laptop(tok, tokens)
                 laptop = {
-                    'id': str(tok.id), 'started': ll.is_started(tok), 'online': ll.is_online(tok),
+                    'id': str(tok.id), 'started': ll.is_started(tok), 'online': ll.is_online(tok, same),
+                    'shares_with': [ll.account_of(t) for t in same],
+                    # The laptop does one job at a time: the account it works for now, when that is another one.
+                    'busy_with': next((ll.account_of(t) for t in same if t.id in running), ''),
                     'last_used_at': tok.last_used_at.isoformat() if tok.last_used_at else None,
                     'version': ll.last_poll(tok).get('version') or '',
                     'missing': [v.capitalize() for v in ll.missing_shops(tok)],

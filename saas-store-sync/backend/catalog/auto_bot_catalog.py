@@ -269,16 +269,18 @@ def laptop_state(tokens, vendor: str, store_name: str) -> dict:
     if not usable:
         return {'state': 'none', 'laptop': ''}
     now = timezone.now()
-    online = [t for t in usable if t.last_used_at and now - t.last_used_at < LAPTOP_ONLINE]
+    # A laptop with several accounts has a token for each, and does one job at a time.
+    whole = {t.id: [t, *ll.same_laptop(t, tokens)] for t in usable}
+    online = [t for t in usable if any(one.last_used_at and now - one.last_used_at < LAPTOP_ONLINE for one in whole[t.id])]
     if not online:
         return {'state': 'offline', 'laptop': ''}
     working = set(
         HebScrapeJob.objects.filter(
-            status=HebScrapeJob.Status.CLAIMED, job_type__gt='', claimed_by_token__in=online,
+            status=HebScrapeJob.Status.CLAIMED, job_type__gt='', claimed_by_token__in=[one for t in online for one in whole[t.id]],
             claimed_at__gte=now - STORE_CLAIM_HOLD,
         ).values_list('claimed_by_token_id', flat=True)
     )
-    free = [t for t in online if t.id not in working]
+    free = [t for t in online if not any(one.id in working for one in whole[t.id])]
     if free and store_name not in busy_stores():
         return {'state': 'free', 'laptop': free[0].label}
     return {'state': 'busy', 'laptop': online[0].label}
