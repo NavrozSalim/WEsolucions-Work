@@ -69,8 +69,8 @@ class ListingLaptopTests(TestCase):
         return client
 
     @staticmethod
-    def poll(client, vendor, stores='AMH'):
-        return client.get(f'/api/v1/ingest/{vendor}/next-job/', {'stores': stores, 'version': '1-2-3'}).json()
+    def poll(client, vendor, stores='AMH', **more):
+        return client.get(f'/api/v1/ingest/{vendor}/next-job/', {'stores': stores, 'version': '1-2-3', **more}).json()
 
     def send(self, job_type='etsy-stock', stores=('AMH',), store='', page=None):
         rows = [[s, f'SKU-{n}', 10, 2] for n, s in enumerate(stores)]
@@ -186,6 +186,27 @@ class ListingLaptopTests(TestCase):
         hand.post(f'/api/v1/ingest/etsy/jobs/{others["id"]}/complete/', {'status': 'done'}, format='json')
         self.assertEqual(self.poll(hand, 'etsy', 'AMH,IQ')['job_id'], iq['id'])
         self.assertEqual(self.poll(client, 'etsy')['job_id'], own['id'])
+
+    def test_a_laptop_signed_in_to_one_marketplace(self):
+        """No Etsy login yet: the page says so, and the Etsy job is free for a laptop set up by hand."""
+        client = self.new_laptop()
+        self.assertEqual(self.account()['laptop']['missing'], [])       # an older bot does not tell
+        self.poll(client, 'reverb', shops='reverb')
+        self.assertEqual(self.account()['laptop']['missing'], ['Etsy'])
+        etsy, reverb = self.job(), self.job(job_type='reverb-stock')
+        self.assertEqual((self.row(etsy['id'])['has_laptop'], self.row(reverb['id'])['has_laptop']), (False, True))
+        _, raw = make_token('worker-1', ['reverb', 'etsy'], None)
+        hand = self.laptop(raw)
+        self.assertIsNone(self.poll(hand, 'reverb')['job_id'])
+        self.assertEqual(self.poll(hand, 'etsy')['job_id'], etsy['id'])
+        hand.post(f'/api/v1/ingest/etsy/jobs/{etsy["id"]}/complete/', {'status': 'done'}, format='json')
+        self.assertEqual(self.poll(client, 'reverb', shops='reverb')['job_id'], reverb['id'])
+        client.post(f'/api/v1/ingest/reverb/jobs/{reverb["id"]}/complete/', {'status': 'done'}, format='json')
+        self.poll(client, 'reverb', shops='reverb,etsy')                # signed in to Etsy now
+        self.assertEqual(self.account()['laptop']['missing'], [])
+        etsy = self.job()
+        self.assertIsNone(self.poll(hand, 'etsy')['job_id'])
+        self.assertEqual(self.poll(client, 'etsy', shops='reverb,etsy')['job_id'], etsy['id'])
 
     def test_reverb_and_etsy_of_an_account_never_run_together(self):
         client = self.new_laptop()

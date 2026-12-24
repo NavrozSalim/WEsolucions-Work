@@ -75,6 +75,11 @@ export default function ListingLaptops({ accounts, canSetUp, onChanged, onError 
                             <div className="min-w-0 flex-1" title={laptop?.version ? `Bot version ${laptop.version}` : undefined}>
                                 <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{row.account}</p>
                                 <p className={MUTED}>{state.text}</p>
+                                {laptop?.missing?.length > 0 && (
+                                    <p className={MUTED}>
+                                        Not signed in to {laptop.missing.join(' and ')} yet. The bot asks for it when it starts.
+                                    </p>
+                                )}
                                 {state.waiting && (
                                     <p className="mt-0.5 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300">
                                         <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden /> {state.waiting}

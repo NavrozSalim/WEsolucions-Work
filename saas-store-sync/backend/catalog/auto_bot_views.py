@@ -310,6 +310,7 @@ class AutoBotLaptopsView(APIView):
                     'id': str(tok.id), 'started': ll.is_started(tok), 'online': ll.is_online(tok),
                     'last_used_at': tok.last_used_at.isoformat() if tok.last_used_at else None,
                     'version': ll.last_poll(tok).get('version') or '',
+                    'missing': [v.capitalize() for v in ll.missing_shops(tok)],
                     'job_label': JOB_TYPES.get(job.job_type, {}).get('label', '') if job else '',
                     'live': _live(job) if job else None,
                 }

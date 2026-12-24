@@ -203,7 +203,7 @@ class ExcelIngestNextJobView(_ExcelIngestBase):
         token = self._auth(request, vendor)
         can_run = _stores_param(request)
         remember_stores(token, can_run)
-        ll.note_poll(token, str(request.query_params.get('version') or '').strip())
+        ll.note_poll(token, str(request.query_params.get('version') or '').strip(), str(request.query_params.get('shops') or ''))
         with transaction.atomic():
             job = _claimed_before(token, vendor) or _pick_excel_job(vendor, token, can_run)
             if job is not None:

@@ -347,6 +347,8 @@ export default function AutoBot() {
                             const total = live ? live.total : hasCounts ? job.done_count + (job.remaining_count || 0) : 0;
                             const pct = total ? Math.round((done / total) * 100) : 0;
                             const store = job.store_label || job.store_name;
+                            const shop = job.vendor === 'etsy' ? 'Etsy' : 'Reverb';
+                            const noSignIn = accounts.find((row) => row.account === job.store_name)?.laptop?.missing?.includes(shop);
                             return (
                                 <li key={job.id} className="px-5 py-4">
                                     <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] lg:items-center lg:gap-6">
@@ -358,7 +360,9 @@ export default function AutoBot() {
                                                     {STATUS_LABEL[job.status] || job.status}
                                                 </Badge>
                                                 {job.status === 'pending' && !job.has_laptop && (
-                                                    <Badge variant="error">No laptop is set up for {store}</Badge>
+                                                    <Badge variant="error">
+                                                        {noSignIn ? `The ${job.store_name} laptop is not signed in to ${shop}` : `No laptop is set up for ${store}`}
+                                                    </Badge>
                                                 )}
                                                 {job.status === 'pending' && job.has_laptop && job.queue_position > 1 && (
                                                     <Badge>{job.queue_position - 1} ahead for {job.store_name}</Badge>

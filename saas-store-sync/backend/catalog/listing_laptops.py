@@ -5,6 +5,7 @@ and ``listing-laptop``; its ``stores`` holds the one account. AMH and AMH-ETSY a
 
 * It runs the jobs of its owner's team, for its own account only.
 * Once it has asked for work, the account's jobs go to it and no longer to a laptop set up by hand.
+* A laptop can be signed in to one marketplace only. It then gets no jobs of the other one.
 * Laptops set up by hand (no ``listing-laptop`` scope) keep working for every other store.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ from django.utils import timezone
 from stores.fetch_laptops import ETSY_ENDING, account_name
 from users.org_scope import organization_user_ids
 
+from .excel_jobs import EXCEL_JOB_VENDORS
 from .models import HebScrapeJob, IngestToken
 
 LISTING_SCOPE = 'listing-laptop'
@@ -63,20 +65,32 @@ def last_poll(token) -> dict:
     return poll if isinstance(poll, dict) else {}
 
 
-def note_poll(token, version: str) -> None:
-    """Remember that this laptop asks for work, and with which bot version."""
+def note_poll(token, version: str, shops: str = '') -> None:
+    """Remember that this laptop asks for work, with which bot version, and which marketplaces it is signed in to."""
     if not is_listing_laptop(token):
         return
     now, poll = timezone.now(), last_poll(token)
-    if poll.get('version') == version and poll.get('at', '') > (now - POLL_KEPT).isoformat():
+    new = {'version': version[:60], 'shops': [v for v in EXCEL_JOB_VENDORS if v in shops.lower().split(',')]}
+    if {key: poll.get(key) for key in new} == new and poll.get('at', '') > (now - POLL_KEPT).isoformat():
         return
-    token.last_poll = {**(token.last_poll or {}), 'listing': {'at': now.isoformat(), 'version': version[:60]}}
+    token.last_poll = {**(token.last_poll or {}), 'listing': {'at': now.isoformat(), **new}}
     token.save(update_fields=['last_poll'])
 
 
 def is_started(token) -> bool:
     """Setup is finished: the bot has asked for work at least once."""
     return bool(last_poll(token))
+
+
+def missing_shops(token) -> list[str]:
+    """Marketplaces nobody signed in to on this laptop yet. Empty when the bot did not tell."""
+    shops = last_poll(token).get('shops')
+    return [v for v in EXCEL_JOB_VENDORS if v not in shops] if shops else []
+
+
+def takes(token, vendor: str) -> bool:
+    """This listing laptop runs, and it is signed in to this marketplace."""
+    return is_started(token) and vendor in (token.scopes or []) and vendor not in missing_shops(token)
 
 
 def jobs_of(token):
@@ -88,7 +102,7 @@ def reserved_jobs(vendor: str) -> Q | None:
     """Jobs that belong to a running listing laptop, so a laptop set up by hand leaves them alone."""
     wanted = None
     for token in tokens():
-        if is_started(token) and vendor in (token.scopes or []):
+        if takes(token, vendor):
             wanted = jobs_of(token) if wanted is None else wanted | jobs_of(token)
     return wanted
 
@@ -106,7 +120,7 @@ def laptops_for(found, vendor: str, store: str) -> list:
         if can_run is not None and store not in can_run:
             continue
         usable.append(tok)
-    own = [t for t in usable if is_listing_laptop(t) and is_started(t)]
+    own = [t for t in usable if is_listing_laptop(t) and takes(t, vendor)]
     return own or [t for t in usable if not is_listing_laptop(t)]
 
 
