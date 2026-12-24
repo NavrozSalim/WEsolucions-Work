@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Bot, Download, FileSpreadsheet, Laptop, Loader2, Play, Square, Trash2, X } from 'lucide-react';
+import { AlertCircle, Bot, Download, FileSpreadsheet, Loader2, Play, Square, Trash2, X } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import Select from '../../components/ui/Select';
@@ -43,12 +43,6 @@ const COLUMN_HINTS = {
 };
 
 const CARD = 'rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700 dark:bg-slate-900';
-
-const DOT = {
-    success: 'bg-emerald-500',
-    warning: 'bg-amber-500',
-    default: 'bg-slate-400',
-};
 
 const POLL_MS = 5000;
 const IDLE_POLL_MS = 15000;
@@ -109,6 +103,7 @@ export default function AutoBot() {
         const live = (j) => (j.status === 'claimed' ? 0 : j.status === 'pending' ? 1 : 2);
         return jobs.map((j, i) => [j, i]).sort((a, b) => live(a[0]) - live(b[0]) || a[1] - b[1]).map(([j]) => j);
     }, [jobs]);
+    // Laptops set up by hand: not listed any more, but they still take jobs, so they count as online.
     const [laptops, setLaptops] = useState([]);
     const [accounts, setAccounts] = useState([]);
     const [canSetUp, setCanSetUp] = useState(false);
@@ -316,51 +311,6 @@ export default function AutoBot() {
                         </p>
                     )}
                     <ListingLaptops accounts={accounts} canSetUp={canSetUp} onChanged={load} onError={setError} />
-                    {laptops.length > 0 && (
-                        <>
-                        <h3 className="border-y border-slate-100 bg-slate-50 px-5 py-2 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
-                            Set up by hand
-                        </h3>
-                        <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {laptops.map((laptop) => {
-                                const seen = laptop.last_used_at ? Date.parse(laptop.last_used_at) : 0;
-                                const online = seen && now - seen < ONLINE_MS;
-                                let state;
-                                if (online && laptop.busy) {
-                                    state = laptop.job_label
-                                        ? `Running ${laptop.job_label}${laptop.job_store ? ` · ${laptop.job_store}` : ''}`
-                                        : 'Busy';
-                                } else if (online) state = 'Free';
-                                else if (seen) state = `Offline · last seen ${formatTime(laptop.last_used_at)}`;
-                                else state = 'Never connected';
-                                const variant = !online ? 'default' : laptop.busy ? 'warning' : 'success';
-                                return (
-                                    <li key={laptop.label} className="flex items-center gap-3 px-5 py-3">
-                                        <div className="relative rounded-md bg-slate-100 p-2 dark:bg-slate-800">
-                                            <Laptop className="h-4 w-4 text-slate-600 dark:text-slate-300" />
-                                            <span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-900 ${DOT[variant]}`} />
-                                        </div>
-                                        <div className="min-w-0 flex-1">
-                                            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{laptop.label}</p>
-                                            <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                                                {laptop.stores?.length
-                                                    ? `Only ${laptop.stores.join(', ')}`
-                                                    : laptop.can_run?.length
-                                                        ? `Any store · set up: ${laptop.can_run.join(', ')}`
-                                                        : laptop.can_run
-                                                            ? 'Any store · none set up yet'
-                                                            : 'Any store'}
-                                            </p>
-                                        </div>
-                                        <Badge variant={variant} className="max-w-[55%] truncate" title={state}>
-                                            {state}
-                                        </Badge>
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                        </>
-                    )}
                 </section>
             </div>
 
