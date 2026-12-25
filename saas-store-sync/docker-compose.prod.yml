@@ -66,13 +66,15 @@ services:
     # Celery broker: disable RDB snapshots (--save "") so high churn cannot spawn
     # multi‑GB temp-*.rdb BGSAVE files that fill the disk and peg Redis CPU.
     # AOF remains for restart durability; everysec is enough for queue durability.
+    # volatile-lru: when full, only keys with an end time (cache, task results) may go. allkeys-lru also
+    # deleted waiting jobs, without an error. The container gets twice maxmemory, as Redis needs room of its own.
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         if [ -n "$$REDIS_PASSWORD" ]; then
-          exec redis-server --save "" --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy allkeys-lru --tcp-keepalive 60 --stop-writes-on-bgsave-error no --requirepass "$$REDIS_PASSWORD"
+          exec redis-server --save "" --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy volatile-lru --tcp-keepalive 60 --stop-writes-on-bgsave-error no --requirepass "$$REDIS_PASSWORD"
         else
-          exec redis-server --save "" --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy allkeys-lru --tcp-keepalive 60 --stop-writes-on-bgsave-error no
+          exec redis-server --save "" --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy volatile-lru --tcp-keepalive 60 --stop-writes-on-bgsave-error no
         fi
     volumes:
       - redisdata:/data
@@ -85,7 +87,7 @@ services:
       resources:
         limits:
           cpus: "0.5"
-          memory: 512M
+          memory: 1G
         reservations:
           memory: 64M
     healthcheck:

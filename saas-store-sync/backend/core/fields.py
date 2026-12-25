@@ -34,6 +34,16 @@ def _get_fernet():
     raise RuntimeError("ENCRYPTION_KEY is required when DEBUG=False")
 
 
+class UnreadableSecret(str):
+    """A saved secret this server cannot decrypt. It reads as empty, and saving it writes ``stored`` back unchanged:
+    a server with a wrong ENCRYPTION_KEY must not wipe the keys the other servers can still read."""
+
+    def __new__(cls, stored=''):
+        self = super().__new__(cls, '')
+        self.stored = stored
+        return self
+
+
 class EncryptedTextField(models.TextField):
     """
     Store encrypted text in DB. Encrypt on write, decrypt on read.
@@ -41,6 +51,8 @@ class EncryptedTextField(models.TextField):
     """
 
     def get_prep_value(self, value):
+        if isinstance(value, UnreadableSecret):
+            return value.stored
         value = super().get_prep_value(value)
         if value in (None, ''):
             return value
@@ -54,11 +66,11 @@ class EncryptedTextField(models.TextField):
         except Exception as exc:
             # Wrong ENCRYPTION_KEY, rotated key, legacy plaintext, or corrupted blob.
             logger.warning(
-                "EncryptedTextField decrypt failed (%s); returning empty value. "
-                "Re-enter affected secrets in Store Settings if the key or DB backup mismatched.",
+                "EncryptedTextField decrypt failed (%s); it reads as empty here and the saved value is kept. "
+                "Check ENCRYPTION_KEY on this server first; re-enter the secret in Store Settings if the key is right.",
                 exc.__class__.__name__,
             )
-            return None if getattr(self, 'null', False) else ''
+            return UnreadableSecret(value)
 
     def to_python(self, value):
         if value in (None, ''):
