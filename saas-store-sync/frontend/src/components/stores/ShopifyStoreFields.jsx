@@ -120,6 +120,7 @@ export default function ShopifyStoreFields({
                 <Input
                     label="Client secret"
                     type="password"
+                    autoComplete="new-password"
                     placeholder={keepSaved ? 'Leave blank to keep current' : 'From Dev Dashboard Settings'}
                     value={form.shopify_client_secret}
                     onChange={(e) => setForm((f) => ({ ...f, shopify_client_secret: e.target.value }))}

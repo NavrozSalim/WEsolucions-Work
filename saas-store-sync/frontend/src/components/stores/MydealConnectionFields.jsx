@@ -47,6 +47,7 @@ export default function MydealConnectionFields({ form, setForm, mode = 'edit' })
                 <Input
                     label="Client ID"
                     type="password"
+                    autoComplete="new-password"
                     placeholder={isCreate ? 'Sandbox/Live ClientID' : 'Leave blank to keep current'}
                     value={form[`${prefix}_client_id`] || ''}
                     onChange={(e) => setField(`${prefix}_client_id`, e.target.value)}
@@ -55,6 +56,7 @@ export default function MydealConnectionFields({ form, setForm, mode = 'edit' })
                 <Input
                     label="Client Secret"
                     type="password"
+                    autoComplete="new-password"
                     placeholder={isCreate ? 'Sandbox/Live ClientSecret' : 'Leave blank to keep current'}
                     value={form[`${prefix}_client_secret`] || ''}
                     onChange={(e) => setField(`${prefix}_client_secret`, e.target.value)}
@@ -63,6 +65,7 @@ export default function MydealConnectionFields({ form, setForm, mode = 'edit' })
                 <Input
                     label="Seller ID"
                     type="password"
+                    autoComplete="new-password"
                     placeholder={isCreate ? 'SellerID from MyDeal' : 'Leave blank to keep current'}
                     value={form[`${prefix}_seller_id`] || ''}
                     onChange={(e) => setField(`${prefix}_seller_id`, e.target.value)}
@@ -71,6 +74,7 @@ export default function MydealConnectionFields({ form, setForm, mode = 'edit' })
                 <Input
                     label="Seller Token"
                     type="password"
+                    autoComplete="new-password"
                     placeholder={isCreate ? 'SellerToken from MyDeal' : 'Leave blank to keep current'}
                     value={form[`${prefix}_seller_token`] || ''}
                     onChange={(e) => setField(`${prefix}_seller_token`, e.target.value)}

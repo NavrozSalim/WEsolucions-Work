@@ -192,6 +192,7 @@ export default function TemuConnectionFields({ form, setForm, mode = 'edit' }) {
                 <Input
                     label="App Secret"
                     type="password"
+                    autoComplete="new-password"
                     placeholder={isCreate ? 'From the Temu app details' : 'Leave blank to keep current'}
                     value={form.temu_app_secret || ''}
                     onChange={set('temu_app_secret')}
@@ -201,6 +202,7 @@ export default function TemuConnectionFields({ form, setForm, mode = 'edit' }) {
                     <Input
                         label="Access Token"
                         type="password"
+                        autoComplete="new-password"
                         placeholder={
                             isCreate
                                 ? 'Paste from Seller Center, or use Connect Temu below'

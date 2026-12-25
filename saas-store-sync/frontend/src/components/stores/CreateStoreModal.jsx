@@ -583,7 +583,9 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                         }
                     }
                 } catch {
-                    errs.push('Credentials must be valid JSON');
+                    errs.push(isEtsy && !isFullStore
+                        ? 'The Etsy credentials field is not empty, but it has no valid JSON. If you have no Etsy API, clear the field (your browser may have filled in a saved password)'
+                        : 'Credentials must be valid JSON');
                 }
             }
         }
@@ -1067,7 +1069,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                         </div>
                                     )}
                                     <div className="sm:col-span-2">
-                                        <Input label="Store Name" placeholder={isMydeal ? 'e.g. TFS or P&P' : 'e.g. My Reverb Store'} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required />
+                                        <Input label="Store Name" autoComplete="off" placeholder={isMydeal ? 'e.g. TFS or P&P' : 'e.g. My Reverb Store'} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required />
                                     </div>
                                     <div className="sm:col-span-2">
                                         <Select
@@ -1149,6 +1151,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                                 <Input
                                                     label={credentialsLabel}
                                                     type="password"
+                                                    autoComplete="new-password"
                                                     placeholder={credentialsPlaceholder}
                                                     value={form.api_token}
                                                     onChange={(e) => setForm((f) => ({ ...f, api_token: e.target.value }))}
@@ -1241,6 +1244,7 @@ export default function CreateStoreModal({ open, onClose, onSuccess, copyFromSto
                                                     <Input
                                                         label="Kogan API token"
                                                         type="password"
+                                                        autoComplete="new-password"
                                                         placeholder="Enter Kogan API token (not used yet)"
                                                         value={form.api_token}
                                                         onChange={(e) => setForm((f) => ({ ...f, api_token: e.target.value }))}

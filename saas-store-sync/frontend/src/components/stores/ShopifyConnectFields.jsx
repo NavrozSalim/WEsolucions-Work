@@ -108,6 +108,7 @@ export default function ShopifyConnectFields({
                         <Input
                             label="Client secret"
                             type="password"
+                            autoComplete="new-password"
                             placeholder={mode === 'edit' && hasExistingCredentials ? 'Leave blank to keep current' : 'From Dev Dashboard Settings'}
                             value={form.shopify_client_secret}
                             onChange={(e) => setForm((f) => ({ ...f, shopify_client_secret: e.target.value }))}

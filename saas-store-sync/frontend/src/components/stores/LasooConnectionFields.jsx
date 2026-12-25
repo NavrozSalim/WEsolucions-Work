@@ -40,6 +40,7 @@ export default function LasooConnectionFields({ form, setForm, mode = 'edit' }) 
                     <Input
                         label="Staging AuthKey"
                         type="password"
+                        autoComplete="new-password"
                         placeholder={isCreate ? 'Provided by Lasoo' : 'Leave blank to keep current'}
                         value={form.lasoo_staging_auth_key}
                         onChange={(e) => setForm((f) => ({ ...f, lasoo_staging_auth_key: e.target.value }))}
@@ -60,6 +61,7 @@ export default function LasooConnectionFields({ form, setForm, mode = 'edit' }) 
                     <Input
                         label="Production AuthKey"
                         type="password"
+                        autoComplete="new-password"
                         placeholder={
                             isCreate
                                 ? 'Provided by Lasoo'

@@ -700,7 +700,7 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
                         <div className="space-y-5">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="sm:col-span-2">
-                                    <Input label="Store Name" placeholder={isMydeal ? 'e.g. TFS or P&P' : undefined} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required />
+                                    <Input label="Store Name" autoComplete="off" placeholder={isMydeal ? 'e.g. TFS or P&P' : undefined} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required />
                                 </div>
                                 <div className="sm:col-span-2">
                                     {isLasoo ? (
@@ -745,6 +745,7 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
                                             <Input
                                                 label={credentialsLabel}
                                                 type="password"
+                                                autoComplete="new-password"
                                                 placeholder={credentialsPlaceholder}
                                                 value={form.api_token}
                                                 onChange={(e) => setForm((f) => ({ ...f, api_token: e.target.value }))}
@@ -779,6 +780,7 @@ export default function StoreSettingsModal({ open, onClose, onSuccess, store = n
                                                 <Input
                                                     label="Kogan API token"
                                                     type="password"
+                                                    autoComplete="new-password"
                                                     placeholder="Leave blank to keep unchanged"
                                                     value={form.api_token}
                                                     onChange={(e) => setForm((f) => ({ ...f, api_token: e.target.value }))}

@@ -40,6 +40,7 @@ export default function BunningsConnectionFields({ form, setForm, mode = 'edit' 
                     <Input
                         label="Staging SHOP_KEY"
                         type="password"
+                        autoComplete="new-password"
                         placeholder={isCreate ? 'From Mirakl → My user settings → API Key' : 'Leave blank to keep current'}
                         value={form.bunnings_staging_shop_key}
                         onChange={(e) => setForm((f) => ({ ...f, bunnings_staging_shop_key: e.target.value }))}
@@ -60,6 +61,7 @@ export default function BunningsConnectionFields({ form, setForm, mode = 'edit' 
                     <Input
                         label="Production SHOP_KEY"
                         type="password"
+                        autoComplete="new-password"
                         placeholder={isCreate ? 'From Mirakl → My user settings → API Key' : 'Leave blank to keep current'}
                         value={form.bunnings_production_shop_key}
                         onChange={(e) => setForm((f) => ({ ...f, bunnings_production_shop_key: e.target.value }))}
