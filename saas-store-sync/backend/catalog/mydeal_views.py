@@ -15,11 +15,12 @@ from catalog.mydeal_templates import (
     template_status,
     vendor_template_summary,
 )
+from users.drf_permissions import needs_permission
 from users.org_scope import get_store_for_user
 
 
 class MydealTemplateStatusView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog', 'stores')]
 
     def get(self, request, store_pk):
         store = get_store_for_user(request.user, store_pk, select_related=('marketplace',))
@@ -35,7 +36,7 @@ class MydealTemplateStatusView(APIView):
 
 
 class MydealTemplateUploadView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog', 'stores')]
     parser_classes = (MultiPartParser, FormParser)
 
     def post(self, request, store_pk):
@@ -68,7 +69,7 @@ class MydealTemplateUploadView(APIView):
 
 
 class MydealTemplateExportView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = get_store_for_user(request.user, store_pk, select_related=('marketplace',))

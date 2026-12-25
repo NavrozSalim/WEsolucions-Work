@@ -1,5 +1,4 @@
 from django.http import Http404
-from django.shortcuts import get_object_or_404
 from core.job_registry import register_job, job_belongs_to_store
 from rest_framework import viewsets, status
 from rest_framework.views import APIView
@@ -9,25 +8,28 @@ from sync.serializers import SyncScheduleSerializer, StoreSyncRunSerializer
 from stores.models import Store
 from rest_framework.permissions import IsAuthenticated
 from core.throttles import SyncTriggerRateThrottle
+from users.drf_permissions import needs_permission
+from users.org_scope import get_store_for_user, stores_for_user
 
 
 class StoreSyncRunViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = StoreSyncRunSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('stores', 'catalog')]
 
     def get_queryset(self):
+        runs = StoreSyncRun.objects.filter(store__in=stores_for_user(self.request.user))
         store_id = self.kwargs.get('store_pk')
         if store_id:
-            return StoreSyncRun.objects.filter(store_id=store_id, store__user=self.request.user).order_by('-started_at')
-        return StoreSyncRun.objects.filter(store__user=self.request.user).order_by('-started_at')
+            runs = runs.filter(store_id=store_id)
+        return runs.order_by('-started_at')
 
 
 class SyncScheduleView(APIView):
     """GET/PUT/PATCH for per-store sync schedule (OneToOne with Store)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('stores')]
 
     def get_store(self, store_pk):
-        return Store.objects.get(id=store_pk, user=self.request.user)
+        return stores_for_user(self.request.user).get(id=store_pk)
 
     def get(self, request, store_pk):
         try:
@@ -63,12 +65,12 @@ class SyncScheduleView(APIView):
 
 
 class TriggerManualSyncView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('stores')]
     throttle_classes = [SyncTriggerRateThrottle]
 
     def post(self, request, store_pk, *args, **kwargs):
         try:
-            store = Store.objects.get(id=store_pk, user=request.user)
+            store = stores_for_user(request.user).get(id=store_pk)
         except Store.DoesNotExist:
             return Response({"error": "Store not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -86,12 +88,12 @@ class TriggerManualSyncView(APIView):
 
 class TriggerManualUpdateView(APIView):
     """Scrape + push to marketplace in one shot."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('stores')]
     throttle_classes = [SyncTriggerRateThrottle]
 
     def post(self, request, store_pk, *args, **kwargs):
         try:
-            store = Store.objects.get(id=store_pk, user=request.user)
+            store = stores_for_user(request.user).get(id=store_pk)
         except Store.DoesNotExist:
             return Response({"error": "Store not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -147,12 +149,12 @@ class TriggerManualUpdateView(APIView):
 class SyncJobStatusView(APIView):
     """Poll Celery task status for manual store update (run_store_update)."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('stores', 'catalog')]
 
     def get(self, request, store_pk, job_id):
         from celery.result import AsyncResult
 
-        get_object_or_404(Store, id=store_pk, user=request.user)
+        get_store_for_user(request.user, store_pk)
         if not job_belongs_to_store(job_id, store_pk):
             raise Http404
         result = AsyncResult(job_id)

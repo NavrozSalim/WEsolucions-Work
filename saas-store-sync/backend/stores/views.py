@@ -8,7 +8,7 @@ from stores.serializers import StoreSerializer
 from rest_framework.permissions import IsAuthenticated
 from audit.utils import log_action
 from core.throttles import ProgressReadRateThrottle
-from users.drf_permissions import HasProductPermission
+from users.drf_permissions import HasProductPermission, needs_permission
 from users.org_scope import stores_for_user
 
 
@@ -18,10 +18,10 @@ class StoreViewSet(viewsets.ModelViewSet):
     parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_permissions(self):
-        # List/retrieve: any authenticated org member (catalog/orders need store lists).
+        # List/retrieve: members of a page that shows stores (the Dashboard filter and Catalog read them too).
         # Mutations: require the stores module permission.
         if getattr(self, 'action', None) in ('list', 'retrieve'):
-            return [IsAuthenticated()]
+            return [IsAuthenticated(), needs_permission('stores', 'dashboard', 'catalog', 'orders')()]
         return [IsAuthenticated(), HasProductPermission()]
 
     required_product_permission = 'stores'

@@ -8,7 +8,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from users.drf_permissions import HasOrdersPermission
+from users.drf_permissions import HasOrdersPermission, needs_permission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -122,7 +122,7 @@ def _filter_listings(qs, request):
 
 
 class StoreListingListCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get_throttles(self):
         if self.request.method == 'GET':
@@ -241,7 +241,7 @@ class StoreListingListCreateView(APIView):
 
 class StoreListingPhotoUploadView(APIView):
     """Upload listing image files; returns public URLs for the photos field."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -260,7 +260,7 @@ class StoreListingPhotoUploadView(APIView):
 
 class StoreReverbCategoriesView(APIView):
     """Reverb category catalog for dropdown / name→UUID mapping."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -288,7 +288,7 @@ class StoreReverbCategoriesView(APIView):
 
 class StoreReverbConditionsView(APIView):
     """Reverb condition catalog for dropdown."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -311,7 +311,7 @@ class StoreReverbConditionsView(APIView):
 
 class StoreBunningsCategoriesView(APIView):
     """Bunnings Mirakl H11 category tree for the listing form."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         from listings.bunnings.client import BunningsClient
@@ -341,7 +341,7 @@ class StoreBunningsCategoriesView(APIView):
 
 class StoreBunningsLogisticsView(APIView):
     """Bunnings logistic classes for offer shipping."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         from listings.bunnings.client import BunningsClient
@@ -366,7 +366,7 @@ class StoreBunningsLogisticsView(APIView):
 
 class StoreBunningsCarriersView(APIView):
     """Bunnings OR23 carrier codes for the shipping modal."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog', 'orders')]
 
     def get(self, request, store_pk):
         from listings.bunnings.client import BunningsClient
@@ -401,7 +401,7 @@ class StoreBunningsCarriersView(APIView):
 
 class StoreReverbShippingProvidersView(APIView):
     """Reverb shipping provider names for the Ship form (GET /api/shipping/providers)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog', 'orders')]
 
     def get(self, request, store_pk):
         from listings.reverb import orders as reverb_orders
@@ -417,7 +417,7 @@ class StoreReverbShippingProvidersView(APIView):
 
 class StoreBunningsAttributesView(APIView):
     """Bunnings PM11 required/recommended attributes for a hierarchy."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         from listings.bunnings.client import BunningsClient
@@ -453,7 +453,7 @@ class StoreBunningsAttributesView(APIView):
 
 class StoreBunningsErrorReportView(APIView):
     """Excel of Bunnings/Mirakl errors for products that were not created."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -489,7 +489,7 @@ class StoreBunningsErrorReportView(APIView):
 
 
 class StoreListingDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk, pk):
         store = _get_store(request, store_pk)
@@ -634,7 +634,7 @@ def _template_response(store, action: str, hierarchies: list[str], delete_scope:
 
 
 class StoreListingTemplateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -660,7 +660,7 @@ class StoreListingTemplateView(APIView):
 
 
 class StoreListingBulkUploadView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -687,7 +687,7 @@ class StoreListingUploadHistoryView(APIView):
     single Create/Delete. ``?scope=logs``: Edit / Publish / Push inventory and
     other non-history rows. ``?scope=all``: everything.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -919,7 +919,7 @@ def _listing_upload_file_or_pending(upload: ListingUpload, *, errors_only: bool)
 
 class StoreListingUploadErrorFileView(APIView):
     """Download failed rows from a managed Upload history entry as Excel."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk, upload_id):
         store = _get_store(request, store_pk)
@@ -929,7 +929,7 @@ class StoreListingUploadErrorFileView(APIView):
 
 class StoreListingUploadExportView(APIView):
     """Export all rows from a managed Upload history entry as Excel."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk, upload_id):
         store = _get_store(request, store_pk)
@@ -939,7 +939,7 @@ class StoreListingUploadExportView(APIView):
 
 class StoreListingUploadDeleteView(APIView):
     """Delete an Upload history entry; optionally remove listings from system / marketplace."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def delete(self, request, store_pk, upload_id):
         store = _get_store(request, store_pk)
@@ -975,7 +975,7 @@ class StoreListingMarketplaceLookupView(APIView):
     POST …?parse_only=1 → parse SKUs only
     POST …?sync=1 → legacy synchronous bulk (small batches only)
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1085,7 +1085,7 @@ class StoreListingMarketplaceLookupView(APIView):
 
 class StoreListingMarketplaceLookupProgressView(APIView):
     """Poll background marketplace SKU check status (survives page leave)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -1096,7 +1096,7 @@ class StoreListingMarketplaceLookupProgressView(APIView):
 
 class StoreListingMarketplaceLookupCancelView(APIView):
     """Request cancel of an in-flight marketplace SKU check."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1120,7 +1120,7 @@ class StoreListingMarketplaceLookupCancelView(APIView):
 
 class StoreListingMarketplaceLookupDownloadView(APIView):
     """Download CSV for the latest marketplace SKU check results (including cancelled partial)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1146,7 +1146,7 @@ class StoreListingMarketplaceLookupDownloadView(APIView):
 
 
 class StoreListingPublishView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1183,7 +1183,7 @@ class StoreListingPublishView(APIView):
 
 class StoreListingPublishJobView(APIView):
     """Poll Celery MyDeal publish status."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk, job_id):
@@ -1218,7 +1218,7 @@ class StoreListingPublishJobView(APIView):
 
 class StoreListingPublishProgressView(APIView):
     """Live Created-products publish banner (survives reload and leaving the page)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -1231,7 +1231,7 @@ class StoreListingPublishProgressView(APIView):
 
 class StoreListingScrapeView(APIView):
     """Start managed listing scrape in the background (progress survives reload)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1250,7 +1250,7 @@ class StoreListingScrapeView(APIView):
 
 class StoreListingScrapeCancelView(APIView):
     """Stop an in-flight managed listing scrape (Lasoo / Reverb / Etsy inventory)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog', 'stores')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1263,7 +1263,7 @@ class StoreListingScrapeProgressView(APIView):
 
     Counts come from listing statuses when a scrape is active (catalog-style).
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -1276,7 +1276,7 @@ class StoreListingScrapeProgressView(APIView):
 
 class StoreListingPushInventoryView(APIView):
     """Push local price/stock to marketplace for already-uploaded listings."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1310,7 +1310,7 @@ class StoreListingPushInventoryView(APIView):
 
 class StoreListingPushInventoryProgressView(APIView):
     """Live Inventory Manual sync banner (survives reload and leaving the page)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -1324,7 +1324,7 @@ class StoreListingPushInventoryProgressView(APIView):
 
 
 class StoreListingResetInventoryView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1337,7 +1337,7 @@ class StoreListingResetInventoryView(APIView):
 
 
 class StoreListingCriticalInventoryView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -1358,7 +1358,7 @@ class StoreListingCriticalInventoryView(APIView):
 
 
 class StoreListingInventoryExportView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -2144,7 +2144,7 @@ class StoreOrderCancelReasonsView(APIView):
 
 class StoreTicketsView(APIView):
     """List support tickets. ``?refresh=1`` pulls from the marketplace first."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('tickets')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -2166,7 +2166,7 @@ class StoreTicketsView(APIView):
 
 class StoreTicketsExportView(APIView):
     """Download store tickets as an Excel (.xlsx) file."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('tickets')]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -2190,7 +2190,7 @@ class StoreTicketsExportView(APIView):
 
 class StoreTicketTestView(APIView):
     """Create a local sample ticket for UI testing (staging)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('tickets')]
 
     def post(self, request, store_pk):
         store = _get_store(request, store_pk)
@@ -2203,7 +2203,7 @@ class StoreTicketTestView(APIView):
 
 class StoreTicketReplyView(APIView):
     """Reply to a ticket; attempts marketplace delivery to the customer."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('tickets')]
 
     def post(self, request, store_pk, pk):
         store = _get_store(request, store_pk)

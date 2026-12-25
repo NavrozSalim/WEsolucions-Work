@@ -14,6 +14,7 @@ from catalog.temporary_ofs import (
     status_payload,
     template_response,
 )
+from users.drf_permissions import needs_permission
 from users.org_scope import get_store_for_user
 
 
@@ -22,7 +23,7 @@ def _store(request, store_pk):
 
 
 class TemporaryOfsView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     parser_classes = (MultiPartParser, FormParser)
 
     def get(self, request, store_pk):
@@ -41,7 +42,7 @@ class TemporaryOfsView(APIView):
 
 
 class TemporaryOfsTemplateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         _store(request, store_pk)
@@ -49,7 +50,7 @@ class TemporaryOfsTemplateView(APIView):
 
 
 class TemporaryOfsFileView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _store(request, store_pk)

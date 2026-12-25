@@ -23,7 +23,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from users.drf_permissions import HasProductPermission
+from users.drf_permissions import HasProductPermission, needs_permission
 from users.org_scope import stores_for_user
 
 from . import auto_order_bot as bot
@@ -33,13 +33,13 @@ DOWNLOADS = {'done': 'xlsx', 'remaining': 'xlsx', 'log': 'txt'}
 
 
 class _StoreBotView(APIView):
-    """Same rules as the store endpoints: members read, the 'stores' permission mutates."""
+    """Members with Store settings or Orders read, the 'stores' permission mutates."""
     parser_classes = [JSONParser, MultiPartParser, FormParser]
     required_product_permission = 'stores'
 
     def get_permissions(self):
         if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
-            return [IsAuthenticated()]
+            return [IsAuthenticated(), needs_permission('stores', 'orders')()]
         return [IsAuthenticated(), HasProductPermission()]
 
     def get_store(self, store_pk):
@@ -187,7 +187,7 @@ class AccountsView(_StoreBotView):
 
 class MyPurchaseAccountsView(APIView):
     """Store wizard (Auto Purchasing step): the signed-in user's purchase accounts, filtered by region/vendor."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('stores')]
 
     def get(self, request):
         qs = PurchaseAccount.objects.filter(user=request.user)

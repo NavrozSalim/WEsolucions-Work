@@ -209,6 +209,33 @@ class ReverbTicketServiceTests(TestCase):
         self.assertEqual(outbound.body, "Shipped today")
 
     @patch("listings.reverb.tickets.get_adapter")
+    def test_ticket_finds_the_order_whoever_refreshes(self, mock_get_adapter):
+        """Orders and tickets belong to the store; another store's order is never used."""
+        from listings.models import MarketplaceOrder
+
+        member = get_user_model().objects.create_user(username="rvmember", email="rvm@example.com", password="pw")
+        other = Store.objects.create(
+            user=self.user, name="Other", region="USA", api_token="t", marketplace=self.store.marketplace)
+        order = {
+            "user": self.user, "customer_info_json": {"name": "Ann Lee"}, "status": "paid", "environment": "production",
+            "line_items_json": [{"sku": "S1", "externalProductKey": "777", "lineItemId": "777"}],
+        }
+        MarketplaceOrder.objects.create(store=other, external_order_key="WRONG", invoice_number="WRONG", **order)
+        raw = {"id": "c9", "other_party": {"name": "Ann Lee"}, "listing": {"id": 777, "sku": "S1"}, "messages": []}
+        adapter = mock_get_adapter.return_value
+        adapter.get_conversation.return_value = raw
+        adapter.iter_conversations.side_effect = lambda: iter([raw])
+
+        ticket_service.fetch(self.user, self.store)
+        self.assertEqual(SupportTicket.objects.get(external_ticket_key="c9").related_order_key, "")
+        MarketplaceOrder.objects.create(store=self.store, external_order_key="R-1", invoice_number="R-1", **order)
+        # Reverb sends nothing new: the saved ticket is linked to the order that came in later.
+        adapter.iter_conversations.side_effect = lambda: iter([])
+        for user in (member, self.user):
+            ticket_service.fetch(user, self.store)
+            self.assertEqual(SupportTicket.objects.get(external_ticket_key="c9").related_order_key, "R-1")
+
+    @patch("listings.reverb.tickets.get_adapter")
     def test_fetch_reverb_conversations(self, mock_get_adapter):
         adapter = MagicMock()
         adapter.iter_conversations.return_value = iter([

@@ -826,7 +826,6 @@ def _managed_failed_count(store, include_codes=(), exclude_codes=()) -> int:
 
     # Same rows ``reset_inventory_status(scope='failed')`` resets.
     qs = StoreListing.objects.filter(
-        user=store.user,
         store=store,
         status__in=[
             ListingStatus.UPLOADED_STAGING,

@@ -229,7 +229,6 @@ def _order_customer_name(order: MarketplaceOrder) -> str:
 
 
 def _resolve_related_order(
-    user,
     store,
     raw: dict,
     *,
@@ -255,7 +254,7 @@ def _resolve_related_order(
         return "", ""
 
     candidates: list[tuple[int, MarketplaceOrder]] = []
-    qs = MarketplaceOrder.objects.filter(store=store, user=user).only(
+    qs = MarketplaceOrder.objects.filter(store=store).only(
         "id",
         "invoice_number",
         "external_order_key",
@@ -336,9 +335,7 @@ def upsert_conversation(user, store, raw: dict, *, shop_user_id=None) -> Support
         or ""
     )[:255]
     customer_email = str(_first(other.get("email"), other.get("email_address"), "") or "")[:255]
-    related_order, order_customer = _resolve_related_order(
-        user, store, raw, customer_name=customer_name,
-    )
+    related_order, order_customer = _resolve_related_order(store, raw, customer_name=customer_name)
     if not customer_name and order_customer:
         customer_name = order_customer[:255]
 
@@ -457,7 +454,7 @@ def fetch(user, store) -> dict:
 
     # Re-link names/invoices from already-stored conversation JSON (e.g. after
     # orders synced later, or after mapping fixes) before hitting the API.
-    for ticket in SupportTicket.objects.filter(store=store, user=user).exclude(
+    for ticket in SupportTicket.objects.filter(store=store).exclude(
         raw_response_json=None,
     ).iterator():
         raw = ticket.raw_response_json

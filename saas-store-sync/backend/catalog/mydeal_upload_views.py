@@ -33,6 +33,7 @@ from catalog.ingest_views import IngestRateThrottle, _authenticate
 from catalog.models import MydealUploadRun
 from catalog.mydeal_templates import store_is_mydeal
 from catalog import mydeal_upload_runs as runs
+from users.drf_permissions import needs_permission
 from users.org_scope import get_store_for_user
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ def _mydeal_store(request, store_pk):
 
 
 class UploadRunsView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = _mydeal_store(request, store_pk)
@@ -83,7 +84,7 @@ def _store_run(request, store_pk, run_id):
 
 
 class UploadRunDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk, run_id):
         run = _store_run(request, store_pk, run_id)
@@ -93,7 +94,7 @@ class UploadRunDetailView(APIView):
 
 
 class UploadRunCancelView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk, run_id):
         run = _store_run(request, store_pk, run_id)

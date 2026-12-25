@@ -5,8 +5,10 @@ Lasoo, Reverb, MyDeal, Etsy, Bunnings, and Temu managed stores are supported. Di
 """
 import json
 import logging
+import uuid
 from decimal import Decimal, InvalidOperation
 
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Q
@@ -1454,7 +1456,7 @@ def delete_upload(
         listings = []
         if keys:
             listings = list(
-                StoreListing.objects.filter(store=store, user=user).filter(
+                StoreListing.objects.filter(store=store).filter(
                     Q(sku__in=keys) | Q(external_variant_key__in=keys)
                 )
             )
@@ -1716,7 +1718,7 @@ def _bulk_delete(
             preview.append(row_result)
             continue
         listing = (
-            StoreListing.objects.filter(store=store, user=user)
+            StoreListing.objects.filter(store=store)
             .filter(Q(sku=sku) | Q(external_variant_key=sku))
             .first()
         )
@@ -2507,12 +2509,31 @@ def _publish_etsy(user, store, publishable: list) -> dict:
     }
 
 
+# These create listings one by one inside the web request. MyDeal, Lasoo and Bunnings have the publish progress instead.
+_PUBLISH_IN_REQUEST_KINDS = ("reverb", "etsy", "temu", "shopify")
+_PUBLISH_LOCK_SECONDS = 15 * 60
+
+
 def publish(user, store, listing_ids=None) -> dict:
-    """Push READY / FAILED created products to the store's marketplace.
+    """Push READY / FAILED created products to the store's marketplace, whoever in the team added them.
 
     Already-uploaded inventory rows are excluded — re-sync those via
     ``push_inventory`` so publish never re-creates duplicates on the store.
+    One publish per store at a time: two people clicking together would create the same listing twice.
     """
+    if marketplace_kind(store.marketplace) not in _PUBLISH_IN_REQUEST_KINDS:
+        return _publish(user, store, listing_ids)
+    key, owner = f"listings:publish_lock:{store.id}", uuid.uuid4().hex
+    if not cache.add(key, owner, _PUBLISH_LOCK_SECONDS):
+        raise MarketplaceError("A publish is already running for this store. Wait for it to finish, then try again.")
+    try:
+        return _publish(user, store, listing_ids)
+    finally:
+        if cache.get(key) == owner:
+            cache.delete(key)
+
+
+def _publish(user, store, listing_ids=None) -> dict:
     kind = marketplace_kind(store.marketplace)
     if kind not in ("lasoo", "reverb", "mydeal", "etsy", "bunnings", "temu", "shopify"):
         raise MarketplaceError(
@@ -2534,8 +2555,6 @@ def publish(user, store, listing_ids=None) -> dict:
     if kind == "bunnings" and listing_ids:
         statuses.extend([ListingStatus.UPLOADED_STAGING, ListingStatus.UPLOADED_PRODUCTION])
     qs = StoreListing.objects.filter(store=store, status__in=statuses)
-    if kind != "mydeal":
-        qs = qs.filter(user=user)
     if listing_ids:
         qs = qs.filter(id__in=listing_ids)
     listings = list(qs)
@@ -2615,8 +2634,6 @@ def start_publish_async(user, store, listing_ids=None) -> dict:
     if kind == "bunnings" and listing_ids:
         statuses.extend([ListingStatus.UPLOADED_STAGING, ListingStatus.UPLOADED_PRODUCTION])
     qs = StoreListing.objects.filter(store=store, status__in=statuses)
-    if kind != "mydeal":
-        qs = qs.filter(user=user)
     if listing_ids:
         qs = qs.filter(id__in=listing_ids)
     listings = list(qs)
@@ -2700,9 +2717,9 @@ def _exclude_source_vendors(qs, vendor_codes):
     return qs.exclude(q)
 
 
-def _scrapeable_listings_qs(user, store, listing_ids=None):
+def _scrapeable_listings_qs(store, listing_ids=None):
     """Base queryset for managed inventory scrapes."""
-    qs = StoreListing.objects.filter(user=user, store=store)
+    qs = StoreListing.objects.filter(store=store)
     if listing_ids:
         qs = qs.filter(id__in=listing_ids)
     else:
@@ -2724,7 +2741,7 @@ def _estimate_scrape_total(user, store, listing_ids=None) -> int:
     """
     from stores.nora import load_store_nora_stock_map
 
-    qs = _scrapeable_listings_qs(user, store, listing_ids)
+    qs = _scrapeable_listings_qs(store, listing_ids)
     nora_map = None
     if _batch_needs_nora_inventory(qs):
         try:
@@ -2769,7 +2786,7 @@ def start_scrape_async(user, store, listing_ids=None, vendor_code=None, exclude_
 
     from stores.nora import load_store_nora_stock_map
 
-    qs = _scrapeable_listings_qs(user, store, ids)
+    qs = _scrapeable_listings_qs(store, ids)
     if store_wide:
         qs = qs.filter(inventory_sync_status=InventorySyncStatus.PENDING)
     if vendor_code:
@@ -2999,7 +3016,7 @@ def scrape_listings(user, store, listing_ids=None, job_generation=None) -> dict:
     from catalog.temporary_ofs import clamp_listing_stock
     from .template_routing import is_nora_like
 
-    qs = _scrapeable_listings_qs(user, store, listing_ids)
+    qs = _scrapeable_listings_qs(store, listing_ids)
     if not listing_ids:
         qs = qs.filter(inventory_sync_status=InventorySyncStatus.PENDING)
 
@@ -3976,9 +3993,8 @@ _LASOO_PUSH_DEFER = (
 )
 
 
-def _lasoo_uploaded_qs(user, store, listing_ids=None, vendor_code=None):
+def _lasoo_uploaded_qs(store, listing_ids=None, vendor_code=None):
     qs = StoreListing.objects.filter(
-        user=user,
         store=store,
         status__in=[
             ListingStatus.UPLOADED_STAGING,
@@ -4341,7 +4357,7 @@ def push_inventory(
         else "No marketplace listings to push. Publish from Created products first."
     )
     if kind == "lasoo":
-        qs = _lasoo_uploaded_qs(user, store, listing_ids, vendor_code)
+        qs = _lasoo_uploaded_qs(store, listing_ids, vendor_code)
         if allow_async:
             count = qs.count()
             if not count:
@@ -4363,7 +4379,6 @@ def push_inventory(
         from .mydeal import products as mydeal_products
 
         qs = StoreListing.objects.filter(
-            user=user,
             store=store,
             status__in=[
                 ListingStatus.UPLOADED_STAGING,
@@ -4397,7 +4412,6 @@ def push_inventory(
             from .temu import products as market_products
 
         qs = StoreListing.objects.filter(
-            user=user,
             store=store,
             status__in=[
                 ListingStatus.UPLOADED_STAGING,
@@ -4435,7 +4449,6 @@ def push_inventory(
         from .bunnings import products as bunnings_products
 
         qs = StoreListing.objects.filter(
-            user=user,
             store=store,
             status__in=[
                 ListingStatus.UPLOADED_STAGING,
@@ -4464,7 +4477,6 @@ def push_inventory(
         }
     if kind == "etsy":
         qs = StoreListing.objects.filter(
-            user=user,
             store=store,
             status__in=[
                 ListingStatus.UPLOADED_STAGING,
@@ -4549,7 +4561,6 @@ def push_inventory(
         )
 
     qs = StoreListing.objects.filter(
-        user=user,
         store=store,
         status__in=[
             ListingStatus.UPLOADED_STAGING,
@@ -4664,7 +4675,6 @@ def reset_inventory_status(user, store, scope: str = "failed", *, vendor_code=No
     (Auto Scheduling vendor times)."""
     scope = (scope or "failed").strip().lower()
     qs = StoreListing.objects.filter(
-        user=user,
         store=store,
         status__in=[
             ListingStatus.UPLOADED_STAGING,
@@ -4713,7 +4723,6 @@ def critical_zero_inventory(user, store, *, failed_only: bool = False) -> dict:
     and its schedule — the same emergency stop as inventory-only Critical option.
     """
     qs = StoreListing.objects.filter(
-        user=user,
         store=store,
         status__in=[
             ListingStatus.UPLOADED_STAGING,

@@ -13,7 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from users.drf_permissions import HasProductPermission
+from users.drf_permissions import HasProductPermission, needs_permission
 from users.org_scope import get_store_for_user
 
 from . import buying_laptop as bl
@@ -27,7 +27,7 @@ class BuyingLaptopView(APIView):
 
     def get_permissions(self):
         if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
-            return [IsAuthenticated()]
+            return [IsAuthenticated(), needs_permission('stores', 'orders')()]
         return [IsAuthenticated(), HasProductPermission()]
 
     def owner(self, request):

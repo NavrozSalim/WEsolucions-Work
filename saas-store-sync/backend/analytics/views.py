@@ -10,6 +10,7 @@ from datetime import timedelta, datetime, date as date_cls, time as time_cls
 from stores.models import Store
 from catalog.models import ProductMapping
 from listings.models import MarketplaceOrder, OrderStatus
+from users.drf_permissions import needs_permission
 from .serializers import DashboardSummarySerializer
 from .live_jobs import collect_live_jobs
 
@@ -102,7 +103,7 @@ def _chart_date_range(request):
 
 class DashboardSummaryView(APIView):
     """Ops KPIs: listings, sync buckets, orders. Optional: ?store_id=<uuid>"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('dashboard')]
 
     def get(self, request):
         user = request.user
@@ -250,7 +251,7 @@ class DashboardSummaryView(APIView):
 
 class LiveJobsView(APIView):
     """Active scrapes / pushes across the user's stores (server + desktop runners)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('dashboard')]
 
     def get(self, request):
         jobs = collect_live_jobs(request.user)
@@ -262,7 +263,7 @@ class LiveJobsView(APIView):
 
 class AnalyticsChartView(APIView):
     """Time-series + current sync mix. Query params: store_id, range=7|30|custom."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('dashboard')]
 
     def get(self, request):
         from .models import DailyStoreMetrics

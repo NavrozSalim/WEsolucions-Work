@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from stores.models import Store
+from users.org_scope import organization_user_ids
 from vendor.models import Vendor
 
 # Human labels → preferred vendor codes (matched against Vendor.code / .name).
@@ -104,11 +105,31 @@ def marketplace_matches_store(store: Store, marketplace_name: str) -> bool:
     return store_code == code
 
 
+def _team_stores_named(user, default_store: Store, store_name: str, marketplace_name: str) -> list[Store]:
+    """Stores of the team with this name.
+
+    Teammates may use the same store name, so the account that owns the open store comes first, then the
+    user's own stores, then the rest of the team.
+    """
+    qs = Store.objects.filter(orphaned_at__isnull=True, name__iexact=store_name).select_related("marketplace")
+    if marketplace_name:
+        wanted = marketplace_code_from_label(marketplace_name)
+        if wanted:
+            qs = qs.filter(marketplace__code__iexact=wanted)
+        else:
+            qs = qs.filter(marketplace__name__iexact=marketplace_name)
+    for owner_ids in ([default_store.user_id], [user.pk], organization_user_ids(user)):
+        matches = list(qs.filter(user_id__in=owner_ids)[:5])
+        if matches:
+            return matches
+    return []
+
+
 def resolve_row_store(user, default_store: Store, row: dict) -> tuple[Store, list[str]]:
     """Resolve which store a template row targets.
 
     Blank Store Name / Marketplace Name → use the UI-selected ``default_store``.
-    When Store Name is set, look up that store for the user (optionally filtered
+    When Store Name is set, look up that store in the user's team (optionally filtered
     by Marketplace Name). Marketplace Name alone must match ``default_store``.
     """
     errors: list[str] = []
@@ -116,19 +137,17 @@ def resolve_row_store(user, default_store: Store, row: dict) -> tuple[Store, lis
     marketplace_name = (row.get("marketplace_name") or "").strip()
 
     if store_name:
-        qs = Store.objects.filter(user=user, name__iexact=store_name).select_related(
-            "marketplace"
-        )
-        if marketplace_name:
-            wanted = marketplace_code_from_label(marketplace_name)
-            if wanted:
-                qs = qs.filter(marketplace__code__iexact=wanted)
-            else:
-                qs = qs.filter(marketplace__name__iexact=marketplace_name)
-        matches = list(qs[:5])
+        matches = _team_stores_named(user, default_store, store_name, marketplace_name)
         if not matches:
             tip = f' and marketplace "{marketplace_name}"' if marketplace_name else ""
             errors.append(f'No store named "{store_name}"{tip} was found for your account.')
+            return default_store, errors
+        same_marketplace = len({m.marketplace_id for m in matches}) == 1
+        if len({m.user_id for m in matches}) > 1 and (marketplace_name or same_marketplace):
+            errors.append(
+                f'More than one person in your team has a store named "{store_name}". '
+                "Open the store you mean and leave Store Name empty."
+            )
             return default_store, errors
         if len(matches) > 1 and not marketplace_name:
             errors.append(

@@ -53,8 +53,8 @@ from catalog.mydeal_templates import (
 from users.org_scope import get_store_for_user, stores_for_user
 from products.models import Product
 from stores.models import Store
-from rest_framework.permissions import IsAuthenticated, SAFE_METHODS
-from users.drf_permissions import HasProductPermission
+from rest_framework.permissions import IsAuthenticated
+from users.drf_permissions import HasProductPermission, needs_permission
 from core.job_registry import register_job, job_belongs_to_store
 from audit.utils import log_action
 from django.db.models import Count, Q, Prefetch, OuterRef, Subquery
@@ -141,7 +141,7 @@ def _catalog_upload_history_extras(upload_ids):
 
 class CatalogStoresView(APIView):
     """List user's stores with product count. Optional filter: marketplace_id."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog', 'orders', 'tickets')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request):
@@ -252,14 +252,7 @@ def _csv_safe(value):
 
 class ProductMappingViewSet(viewsets.ModelViewSet):
     serializer_class = ProductMappingSerializer
-    permission_classes = [IsAuthenticated]
-    required_product_permission = 'catalog'
-
-    def get_permissions(self):
-        # Reads stay open to org members; writes need the Catalog permission.
-        if self.request.method in SAFE_METHODS:
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), HasProductPermission()]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     pagination_class = CatalogProductPagination
 
     def get_throttles(self):
@@ -503,7 +496,7 @@ class StoreCatalogUploadView(APIView):
 
 class CatalogUploadListView(APIView):
     """List catalog uploads for a store (upload history)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -584,7 +577,7 @@ class CatalogUploadDeleteView(APIView):
 
 class CatalogUploadErrorFileView(APIView):
     """Download failed rows as CSV in the same format as the original upload + Error Logs column."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk, upload_id):
         store = get_store_for_user(request.user, store_pk)
@@ -608,7 +601,7 @@ class CatalogUploadErrorFileView(APIView):
 
 class CatalogUploadDetailView(APIView):
     """Get upload detail with paginated rows. Pass ?action=download to get original file as CSV."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk, upload_id):
         store = get_store_for_user(request.user, store_pk)
@@ -679,7 +672,7 @@ class CatalogUploadView(APIView):
     Legacy global catalog upload (no store scope). Kept for backward compat.
     Prefer StoreCatalogUploadView for new Reverb workflow.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     parser_classes = (MultiPartParser, FormParser)
 
     def post(self, request, *args, **kwargs):
@@ -691,7 +684,7 @@ class CatalogUploadView(APIView):
 
 class CatalogSyncTriggerView(APIView):
     """Trigger catalog sync (background job)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         from catalog.tasks import catalog_sync_task
@@ -937,7 +930,7 @@ def _dispatch_server_vendor_job(vendor_code: str, store, job) -> None:
 
 class CatalogScrapeTriggerView(APIView):
     """Trigger catalog scrape (fetch vendor price/stock, apply rules)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     @staticmethod
     def _maybe_enqueue_vendor_job(store, user, vendor_code: str) -> HebScrapeJob | None:
@@ -1364,7 +1357,7 @@ class CatalogScrapeCancelView(APIView):
     limits the desktop jobs as before.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         from catalog.activity_log import append_catalog_log
@@ -1531,7 +1524,7 @@ class CatalogScrapeCancelView(APIView):
 
 class CatalogUpdateTriggerView(APIView):
     """Trigger catalog update to Reverb (background job)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         from catalog.tasks import catalog_update_task
@@ -1563,7 +1556,7 @@ class CatalogUpdateTriggerView(APIView):
 
 class CatalogSyncLogsView(APIView):
     """List recent sync logs for a store."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = get_store_for_user(request.user, store_pk)
@@ -1696,7 +1689,7 @@ class CatalogScrapeProgressView(APIView):
         has_heb              : convenience flag for frontend
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -1712,7 +1705,7 @@ class CatalogScrapeProgressView(APIView):
 
 class CatalogScrapeRunsView(APIView):
     """List scrape runs for a store."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         from sync.models import ScrapeRun
@@ -1736,7 +1729,7 @@ class CatalogScrapeRunsView(APIView):
 
 class CatalogUpdateLogsView(APIView):
     """List recent Reverb update logs for a store."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, store_pk):
         store = get_store_for_user(request.user, store_pk)
@@ -1763,7 +1756,7 @@ class CatalogUpdateLogsView(APIView):
 
 class CatalogJobStatusView(APIView):
     """Poll Celery task status by job_id (task id from sync/scrape/update trigger)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk, job_id):
@@ -1789,7 +1782,7 @@ class CatalogJobStatusView(APIView):
 class CatalogActivityLogListView(APIView):
     """Last 24 hours of catalog timeline for a store (scrape, sync, resets)."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -1807,7 +1800,7 @@ class CatalogActivityLogListView(APIView):
 
 class CatalogPushListingsView(APIView):
     """Push local price/stock, including failed rows whose stock is already 0."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         import uuid
@@ -1924,7 +1917,7 @@ class CatalogPushListingsView(APIView):
 class CatalogPushListingsProgressView(APIView):
     """Live progress for Manual sync (marketplace push) — poll like scrape progress."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     throttle_classes = [ProgressReadRateThrottle]
 
     def get(self, request, store_pk):
@@ -1940,7 +1933,7 @@ class CatalogPushListingsProgressView(APIView):
 class CatalogPushListingsCancelView(APIView):
     """Stop Manual sync (marketplace push) for a store — mirrors Stop Scraping."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         from catalog.activity_log import append_catalog_log
@@ -2049,7 +2042,7 @@ class CatalogResetListingsPendingView(APIView):
     (scope defaults to ``all``; ``vendor_id`` empty or ``all`` = every vendor, otherwise
     only that vendor's listings). Does not start a scrape — use Start Scraping afterward.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         if request.data.get('confirm') is not True:
@@ -2133,7 +2126,7 @@ class StoreCriticalZeroView(APIView):
     Emergency: set all listing stock to 0 (local + marketplace), deactivate store and sync schedule.
     Requires JSON body {"confirm": true}.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         if request.data.get('confirm') is not True:
@@ -2172,7 +2165,7 @@ class StoreFailedZeroInventoryView(APIView):
     Zero stock locally and on the marketplace for failed / needs_attention listings only.
     Store and schedule stay active. Requires JSON body {"confirm": true}.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, store_pk):
         if request.data.get('confirm') is not True:
@@ -2212,7 +2205,7 @@ class StoreFailedZeroInventoryView(APIView):
 
 class CatalogSampleTemplateView(APIView):
     """Download sample CSV template for catalog bulk upload (marketplace-specific columns)."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request):
         store_id = request.query_params.get('store_id')

@@ -24,6 +24,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from users.drf_permissions import needs_permission
+
 from . import listing_laptops as ll
 from .excel_ingest_views import reported_stores, token_stores
 from .excel_jobs import (
@@ -126,7 +128,7 @@ def _serialize(
 
 
 class AutoBotJobListCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request):
@@ -185,7 +187,7 @@ class AutoBotJobListCreateView(APIView):
 
 
 class AutoBotJobDetailView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def delete(self, request, job_id):
         job = _user_jobs(request.user).filter(id=job_id).first()
@@ -200,7 +202,7 @@ class AutoBotJobDetailView(APIView):
 
 
 class AutoBotJobCancelView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, job_id):
         job = _user_jobs(request.user).filter(id=job_id).first()
@@ -218,7 +220,7 @@ class AutoBotJobCancelView(APIView):
 class AutoBotJobContinueView(APIView):
     """Etsy restricted the shop and a person looked at it: the store's waiting jobs may start again."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def post(self, request, job_id):
         job = _user_jobs(request.user).filter(id=job_id, vendor_code='etsy').first()
@@ -228,7 +230,7 @@ class AutoBotJobContinueView(APIView):
 
 
 class AutoBotJobDownloadView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, job_id, kind):
         field_name = _DOWNLOADS.get(kind)
@@ -246,7 +248,7 @@ class AutoBotJobDownloadView(APIView):
 class AutoBotTemplateView(APIView):
     """A sample Excel (header row plus one example row) for a job type."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request, job_type):
         content = sample_template(job_type)
@@ -265,7 +267,7 @@ class AutoBotLaptopsView(APIView):
     shown when that job belongs to the viewer.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, needs_permission('catalog')]
 
     def get(self, request):
         running = {

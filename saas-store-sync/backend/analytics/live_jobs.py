@@ -12,8 +12,8 @@ from catalog.models import (
     ProductMapping,
     StoreCatalogCeleryScrapeState,
 )
-from stores.models import Store
 from sync.push_listings_lock import get_push_listings_lock_owner
+from users.org_scope import organization_user_ids, stores_for_user
 
 
 def _pct(done: int, total: int) -> int | None:
@@ -87,7 +87,7 @@ def _push_progress(store_id) -> tuple[int | None, str]:
 
 def collect_live_jobs(user) -> list[dict[str, Any]]:
     stores = list(
-        Store.objects.filter(user=user)
+        stores_for_user(user)
         .only('id', 'name')
         .order_by('name')
     )
@@ -134,7 +134,7 @@ def collect_live_jobs(user) -> list[dict[str, Any]]:
     desktop_qs = HebScrapeJob.objects.filter(
         status__in=[HebScrapeJob.Status.PENDING, HebScrapeJob.Status.CLAIMED],
     ).filter(
-        Q(store_id__in=store_ids) | Q(store__isnull=True, requested_by=user)
+        Q(store_id__in=store_ids) | Q(store__isnull=True, requested_by__in=organization_user_ids(user))
     ).order_by('-requested_at')[:40]
 
     for job in desktop_qs:

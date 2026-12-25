@@ -14,7 +14,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from users.drf_permissions import HasProductPermission
+from users.drf_permissions import HasProductPermission, needs_permission
 from users.org_scope import stores_for_user
 
 from . import fetch_laptops as fl
@@ -51,7 +51,7 @@ class FetchLaptopsView(APIView):
 
     def get_permissions(self):
         if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
-            return [IsAuthenticated()]
+            return [IsAuthenticated(), needs_permission('stores', 'orders')()]
         return [IsAuthenticated(), HasProductPermission()]
 
     def get(self, request):
