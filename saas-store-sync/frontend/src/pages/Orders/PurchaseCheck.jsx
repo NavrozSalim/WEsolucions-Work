@@ -172,7 +172,8 @@ export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey',
         pill = 'Purchase failed';
         tone = 'red';
         title = check.purchase_error || undefined;
-        if (check.status === 'buyable') detail.push('can retry');
+        if (check.may_be_paid) detail.push('may be paid, check the vendor');
+        else if (check.status === 'buyable') detail.push('can retry');
     } else if (check.status === 'checking') {
         pill = <><Loader2 className="h-3 w-3 animate-spin" />Checking</>;
         tone = 'blue';

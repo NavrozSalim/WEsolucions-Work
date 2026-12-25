@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from listings import auto_order_schedule as sched
+from listings.auto_purchase_jobs import PAID_WARNING
 from listings.models import Environment, MarketplaceOrder, OrderPurchaseCheck, OrderStatus
 from marketplace.models import Marketplace
 from stores.models import AutoOrderRun, PurchaseAccount, Store, StoreAutoBuyVendor
@@ -125,6 +126,18 @@ class ScheduledOrderingTests(TestCase):
         self.amazon_row.refresh_from_db()
         self.assertIsNone(self.amazon_row.process_pending_since)
         self.assertIn('1 order(s) from Amazon AU placed on', self.amazon_row.process_last_message)
+
+    def test_order_that_may_be_paid_is_not_sent_again(self):
+        fresh, cut_off = self.order('A1'), self.order('A2')
+        OrderPurchaseCheck.objects.filter(order=cut_off).update(
+            purchase_status='failed', purchase_error=f'{PAID_WARNING} A2-SKU: the laptop bot stopped')
+        sched.tick(self.now)
+        self.finish_fetch()
+        sched.tick(self.now + timedelta(minutes=2))
+        self.assertEqual((self.purchase_status(fresh), self.purchase_status(cut_off)), ('queued', 'failed'))
+        self.amazon_row.refresh_from_db()
+        self.assertIn('may be paid already: check the vendor account, then click Process on the order: A2',
+                      self.amazon_row.process_last_message)
 
     def test_only_orders_placed_on_the_run_day_are_sent(self):
         today = self.now.astimezone(SYDNEY).date()

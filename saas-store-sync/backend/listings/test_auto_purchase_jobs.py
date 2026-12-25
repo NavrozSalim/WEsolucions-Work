@@ -9,14 +9,18 @@ from unittest import mock
 import openpyxl
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from catalog.models import IngestToken
+from listings.auto_purchase_check import check_payload
+from listings.auto_purchase_jobs import active_lookup, mark_purchased, process_all, start_order_lookup
 from listings.models import Environment, MarketplaceOrder, OrderPurchaseCheck, OrderStatus
 from listings.test_order_file_import import BIGW_CSV, kogan_xlsx
+from listings.tasks import clear_stuck_tracking_jobs
 from marketplace.models import Marketplace
 from stores.models import AutoOrderRun, PurchaseAccount, Store
 
@@ -55,6 +59,7 @@ class AutoPurchaseJobTests(TestCase):
         shutil.rmtree(_MEDIA, ignore_errors=True)
 
     def setUp(self):
+        cache.clear()  # the laptop calls of earlier tests count for the rate limit
         self.user = User.objects.create_user(username='apj', email='apj@example.com', password='pw12345678')
         self.kogan = Marketplace.objects.get_or_create(code='kogan', defaults={'name': 'Kogan'})[0]
         self.mydeal = Marketplace.objects.get_or_create(code='mydeal', defaults={'name': 'MyDeal'})[0]
@@ -716,6 +721,174 @@ class AutoPurchaseJobTests(TestCase):
         c = self.check(order)
         self.assertEqual(c.purchase_status, 'failed')
         self.assertIn('Check the vendor account', c.purchase_error)
+
+    BOUGHT = [
+        {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': 'purchased', 'vendor_order_number': '249-7'},
+        {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-2-New', 'status': 'purchased', 'vendor_order_number': '249-7'},
+    ]
+    NOTHING = [
+        {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': ''},
+        {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-2-New', 'status': ''},
+    ]
+
+    def silent_purchase(self, minutes=31):
+        """An order the laptop took and then went silent on, after the 5-minute task."""
+        order = self.buyable_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        job = self.claim()
+        self.silence(minutes)
+        return order, job
+
+    def silence(self, minutes=31):
+        AutoOrderRun.objects.filter(status='running').update(last_seen_at=timezone.now() - timedelta(minutes=minutes))
+        clear_stuck_tracking_jobs()
+
+    def test_silent_laptop_frees_the_order_with_a_warning(self):
+        order, job = self.silent_purchase(minutes=29)
+        self.assertEqual(self.check(order).purchase_status, 'purchasing')  # not silent for long enough
+        self.silence()
+        c = self.check(order)
+        self.assertEqual(c.purchase_status, 'failed')
+        self.assertIn('It may be paid already: check the vendor account', c.purchase_error)
+        self.assertEqual(self.laptop.get(job['status_url']).data['status'], 'cancelled')  # a laptop that is back stops
+
+    def test_order_waiting_for_a_laptop_or_a_reporting_laptop_is_left_alone(self):
+        order = self.buyable_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        AutoOrderRun.objects.update(started_at=timezone.now() - timedelta(days=2))
+        clear_stuck_tracking_jobs()
+        self.assertEqual(self.check(order).purchase_status, 'queued')
+        job = self.claim()
+        AutoOrderRun.objects.update(claimed_at=timezone.now() - timedelta(hours=5), last_seen_at=timezone.now() - timedelta(hours=5))
+        self.laptop.get(job['status_url'])  # waits for a sign-in for hours, but reports
+        clear_stuck_tracking_jobs()
+        self.assertEqual(self.check(order).purchase_status, 'purchasing')
+
+    def test_silent_order_is_only_bought_again_with_its_own_process_button(self):
+        order, _ = self.silent_purchase()
+        other = self.buyable_order(key='OTHER1')
+        OrderPurchaseCheck.objects.filter(order=order).update(checked_at=timezone.now())  # Fetch checks it again
+        for only in (None, [str(order.id)]):
+            result = process_all(self.store, self.user, order_ids=only)
+            self.assertEqual(result['queued'], 0 if only else 1, result)
+            self.assertIn('check the vendor account, then click Process on the order: TJPQ6RDG', result['message'])
+        self.assertEqual((self.check(order).purchase_status, self.check(other).purchase_status), ('failed', 'queued'))
+        self.assertEqual(self.c.post(self.url(f'{order.id}/process/')).status_code, 202)
+
+    # The bot's log as it prints it: one order up to the checkout, then what each case adds.
+    LOG = ('2026-12-25 13:00:01,100 kogan run: 2 lines, account au-amazon (amazon_au), PLACE\n'
+           '2026-12-25 13:00:01,200     start Chrome: au-amazon\n'
+           '2026-12-25 13:00:09,200     clear cart (prev 8.0s, total 8s)\n'
+           '2026-12-25 13:00:40,200     checkout: read Order Total (prev 31.0s, total 39s)\n')
+    PAY = '2026-12-25 13:00:44,900     place order (prev 4.7s, total 44s)\n'
+    TIMEOUT = "2026-12-25 13:01:15,000     FAILED at step 'place order': TimeoutError: Timeout 30000ms exceeded\n"
+    UNPAID = "2026-12-25 13:01:15,000     FAILED at step 'place order': VendorError: PayPal did not open; nothing paid; buttons: Pay\n"
+    FAILED_ROWS = [
+        {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': 'failed', 'error': 'it stopped'},
+        {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-2-New', 'status': 'failed', 'error': 'it stopped'},
+    ]
+
+    def test_process_all_leaves_out_orders_that_may_be_paid(self):
+        nothing, failed = self.NOTHING, self.FAILED_ROWS
+        cases = [  # name, Stop clicked, the bot's log, its rows, may be paid
+            ('stopped at Place order', True, self.LOG + self.PAY, nothing, True),
+            ('stopped before Place order', True, self.LOG, nothing, False),
+            ('stopped, no log', True, 'terminated', nothing, True),
+            ('crashed at Place order', False, self.LOG + self.PAY, nothing, True),
+            ('error after the click on Place order', False, self.LOG + self.PAY + self.TIMEOUT, failed, True),
+            ('payment refused, the bot says nothing paid', False, self.LOG + self.PAY + self.UNPAID, failed, False),
+            ('two items, the first may be paid', False, self.LOG + self.PAY + self.TIMEOUT + self.PAY + self.UNPAID, failed, True),
+            ('crashed before Place order', False, self.LOG, nothing, False),
+            ('crashed, no log', False, 'closed', nothing, True),
+            ('no rows at all', False, '', [], True),
+            ('Chrome did not start', False, self.LOG[:140] + 'STOPPED: Chrome did not start', nothing, False),
+            ('laptop off its VPN', False, 'Public IP is wrong. Nothing was bought or fetched.', [], False),
+            ('too late', False, self.LOG, [{**r, 'status': 'delivery_too_late'} for r in failed], False),
+        ]
+        for name, stop, log, rows, may_be_paid in cases:
+            with self.subTest(name):
+                cache.clear()
+                AutoOrderRun.objects.all().delete()
+                MarketplaceOrder.objects.all().delete()
+                order = self.buyable_order()
+                self.c.post(self.url(f'{order.id}/process/'))
+                job = self.claim()
+                if stop:
+                    self.c.post(self.url(f'{order.id}/stop/'))
+                    self.assertEqual(process_all(self.store, self.user)['queued'], 0)  # the laptop has not answered yet
+                self.complete(job, 1, done=[], remaining=rows, stdout=log)
+                c = self.check(order)
+                self.assertEqual('It may be paid already' in c.purchase_error, may_be_paid, c.purchase_error)
+                self.assertEqual(c.purchase_error.startswith('Stopped by you'), stop)
+                self.assertEqual(check_payload(c)['may_be_paid'], may_be_paid)
+                OrderPurchaseCheck.objects.filter(order=order).update(checked_at=timezone.now())  # Fetch checks it again
+                self.assertEqual(process_all(self.store, self.user)['queued'], 0 if may_be_paid else 1)
+                if may_be_paid:
+                    self.assertEqual(self.c.post(self.url(f'{order.id}/process/')).status_code, 202)
+
+    def test_order_id_recheck_keeps_or_ends_the_paid_warning(self):
+        order = self.buyable_order()
+        self.c.post(self.url(f'{order.id}/process/'))
+        self.complete(self.claim(), 1, done=[], remaining=self.NOTHING, stdout=self.LOG + self.PAY)
+        for rows, queued, status in (([], 0, 'failed'), ([{**r, 'status': 'order_found'} for r in self.BOUGHT], 0, 'purchased')):
+            start_order_lookup(order, self.user)
+            self.complete(self.claim({'kinds': 'lookup_order'}), 0, done=rows, remaining=[])
+            self.assertEqual(process_all(self.store, self.user)['queued'], queued)
+            c = self.check(order)
+            self.assertEqual((c.purchase_status, 'It may be paid already' in c.purchase_error), (status, status == 'failed'))
+
+    def test_laptop_that_comes_back_still_reports_what_it_did(self):
+        order, job = self.silent_purchase()
+        self.complete(job, 1, done=[], remaining=self.NOTHING, stdout='terminated')
+        c = self.check(order)
+        self.assertEqual(c.purchase_status, 'failed')
+        self.assertTrue(c.purchase_error.startswith('The laptop stopped reporting'))
+        self.assertIn('Bot:', c.purchase_error)
+        self.complete(job, 0, done=self.BOUGHT, remaining=[])
+        c = self.check(order)
+        self.assertEqual((c.purchase_status, c.vendor_order_number, c.purchase_error), ('purchased', '249-7', ''))
+
+    def test_late_result_stops_a_second_purchase_that_has_not_started(self):
+        order, job = self.silent_purchase()
+        self.c.post(self.url(f'{order.id}/process/'))
+        second = self.check(order).purchase_run_id
+        self.complete(job, 0, done=self.BOUGHT, remaining=[])
+        c = self.check(order)
+        self.assertEqual((c.purchase_status, c.vendor_order_number), ('purchased', '249-7'))
+        self.assertEqual(AutoOrderRun.objects.get(id=second).status, 'cancelled')
+        self.assertFalse(self.claim().get('job_id'))
+
+    def test_late_result_without_a_purchase_leaves_the_second_one_waiting(self):
+        order, job = self.silent_purchase()
+        self.c.post(self.url(f'{order.id}/process/'))
+        self.complete(job, 1, done=[], remaining=self.NOTHING)
+        self.assertEqual(self.check(order).purchase_status, 'queued')
+        self.assertTrue(self.claim().get('job_id'))
+
+    def test_late_result_does_not_undo_an_order_marked_purchased_by_hand(self):
+        order, job = self.silent_purchase()
+        mark_purchased(order, self.user, '111-2')
+        self.complete(job, 1, done=[], remaining=self.NOTHING)
+        c = self.check(order)
+        self.assertEqual((c.purchase_status, c.vendor_order_number, c.purchase_error), ('purchased', '111-2', ''))
+        self.complete(job, 0, done=self.BOUGHT, remaining=[])
+        c = self.check(order)
+        self.assertEqual((c.purchase_status, c.vendor_order_number), ('purchased', '111-2'))
+        self.assertIn('bought this order too: 249-7', c.purchase_error)
+
+    def test_silent_fetch_and_order_id_lookup_can_be_clicked_again(self):
+        self.c.post(self.url('fetch-file/'))
+        self.assertTrue(self.claim().get('job_id'))
+        self.assertEqual(self.c.post(self.url('fetch-file/')).status_code, 200)  # still busy: no second job
+        self.silence()
+        self.assertEqual(self.c.post(self.url('fetch-file/')).status_code, 202)
+        AutoOrderRun.objects.all().delete()
+        order, _ = self.silent_purchase()
+        start_order_lookup(order, self.user)
+        self.assertTrue(self.claim({'kinds': 'lookup_order'}).get('job_id'))
+        self.silence()
+        self.assertIsNone(active_lookup(order.id))
+        self.assertTrue(self.check(order).purchase_error.startswith('The laptop stopped reporting'))  # warning kept
 
     def test_bigw_order_file_layout(self):
         store = Store.objects.create(user=self.user, name='BW', region='AU', api_token='t', marketplace=self.mydeal,

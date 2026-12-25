@@ -1819,8 +1819,11 @@ export default function Orders() {
         'Getting tracking for the selected orders.', 'Could not start Get tracking.');
 
     // Process all: every order that is ready to buy (in profit, no errors, not bought yet).
-    const readyToBuy = orders.filter((o) => !o.is_history && o.purchase_check?.status === 'buyable'
+    const inProfit = orders.filter((o) => !o.is_history && o.purchase_check?.status === 'buyable'
         && !purchaseLocked(o.purchase_check));
+    // Stopped or cut off while buying: only the order's own Process button buys it again.
+    const readyToBuy = inProfit.filter((o) => !o.purchase_check.may_be_paid);
+    const maybePaid = inProfit.length - readyToBuy.length;
     const [processAllMenu, setProcessAllMenu] = useState(false);
     const [processAllVendor, setProcessAllVendor] = useState('');
     const [processAllOpen, setProcessAllOpen] = useState(false);
@@ -2026,7 +2029,8 @@ export default function Orders() {
     const readyShown = vendorFiltered ? readyToBuy.filter((o) => vendorKey(o) === vendorFilter) : readyToBuy;
     // Orders whose last purchase failed but are still in profit: Process all tries them again.
     const retryShown = readyShown.filter((o) => o.purchase_check?.purchase_status === 'failed').length;
-    const readySummary = `${readyShown.length - retryShown} ready to buy + ${retryShown} eligible to retry after a failed purchase. No selection needed.`;
+    const readySummary = `${readyShown.length - retryShown} ready to buy + ${retryShown} eligible to retry after a failed purchase. No selection needed.`
+        + (maybePaid ? ` ${maybePaid} left out because ${maybePaid === 1 ? 'it' : 'they'} may be paid already: check the vendor account.` : '');
     const readyByVendor = readyToBuy.reduce((acc, o) => {
         const v = orderVendor(o);
         if (v) acc[v] = (acc[v] || 0) + 1;

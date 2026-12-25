@@ -426,12 +426,17 @@ def check_auto_purchase_orders(store_id: str, order_ids: list, retry_round: int 
 
 @shared_task(name="listings.clear_stuck_tracking_jobs", ignore_result=True)
 def clear_stuck_tracking_jobs():
-    """Every 5 minutes: end Tracking Bot jobs the laptop stopped reporting on (their orders are checked again)."""
+    """Every 5 minutes: end jobs the laptop stopped reporting on (tracking: the orders are checked again;
+    a purchase: the order asks to check the vendor account and is never bought again by itself)."""
     from stores.auto_order_bot import clear_stuck_tracking_jobs as clear
 
-    from .auto_purchase_jobs import clear_stuck_read_jobs
+    from .auto_purchase_jobs import clear_stuck_order_jobs, clear_stuck_read_jobs
 
     clear_stuck_read_jobs()  # product-page reads no laptop took: their orders are decided without them
+    try:
+        clear_stuck_order_jobs()
+    except Exception:
+        logger.exception("Could not end the silent Order bot jobs")
     return clear()
 
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -568,7 +569,6 @@ def order_day(order, tz_name: str = ''):
     The marketplace's own order date (orders file ``orderDate``, API ``orderedAt`` / ``createdAt``);
     an order without one counts from the day it came into the app.
     """
-    import re
     from datetime import date, datetime
     from zoneinfo import ZoneInfo
 
@@ -636,6 +636,8 @@ def process_all(store, user, vendor: str = '', order_ids=None, *, ordered_on=Non
         wanted = {str(i) for i in order_ids}
         candidates = [o for o in candidates if str(o.id) in wanted]
         not_ready = len(wanted) - len(candidates)
+    unsure = [o for o in candidates if may_be_paid(o.purchase_check)]
+    candidates = [o for o in candidates if o not in unsure]
     queued, failed = [], []
     for order in candidates:
         try:
@@ -649,6 +651,10 @@ def process_all(store, user, vendor: str = '', order_ids=None, *, ordered_on=Non
     msg = f'{len(queued)} order(s){where} sent to the laptop to buy.'
     if other_days:
         msg += f' {other_days} ready order(s) from other days left for you to process.'
+    if unsure:
+        msg += (f' {len(unsure)} order(s) left out because they may be paid already: check the vendor account, '
+                'then click Process on the order: '
+                + ', '.join(o.invoice_number or str(o.id) for o in unsure[:5]) + (' ...' if len(unsure) > 5 else '') + '.')
     if not_ready:
         msg += f' {not_ready} selected order(s) skipped (not ready to buy, already bought or closed).'
     if failed:
@@ -813,7 +819,7 @@ def apply_lookup_result(run) -> None:
         check.purchased_at = check.purchased_at or timezone.now()
         keep = [p for p in (check.purchase_error or '').split('; ')
                 if p and UNREAD_NOTE not in p and not p.startswith(LOOKUP_NOTE)
-                and not p.startswith(STOPPED_PREFIX)]
+                and not p.startswith((STOPPED_PREFIX, SILENT_PREFIX, PAID_WARNING))]
         check.purchase_error = '; '.join(keep)
         _note_line_numbers(check, {str(r.get('sku') or '').strip().upper(): r for r in rows}, 'order_found',
                            keep_others=True)
@@ -852,6 +858,39 @@ def _note_line_numbers(check, by_sku, status, *, keep_others=False) -> None:
 
 
 STOPPED_PREFIX = 'Stopped by you'
+SILENT_PREFIX = 'The laptop stopped reporting'  # it was switched off or lost its internet during the job
+PURCHASE_SILENT_MINUTES = 30  # it reports every few seconds, also while it waits for a sign-in or a captcha
+
+
+PAID_WARNING = 'It may be paid already: check the vendor account before you click Process again.'
+
+# The bot's own log: its steps ("2026-12-15 15:28:33,467     place order (prev 3.1s, total 60s)").
+_BOT_STEPS = re.compile(r'\(prev [\d.]+s, total \d+s\)|^\S+ \S+ {2,}start Chrome\b', re.M)
+_PAY_STEP = re.compile(r'^\S+ \S+ {2,}place order\b', re.M)
+_PAY_FAILED = re.compile(r"FAILED at step '(?:place order|read order numbers?)'.*")
+
+
+def may_be_paid(check) -> bool:
+    """The last purchase stopped at a moment it may have been paid: the order's message says to check the vendor
+    account. Only the order's own Process button buys it again, never Process all, Process selected or a schedule."""
+    from .models import PurchaseStatus
+
+    return (check.purchase_status == PurchaseStatus.FAILED
+            and 'check the vendor account' in (check.purchase_error or '').lower())
+
+
+def _may_have_paid(run, line_results) -> bool:
+    """Nothing is reported as bought: can the order be paid all the same? Yes when the bot got to Place order and does
+    not say that nothing was paid. Without its steps in the log: yes when it stopped halfway an item.
+    ``line_results``: the bot's row of each line (None = no row)."""
+    log = run.stdout or ''
+    failed = _PAY_FAILED.findall(log)
+    unpaid = sum('nothing paid' in line for line in failed)
+    if len(_PAY_STEP.findall(log)) > unpaid or len(failed) > unpaid:
+        return True
+    if _BOT_STEPS.search(log) or 'Nothing was bought' in log or run.exit_code == 2:  # 2: the bot refused the files
+        return False
+    return any(not str((r or {}).get('status') or '').strip() for r in line_results)
 
 
 def stop_purchase(order, user):
@@ -878,8 +917,7 @@ def stop_purchase(order, user):
     check.purchase_status = PurchaseStatus.FAILED
     check.purchase_error = (
         f"{STOPPED_PREFIX}{' (' + who + ')' if who else ''} at {timezone.localtime().strftime('%d/%m/%Y %H:%M')}. "
-        + ('The laptop bot is being stopped; if it had already paid, the order shows as Purchased in a moment '
-           'and is not bought again. Check the vendor account before processing again.'
+        + (f'The laptop bot is being stopped. {PAID_WARNING} If it did pay, the order shows as Purchased in a moment.'
            if was_running else 'It had not started on the laptop yet.')
     )[:1000]
     check.save(update_fields=['purchase_status', 'purchase_error', 'updated_at'])
@@ -954,11 +992,33 @@ def _bot_tail(stdout, limit=400) -> str:
     return ' / '.join(marked[-2:] or lines[-3:])[:limit]
 
 
+def _bought_before_processed_again(run):
+    """A late result of a job that was ended, for an order that was processed again since. When it did buy and the
+    new job has not started, that job is cancelled and this result counts, so the order is not bought twice."""
+    from stores.models import AutoOrderRun
+
+    from .models import OrderPurchaseCheck, PurchaseStatus
+
+    if not any(r.get('status') == 'purchased' for r in (run.done_rows or []) + (run.remaining_rows or [])):
+        return None
+    check = OrderPurchaseCheck.objects.filter(
+        order_id=run.marketplace_order_id, purchase_status=PurchaseStatus.QUEUED).first()
+    if check is None or not AutoOrderRun.objects.filter(
+        id=check.purchase_run_id, status=AutoOrderRun.Status.PENDING,
+    ).update(status=AutoOrderRun.Status.CANCELLED, finished_at=timezone.now()):
+        logger.warning('Late purchase result of run %s for order %s was not used', run.id, run.marketplace_order_id)
+        return None
+    check.purchase_run_id = run.id
+    check.save(update_fields=['purchase_run_id', 'updated_at'])
+    return check
+
+
 def apply_purchase_result(run) -> None:
     """Called when a purchase job finishes: copy the bot's per-line result onto the order."""
     from .models import MarketplaceOrder, OrderPurchaseCheck, PurchaseStatus
 
-    check = OrderPurchaseCheck.objects.filter(purchase_run_id=run.id).first()
+    check = (OrderPurchaseCheck.objects.filter(purchase_run_id=run.id).first()
+             or _bought_before_processed_again(run))
     if check is None:
         return
     order = MarketplaceOrder.objects.filter(id=run.marketplace_order_id).first()
@@ -973,6 +1033,13 @@ def apply_purchase_result(run) -> None:
     numbers = []
     for s in bought:
         numbers += [n for n in split_order_numbers(by_sku[s].get('vendor_order_number')) if n not in numbers]
+    if check.purchase_status == PurchaseStatus.PURCHASED:
+        # Marked purchased by hand or found by Recheck order ID meanwhile: a late result never puts it back to failed.
+        extra = [n for n in numbers if n not in split_order_numbers(check.vendor_order_number)]
+        if extra:
+            check.purchase_error = f"The laptop bought this order too: {', '.join(extra)}. Check the vendor account."
+            check.save(update_fields=['purchase_error', 'updated_at'])
+        return
     problems = []
     tail = _bot_tail(run.stdout)
     for s in wanted:
@@ -1015,16 +1082,62 @@ def apply_purchase_result(run) -> None:
         check.purchased_at = timezone.now()
         check.purchase_error = 'Only some items were bought; buy the rest by hand. ' + '; '.join(problems)
     else:
-        stopped = (check.purchase_error or '').startswith(STOPPED_PREFIX)
+        # Keep who stopped it and when ('Stopped by you ... at 25/12/2026 13:05.'), then what the bot reported.
+        ended = re.match(rf'(?:{STOPPED_PREFIX}|{SILENT_PREFIX}).*?\d\d:\d\d\)?\.', check.purchase_error or '')
+        warning = PAID_WARNING if _may_have_paid(run, [by_sku.get(s) for s in wanted]) else ''
+        said = '; '.join(problems) or 'The laptop did not buy this order.'
+        parts = [ended.group(0), warning, f'Bot: {said}'] if ended else [warning, said]
         check.purchase_status = PurchaseStatus.FAILED
-        if stopped:  # keep the user's Stop message; add what the bot reported
-            check.purchase_error = (check.purchase_error.split(' Bot: ')[0] + ' Bot: '
-                                    + ('; '.join(problems) or 'nothing bought.'))[:1000]
-        else:
-            check.purchase_error = '; '.join(problems) or 'The laptop did not buy this order.'
+        check.purchase_error = ' '.join(p for p in parts if p)[:1000]
     check.save(update_fields=fields)
     logger.info('Auto purchase result order %s: %s %s', run.marketplace_order_id, check.purchase_status,
                 check.vendor_order_number)
+
+
+def clear_stuck_order_jobs(now=None) -> int:
+    """End Order bot jobs a laptop took and then went silent on for PURCHASE_SILENT_MINUTES (switched off, no internet).
+
+    A purchase is ended like Stop: a laptop that comes back stops the bot, and what it did buy is still saved.
+    Nothing is bought again by itself. A lookup or fetch only has to be clicked again.
+    """
+    from stores.models import AutoOrderRun
+
+    from .models import OrderPurchaseCheck, PurchaseStatus
+
+    now = now or timezone.now()
+    kinds = AutoOrderRun.Kind
+    ended = 0
+    for run in AutoOrderRun.objects.filter(
+        status=AutoOrderRun.Status.RUNNING, claimed_at__isnull=False,
+        kind__in=[kinds.PURCHASE, kinds.LOOKUP_ORDER, kinds.FETCH_ORDERS],
+    ):
+        last = run.last_seen_at or run.claimed_at
+        if last >= now - timedelta(minutes=PURCHASE_SILENT_MINUTES):
+            continue
+        buying = run.kind == kinds.PURCHASE
+        run.status = AutoOrderRun.Status.CANCELLED if buying else AutoOrderRun.Status.FAILED
+        run.finished_at, run.attention = now, ''
+        run.stdout = f"{run.stdout or ''}\n{SILENT_PREFIX}. Last seen {timezone.localtime(last):%d/%m %H:%M}.".strip()
+        # Only if it is still silent: the laptop may be sending its result at this moment.
+        if not AutoOrderRun.objects.filter(
+            pk=run.pk, status=AutoOrderRun.Status.RUNNING, last_seen_at=run.last_seen_at,
+        ).update(status=run.status, finished_at=now, attention='', stdout=run.stdout):
+            continue
+        if buying:
+            OrderPurchaseCheck.objects.filter(
+                purchase_run_id=run.id, purchase_status__in=[PurchaseStatus.QUEUED, PurchaseStatus.PURCHASING],
+            ).update(
+                purchase_status=PurchaseStatus.FAILED, updated_at=now,
+                purchase_error=(
+                    f'{SILENT_PREFIX} while it was buying this order (last seen '
+                    f'{timezone.localtime(last):%d/%m/%Y %H:%M}). {PAID_WARNING} Recheck order ID can look for it.'
+                ),
+            )
+        elif run.kind == kinds.LOOKUP_ORDER:
+            apply_lookup_result(run)
+        logger.warning('Order bot job %s (%s) silent since %s: ended', run.id, run.kind, last)
+        ended += 1
+    return ended
 
 
 def mark_stale_purchase(run) -> None:

@@ -921,6 +921,8 @@ def forced_late(check) -> bool:
 
 def check_payload(check) -> dict | None:
     """What the Orders page shows for an order's check."""
+    from .auto_purchase_jobs import may_be_paid
+
     if check is None:
         return None
     return {
@@ -943,6 +945,7 @@ def check_payload(check) -> dict | None:
         'purchase_status': check.purchase_status or '',
         'vendor_order_number': check.vendor_order_number or '',
         'purchase_error': check.purchase_error or '',
+        'may_be_paid': may_be_paid(check),  # Process all leaves it out
         'purchase_requested_at': check.purchase_requested_at.isoformat() if check.purchase_requested_at else None,
         'purchased_at': check.purchased_at.isoformat() if check.purchased_at else None,
         'purchased_manually': bool(check.purchased_manually),
