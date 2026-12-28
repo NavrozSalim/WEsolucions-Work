@@ -112,6 +112,11 @@ Other folders next to them, so nobody is confused:
   Costco proxies). Never use `--remove-orphans` on the AU servers.
 - Celery queues: main runs `celery`, `ingest`, `sync`, `light` and beat; `heavy-us`, `heavy-au`, `feed-au`,
   `orders-us`, `orders-au`, `discover-us`, `discover-au` run on the other servers.
+- A change to the order check (`auto_purchase_check.py`) needs Main **and** the scraper server of the country (US 144,
+  AU scraper): the check runs on `heavy-us` / `heavy-au`.
+- "Add item ID" on Orders (US stores): the ASIN or eBay number the user types for a "Not mapped" SKU is saved per store and
+  SKU in `OrderItemLink` (`listings/order_item_links.py`) and only used to check and buy orders. It makes no catalog
+  product, so the price and stock sync does not touch the listing. A catalog product goes first.
 - Order bot: one laptop per country. Each laptop's `agent.json` has `"regions": ["au"]` or `["us"]`; the server
   (`stores/auto_order_bot_ingest.py`) then hands it only that country's store jobs. The US laptop has
   `"vpn_account": ""`.

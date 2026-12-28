@@ -1694,6 +1694,28 @@ class StoreOrderMarkPurchasedView(APIView):
                          'purchase_check': check_payload(check)})
 
 
+class StoreOrderItemLinksView(APIView):
+    """Add item ID: the Amazon ASIN or eBay item number of the order's items that are not mapped."""
+    permission_classes = [IsAuthenticated, HasOrdersPermission]
+
+    def post(self, request, store_pk, pk):
+        from .auto_purchase_check import check_payload
+        from .auto_purchase_jobs import AutoPurchaseError
+        from .models import OrderPurchaseCheck
+        from .order_item_links import save_item_links
+
+        store = _get_store(request, store_pk)
+        order = MarketplaceOrder.objects.filter(store=store, id=pk).select_related('store').first()
+        if order is None:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            message = save_item_links(order, request.user, request.data.get('items'))
+        except AutoPurchaseError as exc:
+            return Response({'detail': str(exc)}, status=exc.status_code)
+        check = OrderPurchaseCheck.objects.filter(order=order).first()
+        return Response({'message': message, 'purchase_check': check_payload(check)})
+
+
 class StoreOrderUploadTrackingView(APIView):
     """Upload button: the Tracking Bot uploads one tracking number (``tracking_id``) to the marketplace order
     (Kogan / Big W) and searches the order again to check it."""

@@ -3,7 +3,8 @@
 For each line of the order:
   1. Match: search the line's marketplace SKU in this store's catalog (ProductMapping).
      The mapped product gives the Vendor ID (``vendor_sku``), the vendor and the vendor URL.
-     Not found -> "Not mapped"; the user maps the product and clicks Recheck.
+     Not found -> the item the user typed for this SKU ("Add item ID", ``order_item_links``), else "Not mapped":
+     the user types the item, or maps the product and clicks Recheck.
   2. Scrape the vendor page for the current price and stock (Costway AU: latest feed price).
 
 Then for the order (the sheet in the Auto Purchasing prompt):
@@ -463,11 +464,22 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
             line['sku'] = candidate
             break
     product = pm.product if pm is not None else find_product_via_listing(store, candidates)
+    url = (resolve_vendor_scrape_url(product, store) or '') if product is not None else ''
+    if not url:   # nothing in the catalog that can be bought: the item the user typed for this SKU
+        from .order_item_links import find_item_link, link_vendor
+
+        link = find_item_link(store, candidates)
+        link_from = link_vendor(store, link.vendor) if link is not None else None
+        if link_from is not None:
+            from products.models import Product
+
+            pm, url = None, link.url
+            product = Product(vendor=link_from, vendor_sku=link.item_id, vendor_url=url)   # never saved
+            line['linked'] = True
     if product is None:
         line.update(result=LINE_NOT_MAPPED, message='SKU not found in the catalog. Map the product, then Recheck.')
         return line
     vendor = product.vendor
-    url = resolve_vendor_scrape_url(product, store) or ''
     line.update(
         mapping_id=str(pm.id) if pm is not None else None,
         vendor_code=(vendor.code if vendor else '') or '',

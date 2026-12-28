@@ -145,7 +145,7 @@ const PILL_TONE = {
 
 /** Orders table: one pill for where the order is (ready, purchased, failed…) and one plain line with the
  *  marketplace status and the detail (vendor order number, earning, delivery day). */
-export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey', extra = null }) {
+export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey', extra = null, action = null }) {
     const closed = statusTone === 'red';
     let pill;
     let tone = 'grey';
@@ -206,6 +206,7 @@ export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey',
                     {extra}
                 </p>
             )}
+            {action}
         </div>
     );
 }
@@ -387,7 +388,7 @@ function MarkPurchasedForm({ onSave, onCancel, saving }) {
 }
 
 export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, onForce, processing, onStop, stopping,
-    onSaveVendorNumber, savingVendorNumber, onRecheckOrderId, recheckingOrderId, onMarkPurchased, markingPurchased }) {
+    onSaveVendorNumber, savingVendorNumber, onRecheckOrderId, recheckingOrderId, onMarkPurchased, markingPurchased, itemIdButton = null }) {
     const [markOpen, setMarkOpen] = useState(false);
     const lines = check?.lines || [];
     const checking = check?.status === 'checking';
@@ -406,6 +407,7 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                     Auto Purchasing check
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
+                    {itemIdButton}
                     {!locked && (
                         <button
                             type="button"

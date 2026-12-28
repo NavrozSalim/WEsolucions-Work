@@ -362,6 +362,9 @@ export const saveTrackingCouriers = (storeId, rows) => api.post(`/stores/${store
 /** Mark as purchased: the user bought the order by hand and types the vendor order number. */
 export const markOrderPurchased = (storeId, orderId, vendorOrderNumber) =>
     api.post(`/stores/${storeId}/orders/${orderId}/mark-purchased/`, { vendor_order_number: vendorOrderNumber });
+/** Add item ID: [{ sku, item }] with the Amazon ASIN or eBay item number of the order's items that are not mapped. */
+export const saveOrderItemLinks = (storeId, orderId, items) =>
+    api.post(`/stores/${storeId}/orders/${orderId}/item-links/`, { items });
 /** "Uploaded on marketplace" tickbox: tick (uploaded = true) or untick one tracking number. */
 export const markTrackingUploaded = (storeId, orderId, trackingId, uploaded = true) => (uploaded
     ? api.post(`/stores/${storeId}/orders/${orderId}/mark-uploaded/`, { tracking_id: trackingId })

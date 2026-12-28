@@ -382,6 +382,30 @@ class OrderPurchaseCheck(models.Model):
         return f"Purchase check {self.status} for order {self.order_id}"
 
 
+class OrderItemLink(models.Model):
+    """Orders "Add item ID": the Amazon or eBay item of a SKU that is not in the catalog, typed by the user.
+
+    Used only to check and buy this store's orders (``order_item_links``); the price and stock sync does not see it.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='order_item_links')
+    sku = models.CharField(max_length=255, help_text='Marketplace SKU of the order line, in capitals.')
+    vendor = models.CharField(max_length=20, help_text='Auto buying vendor code: amazon / ebay.')
+    item_id = models.CharField(max_length=50, help_text='ASIN or eBay item number.')
+    url = models.URLField(max_length=500)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'listings_orderitemlink'
+        constraints = [models.UniqueConstraint(fields=['store', 'sku'], name='uq_order_item_link_store_sku')]
+
+    def __str__(self):
+        return f"{self.sku} -> {self.vendor} {self.item_id}"
+
+
 class TrackingCourier(models.Model):
     """Upload tracking: the courier to pick on a marketplace (Kogan / Big W) for a carrier Amazon shows.
 

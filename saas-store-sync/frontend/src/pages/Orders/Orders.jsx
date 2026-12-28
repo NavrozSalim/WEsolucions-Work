@@ -57,6 +57,7 @@ import {
     importOrdersFile,
     markOrderPurchased,
     markTrackingUploaded,
+    saveOrderItemLinks,
     saveOrderTracking,
     saveOrdersSheet,
     startOrdersFetch,
@@ -68,6 +69,7 @@ import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, Upl
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
 import OrdersSheet, { sheetCellValue } from './OrdersSheet';
+import { ItemIdButton, itemIdLines, ItemIdModal } from './ItemIdModal';
 import FetchLaptops from './FetchLaptops';
 import BuyingLaptop from './BuyingLaptop';
 
@@ -995,7 +997,7 @@ function InfoRow({ label, children }) {
     );
 }
 
-function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateTimeZone, onRecheck, recheckingId, onProcess, onForce, processingId, onStop, stoppingId, onSaveVendorNumber, savingVendorNumberId, onRecheckOrderId, recheckingOrderIdId, onReplaceTracking, onUploadTracking, uploadingTrackingId, onMarkPurchased, markingPurchasedId, onMarkUploaded, markingUploadedId }) {
+function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateTimeZone, onRecheck, recheckingId, onProcess, onForce, processingId, onStop, stoppingId, onSaveVendorNumber, savingVendorNumberId, onRecheckOrderId, recheckingOrderIdId, onReplaceTracking, onUploadTracking, uploadingTrackingId, onMarkPurchased, markingPurchasedId, onMarkUploaded, markingUploadedId, itemIdButton = null }) {
     const d = orderDetails(order);
     const customer = d.customer || {};
     const shippingAddr = formatAddress(d.shippingAddress);
@@ -1030,6 +1032,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                     recheckingOrderId={recheckingOrderIdId === order.id}
                     onMarkPurchased={onMarkPurchased && !['cancelled', 'refunded'].includes(order.status) ? (n) => onMarkPurchased(order, n) : null}
                     markingPurchased={markingPurchasedId === order.id}
+                    itemIdButton={itemIdButton}
                 />
             )}
             <div className="grid grid-cols-1 gap-3 @min-[36rem]/details:grid-cols-2 @min-[60rem]/details:grid-cols-3">
@@ -1793,6 +1796,31 @@ export default function Orders() {
             .finally(() => setSavingTracking(false));
     };
 
+    // Add item ID: the Amazon or eBay item of an order's SKUs that are not mapped.
+    const [itemIdOrderId, setItemIdOrderId] = useState(null);
+    const [savingItemIds, setSavingItemIds] = useState(false);
+    const [itemIdError, setItemIdError] = useState('');
+    const openItemIds = (order) => {
+        setItemIdError('');
+        setItemIdOrderId(order.id);
+    };
+    const submitItemIds = (items) => {
+        const store = selectedStore;
+        setSavingItemIds(true);
+        setItemIdError('');
+        saveOrderItemLinks(store, itemIdOrderId, items)
+            .then((res) => {
+                setMessage({ text: res.data?.message || 'Saved. Checking the order again.', variant: 'success' });
+                setItemIdOrderId(null);
+                // Other orders with the same SKU are checked again too.
+                return getOrders(store).then((list) => {
+                    if (isCurrentStore(store) && Array.isArray(list?.data?.orders)) setOrders(list.data.orders);
+                }).catch(() => {});
+            })
+            .catch((err) => setItemIdError(err.response?.data?.detail || 'Could not save the item ID.'))
+            .finally(() => setSavingItemIds(false));
+    };
+
     // Selected orders (checkboxes): Process, Recheck or Get tracking on just those.
     const [selectedIds, setSelectedIds] = useState([]);
     const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -2041,6 +2069,13 @@ export default function Orders() {
     const processAllList = processSelected
         ? readyToBuy.filter((o) => selectedSet.has(o.id))
         : processAllVendor ? readyToBuy.filter((o) => orderVendor(o) === processAllVendor) : readyToBuy;
+    // Orders table: only while something is not mapped. Order details: also to change an item that was typed.
+    const itemIdButton = (order, { missingOnly = false } = {}) => {
+        const lines = itemIdLines(order, storeVendors);
+        if (missingOnly && !lines.some((ln) => ln.result === 'not_mapped')) return null;
+        return <ItemIdButton small={missingOnly} lines={lines} onClick={() => openItemIds(order)} />;
+    };
+    const itemIdOrder = itemIdOrderId ? orders.find((o) => o.id === itemIdOrderId) : null;
     // Checkbox selection (auto-buy stores): select all ticks every order the filter shows.
     const canSelect = !!selectedStoreData?.auto_buy_vendor;
     const selectedOrders = orders.filter((o) => selectedSet.has(o.id));
@@ -2987,6 +3022,7 @@ export default function Orders() {
                                             {o.purchase_check && (
                                                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                                     <PurchaseCheckBadge check={o.purchase_check} />
+                                                    {itemIdButton(o, { missingOnly: true })}
                                                 </div>
                                             )}
                                             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -3053,7 +3089,7 @@ export default function Orders() {
                                             </div>
                                             {expandedId === o.id && (
                                                 <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-                                                    <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} />
+                                                    <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} itemIdButton={itemIdButton(o)} />
                                                 </div>
                                             )}
                                         </li>
@@ -3162,7 +3198,7 @@ export default function Orders() {
                                                         <td className="px-1 text-right font-medium tabular-nums text-slate-900 dark:text-slate-100 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                             <p className="truncate" title={total}>{total}</p>
                                                         </td>
-                                                        <td className="px-1 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
+                                                        <td className="px-1 py-1.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                             <PurchaseStatusSummary
                                                                 check={o.purchase_check}
                                                                 statusLabel={STATUS_LABELS[o.status] || o.status}
@@ -3170,6 +3206,7 @@ export default function Orders() {
                                                                 extra={Number(o.refunded_amount_cents) > 0 ? (
                                                                     <span className="text-amber-700 dark:text-amber-300"> · {money(o.refunded_amount_cents, currency)} refunded</span>
                                                                 ) : null}
+                                                                action={itemIdButton(o, { missingOnly: true })}
                                                             />
                                                         </td>
                                                         {showTracking && (
@@ -3253,7 +3290,7 @@ export default function Orders() {
                                                     {expandedId === o.id && (
                                                         <tr className="border-t border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/40">
                                                             <td colSpan={desktopColCount} className="px-4 py-4">
-                                                                <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} />
+                                                                <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} itemIdButton={itemIdButton(o)} />
                                                             </td>
                                                         </tr>
                                                     )}
@@ -3346,6 +3383,14 @@ export default function Orders() {
                         if (isCurrentStore(store) && Array.isArray(r.data?.orders)) setOrders(r.data.orders);
                     }).catch(() => {});
                 }}
+            />
+            <ItemIdModal
+                order={itemIdOrder}
+                lines={itemIdLines(itemIdOrder, storeVendors)}
+                loading={savingItemIds}
+                error={itemIdError}
+                onClose={() => setItemIdOrderId(null)}
+                onSubmit={submitItemIds}
             />
             <ReplaceTrackingModal
                 open={!!trackingEdit}
