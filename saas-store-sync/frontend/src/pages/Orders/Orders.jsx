@@ -2306,10 +2306,9 @@ export default function Orders() {
             status: exportStatus,
         })
             .then(() => {
-                // Reverb and Etsy: the sales and purchase sheet has no status column, so the server leaves these out.
                 const salesSheet = ['reverb', 'etsy'].includes((selectedStoreData?.marketplace_code || '').toLowerCase());
                 const scope = !exportStatus
-                    ? (salesSheet ? 'one sheet per month, without cancelled, refunded and unpaid orders' : 'all orders')
+                    ? (salesSheet ? 'all orders, one sheet per month' : 'all orders')
                     : `status “${STATUS_LABELS[statusFilter] || statusFilter}”`;
                 setMessage({ text: `Excel downloaded (${scope}).`, variant: 'success' });
             })

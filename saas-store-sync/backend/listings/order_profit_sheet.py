@@ -4,6 +4,10 @@ One sheet per month of the order date, newest month first, each with the columns
 owner's own file ("<Store> November 2026 1.xlsx"). One row per item, oldest order first. Shipping and sales tax are the
 whole order's, so they are on its first row only. The purchase columns are filled for bought orders; Total sale, Store Fee
 (10 %), Earning, Total purchase and Profit are formulas, so a number typed in later counts at once.
+
+The last column, Status, says where the order is: in the Orders page's words, with the details behind it. Cancelled,
+refunded and not yet paid orders are in the sheet too, with a sale of 0 (their total is in the Status text), so the sums of
+the money columns stay right.
 """
 from __future__ import annotations
 
@@ -13,15 +17,16 @@ from decimal import Decimal, InvalidOperation
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from .export_xlsx import _customer_name, _workbook_response_bytes
-from .models import OrderStatus, PurchaseStatus
+from .models import OrderStatus, PurchaseCheckStatus, PurchaseStatus, TrackingStatus
 from .order_service import build_order_details
 from .order_sheet import apply_order_edits
 
 MARKETPLACES = {'reverb': 'Reverb', 'etsy': 'Etsy'}
 MONEY = '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)'
-# (header, column width, number format), A to Z as in the owner's file
+# (header, column width, number format): A to Z as in the owner's file, then the status
 COLUMNS = [
     ('S.no', 8.9, None), ('Date', 12, 'm/d/yyyy'), ('Portal', 12.4, None), ('Order', 15.6, None),
     ('Sales Order', 10.1, None), ('Customer', 21, None), ('Payment Method', 14.9, None), ('Sell TID', 15.1, None),
@@ -30,11 +35,13 @@ COLUMNS = [
     ('PayPal / Stripe Fee', 18.4, None), ('Earning', 11.9, MONEY), ('Purchase Price', 18.6, MONEY),
     ('Shipping Purchased', 16.4, None), ('Purchase Tax', 14.1, MONEY), ('Total purchase', 15.9, MONEY),
     ('Profit', 10.9, MONEY), ('Payment Method', 17.4, None), ('Purchase TID', 26.4, None), ('Purchase Store', 17.9, None),
-    ('Item #', 19.6, None),
+    ('Item #', 19.6, None), ('Status', 70, None),
 ]
+STATUS_COLUMN = 'AA'
 _THIN = Side(style='thin')
 _BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 _CENTER = Alignment(horizontal='center', vertical='center')
+_LEFT = Alignment(horizontal='left', vertical='center')   # a long status is read from its start
 _HEAD_FONT = Font(name='Calibri', size=10, bold=True, color='FFFFFFFF')
 _BODY_FONT, _FIXED_FONT = Font(name='Calibri', size=11), Font(name='Calibri', size=10)
 _FIXED_COLUMNS = 'AEGHKNOQRTUV'   # numbers, formulas and "Bank": the owner's file has these in size 10
@@ -46,7 +53,7 @@ def marketplace_code(store) -> str:
 
 
 def is_sale(order) -> bool:
-    """Cancelled, refunded and not yet paid orders are no sales; the sheet has no status column that would show it."""
+    """Cancelled, refunded and not yet paid orders bring no money: they are listed with a sale of 0."""
     from .order_file_import import is_waiting_for_payment
 
     return order.status not in (OrderStatus.CANCELLED, OrderStatus.REFUNDED) and not is_waiting_for_payment(order)
@@ -145,8 +152,10 @@ def _store_name(line: dict) -> str:
 
 def purchase_cells(check, index: int, item: dict, count: int) -> dict:
     """Purchase columns of one item. ``price`` is per piece. For an order the bot bought, price, shipping and tax add up
-    to the vendor's checkout total: what is left of it after the item price and the delivery is the tax."""
-    out = {'price': 0, 'shipping': None, 'tax': 0, 'method': '', 'tid': '', 'store': '', 'item': ''}
+    to the vendor's checkout total: what is left of it after the item price and the delivery is the tax.
+    ``bought``: this item is bought; ``line``: what the check knows about it."""
+    out = {'price': 0, 'shipping': None, 'tax': 0, 'method': '', 'tid': '', 'store': '', 'item': '',
+           'bought': False, 'line': {}}
     if check is None:
         return out
     lines = [ln for ln in check.lines_json or [] if isinstance(ln, dict)]
@@ -155,7 +164,7 @@ def purchase_cells(check, index: int, item: dict, count: int) -> dict:
     else:
         sku = str(item.get('sku') or '').strip().upper()
         line = next((ln for ln in lines if sku and str(ln.get('sku') or '').strip().upper() == sku), {})
-    out.update(store=_store_name(line), item=line.get('vendor_id') or '')
+    out.update(store=_store_name(line), item=line.get('vendor_id') or '', line=line)
     if check.purchase_status != PurchaseStatus.PURCHASED:
         return out
     numbers = check.vendor_order_number or ''
@@ -164,6 +173,7 @@ def purchase_cells(check, index: int, item: dict, count: int) -> dict:
     own = str(line.get('vendor_order_number') or '')
     if count > 1 and not own and any(ln.get('vendor_order_number') for ln in lines):
         return out   # only the other items of this order were bought
+    out['bought'] = True
     out['tid'] = own if count > 1 and own and own in numbers else numbers
     out['method'] = str(line.get('paid_with') or '')
     qty, unit = _qty(item), line.get('vendor_price_cents')
@@ -178,6 +188,108 @@ def purchase_cells(check, index: int, item: dict, count: int) -> dict:
         else:   # cheaper at checkout than on the product page (coupon), or no price from the check
             out['price'] = round((total - (fee or 0)) / 100 / qty, 4)
     return out
+
+
+# --------------------------------------------------------------------------- the status
+
+_MARKETPLACE_WORDS = {
+    OrderStatus.CANCELLED: 'Cancelled', OrderStatus.REFUNDED: 'Refunded', OrderStatus.SENT: 'Sent',
+    OrderStatus.SHIPPING_SUBMITTED: 'Shipping submitted', OrderStatus.SHIPPING_COMPLETE: 'Shipping complete',
+}
+_NO_TRACKING_WORDS = {
+    TrackingStatus.NOT_SHIPPED: 'not shipped by the vendor yet', TrackingStatus.CANCELLED: 'cancelled at the vendor',
+    TrackingStatus.FAILED: 'tracking could not be read',
+}
+
+
+def _short(text, limit: int = 250) -> str:
+    text = ' '.join(str(text or '').split())
+    return text if len(text) <= limit else text[:limit - 3].rstrip() + '...'
+
+
+def _day_text(value) -> str:
+    try:
+        day = value if isinstance(value, date) else date.fromisoformat(str(value or '')[:10])
+    except ValueError:
+        return ''
+    return f'{day.day} {day:%b %Y}'
+
+
+def _trackings(order, bought: dict) -> list[str]:
+    """'tracking 9400 1 (USPS), on Reverb' for each number of this item: the vendor's, then the ones only sent."""
+    portal = MARKETPLACES.get(marketplace_code(order.store), 'the marketplace')
+    sent = {s.tracking_number.casefold(): s for s in order.shipments.all() if s.tracking_number and s.status != 'failed'}
+    out = []
+    for t in order.trackings.all():
+        if t.replaced_at is not None:
+            continue
+        shipment = sent.pop(t.tracking_number.casefold(), None)
+        if bought['tid'] and t.vendor_order_number and t.vendor_order_number not in bought['tid']:
+            continue   # the package of another item
+        done = shipment is not None or t.upload_status in ('manual', 'verified', 'already')
+        out.append((t.tracking_number, t.carrier, done))
+    out += [(s.tracking_number, s.carrier, True) for s in sent.values()]
+    return [f'tracking {number}' + (f' ({carrier})' if carrier else '') + (f', on {portal}' if done else '')
+            for number, carrier, done in out]
+
+
+def _buying(order, check, bought: dict, is_open: bool) -> list[str]:
+    """What the bot, or the user, did to buy this item."""
+    from .auto_purchase_check import DELIVERY_PREFERRED_DAYS
+    from .auto_purchase_jobs import may_be_paid
+    from .order_file_import import store_today
+
+    if check is None:
+        return []
+    state, line = check.purchase_status, bought['line']
+    if state == PurchaseStatus.PURCHASED:
+        note = [f'note: {_short(check.purchase_error)}'] if check.purchase_error else []
+        if not bought['bought']:
+            return ['This item is not bought, only the others of the order', *note]
+        when = _day_text(store_today(order.store, check.purchased_at)) if check.purchased_at else ''
+        out = ['Purchased' + (' by you' if check.purchased_manually else '') + (f' on {when}' if when else '')]
+        arrives = '' if check.purchased_manually else _day_text(line.get('delivery_date'))
+        if arrives:
+            days = line.get('delivery_days')
+            late = isinstance(days, int) and days > DELIVERY_PREFERRED_DAYS
+            out.append(f'expected delivery {arrives}' + (f' (later than {DELIVERY_PREFERRED_DAYS} days)' if late else ''))
+        return out + note
+    if state in (PurchaseStatus.QUEUED, PurchaseStatus.PURCHASING):
+        return ['Waiting to buy' if state == PurchaseStatus.QUEUED else 'Buying now']
+    if state == PurchaseStatus.FAILED and (is_open or may_be_paid(check)):
+        return ['Purchase failed' + (f': {_short(check.purchase_error)}' if check.purchase_error else '')]
+    if not is_open:
+        return []
+    if check.status == PurchaseCheckStatus.CHECKING:
+        return ['Checking']
+    if check.status == PurchaseCheckStatus.BUYABLE:
+        return ['Ready to buy, not bought yet']
+    return ['Cannot be bought: ' + (_short('; '.join(str(r) for r in check.reasons or [])) or 'blocked')]
+
+
+def order_status(order, check, bought: dict, total_cents: int | None) -> str:
+    """The Status column of one item, most important first: 'Purchased on 12 Dec 2026 · expected delivery 18 Dec 2026 · ...'."""
+    from .order_file_import import is_waiting_for_payment
+
+    word = 'Not paid yet' if is_waiting_for_payment(order) else _MARKETPLACE_WORDS.get(order.status, '')
+    parts = [word] if word else []
+    if total_cents and not is_sale(order):
+        parts.append(f'order total ${total_cents / 100:,.2f}')
+    if order.refunded_amount_cents and order.status != OrderStatus.REFUNDED:
+        parts.append(f'partly refunded ${order.refunded_amount_cents / 100:,.2f}')
+    buying = _buying(order, check, bought, is_open=not word)
+    if not word:   # an open order: what is done to buy it comes first
+        parts = (buying or ['Paid, not checked yet' if order.status == OrderStatus.PAID else 'New, not checked yet']) + parts
+    else:
+        parts += buying
+    trackings = _trackings(order, bought)
+    parts += trackings
+    if bought['bought']:
+        if check.tracking_status == TrackingStatus.PARTLY:
+            parts.append('more packages to ship')
+        elif not trackings and (not word or check.tracking_status == TrackingStatus.CANCELLED):
+            parts.append(_NO_TRACKING_WORDS.get(check.tracking_status, 'no tracking yet'))
+    return ' · '.join(parts)
 
 
 # --------------------------------------------------------------------------- the workbook
@@ -198,7 +310,8 @@ def _new_sheet(wb, title: str):
     ws = wb.create_sheet(title)
     for i, (head, width, _fmt) in enumerate(COLUMNS, start=1):
         cell = _put(ws, 1, i, head)
-        cell.font, cell.fill, cell.alignment, cell.border = _HEAD_FONT, _HEAD_FILL, _CENTER, _BORDER
+        cell.font, cell.fill, cell.border = _HEAD_FONT, _HEAD_FILL, _BORDER
+        cell.alignment = _LEFT if cell.column_letter == STATUS_COLUMN else _CENTER
         ws.column_dimensions[cell.column_letter].width = width
     return ws
 
@@ -208,14 +321,14 @@ def _write_row(ws, r: int, values: dict):
                 'U': f'=J{r}*R{r}+S{r}+T{r}', 'V': f'=Q{r}-U{r}'}
     values = {'A': r - 1, 'E': f'S{r - 1:02d}', 'G': 'Bank', **values}
     for i, (_head, _width, fmt) in enumerate(COLUMNS, start=1):
-        letter = chr(64 + i)
+        letter = get_column_letter(i)
         cell = _put(ws, r, i, values.get(letter))
         if letter in formulas:
             cell.value = formulas[letter]
         if fmt:
             cell.number_format = fmt
         cell.font = _FIXED_FONT if letter in _FIXED_COLUMNS else _BODY_FONT
-        cell.alignment, cell.border = _CENTER, _BORDER
+        cell.alignment, cell.border = _LEFT if letter == STATUS_COLUMN else _CENTER, _BORDER
 
 
 def _month(day: date) -> str:
@@ -243,15 +356,20 @@ def build_profit_sheet(orders, store) -> tuple[bytes, str]:
             items = [it for it in details.get('lineItems') or [] if isinstance(it, dict)] or [{}]
             shipping, tax = _shipping_and_tax(order, details, items)
             check, customer = _check(order), _customer_name(details, order.customer_info_json)
+            sale, prices = is_sale(order), [_unit_price(order, it) or 0 for it in items]
+            total = round(sum(p * _qty(it) for p, it in zip(prices, items)) * 100) + (shipping or 0) + (tax or 0)
+            if not sale:
+                shipping = tax = None
             for i, item in enumerate(items):
                 bought = purchase_cells(check, i, item, len(items))
                 _write_row(ws, r, {
                     'B': day, 'C': portal, 'D': str(order.invoice_number or order.external_order_key or ''),
                     'F': customer, 'I': str(item.get('title') or item.get('name') or ''), 'J': _qty(item),
-                    'K': _unit_price(order, item) or 0,
+                    'K': prices[i] if sale else 0,
                     'L': None if i else _amount(shipping), 'M': None if i else _amount(tax),
                     'R': bought['price'], 'S': bought['shipping'], 'T': bought['tax'], 'W': bought['method'],
                     'X': bought['tid'], 'Y': bought['store'], 'Z': bought['item'],
+                    STATUS_COLUMN: order_status(order, check, bought, total),
                 })
                 r += 1
     if not months:

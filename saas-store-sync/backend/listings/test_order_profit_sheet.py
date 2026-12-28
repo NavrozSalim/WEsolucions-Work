@@ -1,14 +1,16 @@
 """Export Excel of Reverb and Etsy stores: the monthly sales and purchase sheet. The customers are made up."""
 import io
-from datetime import datetime
+from datetime import datetime, timezone
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from openpyxl import load_workbook
 from rest_framework.test import APIClient
 
-from listings.models import MarketplaceOrder, OrderPurchaseCheck, OrderStatus
+from listings.models import MarketplaceOrder, OrderPurchaseCheck, OrderShipment, OrderStatus, OrderTracking
 from listings.order_file_import import import_order_file
 from listings.test_us_order_files import ETSY_HEADER, REVERB_HEADER, csv_bytes, etsy_row, reverb_row
 from marketplace.models import Marketplace
@@ -17,7 +19,7 @@ from stores.models import Store
 HEADERS = ['S.no', 'Date', 'Portal', 'Order', 'Sales Order', 'Customer', 'Payment Method', 'Sell TID', 'Product', 'Qty',
            'Sale Price per unit', 'Total Shipping', 'Total Sales Tax', 'Total sale', 'Store Fee', 'PayPal / Stripe Fee',
            'Earning', 'Purchase Price', 'Shipping Purchased', 'Purchase Tax', 'Total purchase', 'Profit',
-           'Payment Method', 'Purchase TID', 'Purchase Store', 'Item #']
+           'Payment Method', 'Purchase TID', 'Purchase Store', 'Item #', 'Status']
 
 
 @override_settings(DEBUG=True, ENCRYPTION_KEY=Fernet.generate_key().decode())
@@ -43,9 +45,9 @@ class ProfitSheetTests(TestCase):
     def bought(self, order, *lines, number='111-1111111-1111111', **fields):
         OrderPurchaseCheck.objects.filter(order=order).delete()
         return OrderPurchaseCheck.objects.create(
-            order=order, store=order.store, status='buyable', vendor_order_number=number,
+            order=order, store=order.store, vendor_order_number=number,
             lines_json=[{'vendor_code': 'amazon', 'vendor_id': 'B0TEST0001', **ln} for ln in lines],
-            **{'purchase_status': 'purchased', **fields})
+            **{'status': 'buyable', 'purchase_status': 'purchased', **fields})
 
     def cells(self, ws, row, letters):
         return [ws[f'{letter}{row}'].value for letter in letters]
@@ -72,6 +74,7 @@ class ProfitSheetTests(TestCase):
         self.assertEqual((ws['I2'].border.left.style, ws['I2'].alignment.horizontal), ('thin', 'center'))
         self.assertIn('"$"', ws['K2'].number_format)
         self.assertEqual(round(ws.column_dimensions['I'].width, 1), 62.4)
+        self.assertEqual((ws['AA1'].fill.fgColor.rgb, ws['AA2'].alignment.horizontal), ('FF7030A0', 'left'))
 
     def test_etsy_tax_and_shipping_are_counted_once_per_order(self):
         store = self.store('etsy')
@@ -93,16 +96,91 @@ class ProfitSheetTests(TestCase):
         self.assertEqual(wb['November 2026']['E2'].value, 'S01')
         self.assertIn('Alpha6 November 2026 to December 2026.xlsx', disposition)
 
-    def test_cancelled_refunded_and_unpaid_orders_are_no_sales(self):
+    def statuses(self, store, **params):
+        """The Status column by order number."""
+        ws = self.export(store, **params)[0].active
+        return {r[3]: r[26] for r in ws.iter_rows(min_row=2, values_only=True)}
+
+    def test_cancelled_refunded_and_unpaid_orders_are_listed_without_a_sale(self):
         store = self.store('reverb')
         self.add(store, REVERB_HEADER, *(reverb_row(str(n)) for n in range(1, 6)))
         for key, status in (('2', OrderStatus.CANCELLED), ('3', OrderStatus.REFUNDED), ('4', OrderStatus.NEW),
                             ('5', OrderStatus.SHIPPING_COMPLETE)):
             MarketplaceOrder.objects.filter(external_order_key=key).update(status=status)
+        self.assertEqual(self.statuses(store), {
+            '1': 'Paid, not checked yet', '2': 'Cancelled · order total $40.83', '3': 'Refunded · order total $40.83',
+            '4': 'Not paid yet · order total $40.83', '5': 'Shipping complete'})
         ws = self.export(store)[0].active
-        self.assertEqual(sorted(r[3] for r in ws.iter_rows(min_row=2, values_only=True)), ['1', '5'])
-        ws = self.export(store, status='cancelled')[0].active    # chosen on the page: that is what comes
-        self.assertEqual([r[3] for r in ws.iter_rows(min_row=2, values_only=True)], ['2'])
+        self.assertEqual({r[3]: r[10:13] for r in ws.iter_rows(min_row=2, values_only=True)}, {
+            '1': (37.38, 0, 3.45), '5': (37.38, 0, 3.45), **{key: (0, None, None) for key in '234'}})
+        self.assertEqual(list(self.statuses(store, status='cancelled')), ['2'])    # chosen on the page: that is what comes
+
+    def test_status_says_what_happened_with_the_purchase(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row())
+        order, line = MarketplaceOrder.objects.get(), {'sku': 'ARSL-TEST1-U'}
+        noon = datetime(2026, 12, 12, 17, tzinfo=timezone.utc)
+        for line_fields, fields, want in (
+            ({}, {'purchase_status': '', 'status': 'checking'}, 'Checking'),
+            ({}, {'purchase_status': ''}, 'Ready to buy, not bought yet'),
+            ({}, {'purchase_status': '', 'status': 'blocked', 'reasons': ['Out of stock', 'Loss: earning -2.10']},
+             'Cannot be bought: Out of stock; Loss: earning -2.10'),
+            ({}, {'purchase_status': 'queued'}, 'Waiting to buy'),
+            ({}, {'purchase_status': 'purchasing'}, 'Buying now'),
+            ({}, {'purchase_status': 'failed', 'purchase_error': 'Delivery too late,\nnot bought'},
+             'Purchase failed: Delivery too late, not bought'),
+            ({'delivery_date': '2026-12-18', 'delivery_days': 6}, {'purchased_at': noon},
+             'Purchased on 12 Dec 2026 · expected delivery 18 Dec 2026 · no tracking yet'),
+            ({'delivery_date': '2026-12-24', 'delivery_days': 12}, {'purchased_at': noon, 'purchase_error': 'Check it.'},
+             'Purchased on 12 Dec 2026 · expected delivery 24 Dec 2026 (later than 8 days) · note: Check it. · no tracking yet'),
+            ({'delivery_date': '2026-12-24'}, {'purchased_manually': True, 'tracking_status': 'not_shipped'},
+             'Purchased by you · not shipped by the vendor yet'),
+        ):
+            self.bought(order, {**line, **line_fields}, **fields)
+            self.assertEqual(self.statuses(store), {'90000001': want})
+        MarketplaceOrder.objects.update(refunded_amount_cents=500)
+        self.assertEqual(self.statuses(store), {
+            '90000001': 'Purchased by you · partly refunded $5.00 · not shipped by the vendor yet'})
+
+    def test_status_of_a_closed_order_keeps_its_purchase(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row())
+        order, line = MarketplaceOrder.objects.get(), {'sku': 'ARSL-TEST1-U'}
+        MarketplaceOrder.objects.update(status=OrderStatus.CANCELLED)
+        self.bought(order, line)
+        self.assertEqual(self.statuses(store), {'90000001': 'Cancelled · order total $40.83 · Purchased'})
+        for error, want in (('Out of stock', ''), ('It may be paid already: check the vendor account.',
+                            ' · Purchase failed: It may be paid already: check the vendor account.')):
+            self.bought(order, line, purchase_status='failed', purchase_error=error)
+            self.assertEqual(self.statuses(store), {'90000001': 'Cancelled · order total $40.83' + want})
+
+    def test_status_has_the_tracking_numbers(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row())
+        order = MarketplaceOrder.objects.get()
+        self.bought(order, {'sku': 'ARSL-TEST1-U'})
+        OrderTracking.objects.create(order=order, tracking_number='OLD1', replaced_at=datetime(2026, 12, 13, tzinfo=timezone.utc))
+        OrderTracking.objects.create(order=order, tracking_number='9400TEST1', carrier='USPS')
+        self.assertEqual(self.statuses(store), {'90000001': 'Purchased · tracking 9400TEST1 (USPS)'})
+        OrderShipment.objects.create(order=order, tracking_number='WRONG1', status='failed')
+        OrderShipment.objects.create(order=order, tracking_number='9400test1', carrier='USPS', status='submitted')
+        OrderShipment.objects.create(order=order, tracking_number='1ZTEST2', carrier='UPS', status='submitted')
+        MarketplaceOrder.objects.update(status=OrderStatus.SHIPPING_COMPLETE)
+        self.assertEqual(self.statuses(store), {'90000001': (
+            'Shipping complete · Purchased · tracking 9400TEST1 (USPS), on Reverb · tracking 1ZTEST2 (UPS), on Reverb')})
+
+    def test_a_big_export_does_not_ask_the_database_per_order(self):
+        store = self.store('reverb')
+
+        def queries(count):
+            self.add(store, REVERB_HEADER, *(reverb_row(str(n)) for n in range(count)))
+            for order in MarketplaceOrder.objects.all():
+                self.bought(order, {'sku': 'ARSL-TEST1-U'})
+            with CaptureQueriesContext(connection) as seen:
+                self.export(store)
+            return len(seen)
+
+        self.assertEqual(queries(2), queries(12))
 
     def test_an_order_that_is_not_bought_has_no_purchase_cost(self):
         store = self.store('reverb')
@@ -144,6 +222,14 @@ class ProfitSheetTests(TestCase):
         self.bought(order, {**first, 'vendor_order_number': '111-1'}, second, number='111-1')   # only the first was bought
         ws = self.export(store)[0].active
         self.assertEqual([self.cells(ws, r, 'RX') for r in (2, 3)], [[5, '111-1'], [0, None]])
+        self.assertEqual([ws[f'AA{r}'].value for r in (2, 3)], [
+            'Purchased · no tracking yet', 'This item is not bought, only the others of the order'])
+        self.bought(order, {**first, 'vendor_order_number': '111-1'},
+                    {**second, 'vendor_order_number': '111-2'}, number='111-1, 111-2')
+        for number in ('1', '2'):
+            OrderTracking.objects.create(order=order, tracking_number=f'T{number}', vendor_order_number=f'111-{number}')
+        ws = self.export(store)[0].active
+        self.assertEqual([ws[f'AA{r}'].value for r in (2, 3)], ['Purchased · tracking T1', 'Purchased · tracking T2'])
 
     def test_text_from_the_marketplace_is_never_a_formula(self):
         store = self.store('etsy')
