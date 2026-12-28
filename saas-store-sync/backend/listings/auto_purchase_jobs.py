@@ -175,10 +175,10 @@ def import_fetched_file(run, filename: str, data: bytes, note: str = '') -> dict
     """Laptop uploaded the portal's orders file: import it and check every order. ``note``: what the laptop left
     out of the file and why (Etsy orders without a full address), shown with the result."""
     from .auto_purchase_check import queue_purchase_checks
-    from .order_file_import import FETCH_SHIPPED_DAYS, check_file_is_this_shop, import_order_file
+    from .order_file_import import check_file_is_this_shop, import_order_file
 
     check_file_is_this_shop(run.store, filename, data)
-    result = import_order_file(run.store, run.user, filename, data, shipped_days=FETCH_SHIPPED_DAYS)
+    result = import_order_file(run.store, run.user, filename, data, fetched=True)
     queued = queue_purchase_checks(run.store, result.get('order_ids') or [])
     if queued.get('queued'):
         result['message'] += f" Checking stock and profit for {queued['queued']} order(s)."
@@ -323,11 +323,16 @@ def start_purchase(order, user, *, force=False):
     from stores.models import AutoOrderRun
 
     from .auto_purchase_check import force_reasons
-    from .models import OrderPurchaseCheck, PurchaseCheckStatus, PurchaseStatus, PURCHASE_LOCKED
+    from .models import OrderPurchaseCheck, OrderStatus, PurchaseCheckStatus, PurchaseStatus, PURCHASE_LOCKED
+    from .order_file_import import is_waiting_for_payment
 
     store = order.store
     if order.is_history:
         raise AutoPurchaseError('This is an old order uploaded for the record; it is not bought.', 409)
+    if order.status in (OrderStatus.CANCELLED, OrderStatus.REFUNDED):
+        raise AutoPurchaseError(f'This order is {order.get_status_display().lower()}; it is not bought.', 409)
+    if is_waiting_for_payment(order):
+        raise AutoPurchaseError('The customer has not paid this order yet; it is not bought.', 409)
     if not store.is_auto_purchase:
         raise AutoPurchaseError("Choose an Auto buying vendor on the store's Auto Purchasing step first.")
     marketplace = purchase_marketplace_or_error(store)

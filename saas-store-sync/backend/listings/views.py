@@ -1913,9 +1913,15 @@ class StoreOrderPurchaseCheckView(APIView):
             )
         orders = MarketplaceOrder.objects.filter(store=store)
         if pk is not None:
+            from .order_file_import import is_waiting_for_payment
+
             orders = orders.filter(id=pk)
-            if not orders.exists():
+            order = orders.first()
+            if order is None:
                 return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if is_waiting_for_payment(order):
+                return Response({'detail': 'The customer has not paid this order yet. It is checked with the first Fetch '
+                                           'after the payment.'}, status=status.HTTP_409_CONFLICT)
         else:
             orders = orders.exclude(status__in=['cancelled', 'refunded', 'shipping_complete']).filter(is_history=False)
             selected = _selected_ids(request)

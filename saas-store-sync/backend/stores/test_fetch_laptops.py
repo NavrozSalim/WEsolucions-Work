@@ -14,7 +14,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from catalog.models import IngestToken
-from listings.auto_purchase_jobs import AutoPurchaseError, process_all, start_fetch
+from listings.auto_purchase_check import mark_checking
+from listings.auto_purchase_jobs import AutoPurchaseError, process_all, start_fetch, start_purchase
 from listings.models import MarketplaceOrder, OrderPurchaseCheck
 from listings.order_file_import import store_today
 from marketplace.models import Marketplace
@@ -215,51 +216,99 @@ class FetchLaptopTests(TestCase):
         done = ''.join(row.replace('3456789012,23/12/2026', f'{key},{day}').replace(',Open,', f',{status},')
                        for key, status in (('3456789014', 'Completed'), ('3456789015', 'Shipped'), ('3456789016', 'Canceled'),
                                            ('3456789012', 'Completed')))
+        yesterday = (store_today(etsy) - timedelta(days=1)).strftime('%d/%m/%Y')
+        done += row.replace('3456789012,23/12/2026', f'3456789017,{yesterday}').replace(',Open,', ',Canceled,')
         self.c.post(self.fetch_url(etsy))
         job = self.ask(wms)
         wms.post(job['upload_url'], {'file': SimpleUploadedFile('etsy.csv', (head + done).encode())}, format='multipart')
         wms.post(job['complete_url'], {'exit_code': 0}, format='multipart')
         self.assertEqual(
             dict(MarketplaceOrder.objects.filter(store=etsy).values_list('external_order_key', 'status')),
-            {'3456789012': 'paid', '3456789014': 'shipping_complete', '3456789015': 'shipping_complete'})
+            {'3456789012': 'paid', '3456789014': 'shipping_complete', '3456789015': 'shipping_complete',
+             '3456789017': 'cancelled'})
         address = MarketplaceOrder.objects.get(external_order_key='3456789012').customer_info_json['shippingAddress']
         self.assertEqual((address['line1'], address['city'], address['state'], address['postcode']),
                          ('12 Main St, Apt 4', 'Springfield', 'IL', '62704'))
         self.assertFalse(AutoOrderRun.objects.exclude(kind=AutoOrderRun.Kind.FETCH_ORDERS).exists())
 
-    def test_recent_shipped_orders_that_are_missing_are_added_and_never_bought_by_themselves(self):
-        def day(ago):
-            return (store_today(self.wms) - timedelta(days=ago)).strftime('%m/%d/%Y')
+    def day(self, ago):
+        return (store_today(self.wms) - timedelta(days=ago)).strftime('%m/%d/%Y')
 
+    def saved(self):
+        return dict(MarketplaceOrder.objects.filter(store=self.wms).values_list('external_order_key', 'status'))
+
+    def test_recent_missing_orders_are_added_in_any_status_and_never_bought_by_themselves(self):
+        day = self.day
         known = MarketplaceOrder.objects.create(store=self.wms, user=self.user, external_order_key='200',
                                                 environment='production', status='paid')
         wms, _, _ = self.set_up()
-        file = [('100', 'paid', 'GTR-1', day(2)), ('101', 'shipped', 'GTR-1', day(2)), ('102', 'received', 'GTR-1', day(0)),
-                ('103', 'picked_up', 'GTR-1', day(1)), ('104', 'shipped', 'GTR-1', day(3)), ('105', 'refunded', 'GTR-1', day(1)),
-                ('106', 'cancelled', 'GTR-1', day(1)), ('107', 'payment_pending', 'GTR-1', day(1)), ('108', 'shipped', '', day(1)),
-                ('109', 'shipped', 'GTR-1', ''), ('200', 'shipped', 'GTR-1', day(1))]
+        file = [
+            ('100', 'paid', 'GTR-1', day(9)), ('200', 'shipped', 'GTR-1', day(1)),
+            # Shipped: the last 2 days.
+            ('101', 'shipped', 'GTR-1', day(2)), ('102', 'received', 'GTR-1', day(0)), ('103', 'picked_up', 'GTR-1', day(1)),
+            ('104', 'shipped', 'GTR-1', day(3)),
+            # Every other status: today and yesterday.
+            ('105', 'refunded', 'GTR-1', day(1)), ('106', 'cancelled', 'GTR-1', day(0)),
+            ('107', 'payment_pending', 'GTR-1', day(1)), ('108', 'something_new', 'GTR-1', day(1)),
+            ('115', 'refunded', 'GTR-1', day(2)), ('116', 'cancelled', 'GTR-1', day(2)), ('117', 'unpaid', 'GTR-1', day(2)),
+            ('109', 'shipped', '', day(1)), ('110', 'cancelled', 'GTR-1', ''),  # no SKU; no date
+        ]
         res = self.upload(wms, *file)
         self.assertEqual(res.status_code, 200, res.data)
-        saved = dict(MarketplaceOrder.objects.filter(store=self.wms).values_list('external_order_key', 'status'))
-        self.assertEqual(saved, {'100': 'paid', '101': 'shipping_complete', '102': 'shipping_complete',
-                                 '103': 'shipping_complete', '200': 'paid'})
+        self.assertEqual(self.saved(), {
+            '100': 'paid', '200': 'paid', '101': 'shipping_complete', '102': 'shipping_complete', '103': 'shipping_complete',
+            '105': 'refunded', '106': 'cancelled', '107': 'new', '108': 'new'})
         new = MarketplaceOrder.objects.get(external_order_key='100')
         self.queue.assert_called_once_with(self.wms, [str(new.id)])  # only the open order is checked
         message = self.c.get(self.fetch_url()).data['fetch']['message']
-        self.assertIn('1 new, 0 updated. 3 order(s) of the last 2 days were already shipped on Reverb', message)
+        self.assertIn('1 new, 0 updated. 7 missing order(s) of the last days added that are not open on Reverb: 3 shipped, '
+                      '1 cancelled, 1 refunded, 2 not paid yet. They are not bought by themselves.', message)
+        self.assertIn('1 recent order(s) that are not open could not be added: 109 (Order ID or SKU is blank).', message)
         known.refresh_from_db()
         self.assertIsNone(known.line_items_json)  # an order that is here already is left as it is
 
         self.upload(wms, *file)  # the next Fetch does not add them again
-        self.assertEqual(MarketplaceOrder.objects.filter(store=self.wms).count(), 5)
-        self.assertNotIn('already shipped', self.c.get(self.fetch_url()).data['fetch']['message'])
+        self.assertEqual(len(self.saved()), 9)
+        self.assertNotIn('missing order(s)', self.c.get(self.fetch_url()).data['fetch']['message'])
 
-        # Checked by hand and ready to buy: still only its own Process button buys it.
-        order = MarketplaceOrder.objects.get(external_order_key='101')
-        OrderPurchaseCheck.objects.create(order=order, store=self.wms, status='buyable', checked_at=timezone.now())
-        for kw in ({}, {'order_ids': [str(order.id)]}, {'ordered_on': store_today(self.wms) - timedelta(days=2)}):
-            self.assertEqual(process_all(self.wms, self.user, **kw)['queued'], 0)
+        # Checked by hand and ready to buy: only the shipped order's own Process button can still buy it.
+        for key in ('101', '105', '106', '107', '108'):
+            order = MarketplaceOrder.objects.get(external_order_key=key)
+            if key != '107':
+                OrderPurchaseCheck.objects.create(order=order, store=self.wms, status='buyable', checked_at=timezone.now())
+        ids = [str(o.id) for o in MarketplaceOrder.objects.filter(external_order_key__in=['101', '105', '106', '107'])]
+        self.assertEqual(process_all(self.wms, self.user, order_ids=ids)['queued'], 0)
+        for ago in (0, 1, 2):
+            self.assertEqual(process_all(self.wms, self.user, ordered_on=store_today(self.wms) - timedelta(days=ago))['queued'], 0)
+        self.assertEqual(process_all(self.wms, self.user)['queued'], 0)
+        for key, says in (('105', 'is refunded'), ('106', 'is cancelled'), ('107', 'has not paid'), ('108', 'has not paid')):
+            with self.assertRaisesMessage(AutoPurchaseError, says):
+                start_purchase(MarketplaceOrder.objects.get(external_order_key=key), self.user)
         self.assertFalse(AutoOrderRun.objects.exclude(kind=AutoOrderRun.Kind.FETCH_ORDERS).exists())
+
+    def test_unpaid_order_is_checked_once_the_customer_has_paid(self):
+        wms, _, _ = self.set_up()
+        old = self.day(6)
+        for key in ('300', '301', '302'):  # they came in days ago, before the customer paid
+            self.upload(wms, (key, 'payment_pending', 'GTR-1', self.day(0)))
+        self.assertEqual(self.saved(), {'300': 'new', '301': 'new', '302': 'new'})
+        ids = dict(MarketplaceOrder.objects.values_list('external_order_key', 'id'))
+
+        # Recheck all, Recheck selected and an order's own Recheck leave them alone.
+        self.assertEqual(mark_checking(self.wms, list(ids.values())), [])
+        self.assertFalse(OrderPurchaseCheck.objects.exists())
+        res = self.c.post(f'/api/v1/stores/{self.wms.id}/orders/{ids["300"]}/purchase-check/')
+        self.assertEqual(res.status_code, 409, res.data)
+        self.assertIn('has not paid', res.data['detail'])
+
+        self.queue.reset_mock()
+        self.upload(wms, ('300', 'paid', 'GTR-1', old), ('301', 'cancelled', 'GTR-1', old), ('302', 'unpaid', 'GTR-1', old),
+                    ('303', 'cancelled', 'GTR-1', old))
+        self.assertEqual(self.saved(), {'300': 'paid', '301': 'cancelled', '302': 'new'})
+        self.queue.assert_called_once_with(self.wms, [str(ids['300'])])
+        self.assertEqual(mark_checking(self.wms, [ids['300']]), [str(ids['300'])])
+        self.assertIn('1 order(s) that waited for payment are closed on Reverb now',
+                      self.c.get(self.fetch_url()).data['fetch']['message'])
 
     def test_file_of_another_shop_is_refused(self):
         for key in ('50', '51', '52'):

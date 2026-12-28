@@ -747,12 +747,15 @@ def apply_laptop_readings(order, check, rows: list, why: str = '') -> None:
 def mark_checking(store, order_ids) -> list:
     """Set the orders' checks to Checking (creating them) and return the ids to check."""
     from .models import PURCHASE_LOCKED, MarketplaceOrder, OrderPurchaseCheck, PurchaseCheckStatus
+    from .order_file_import import waiting_for_payment
 
     now = timezone.now()
-    # Orders being bought or already bought keep their check as it was.
+    # Orders being bought or already bought keep their check as it was. An order the customer has not paid yet is not
+    # checked, so it can never be ready to buy.
     ids = [
         str(i) for i in MarketplaceOrder.objects.filter(store=store, id__in=list(order_ids), is_history=False)
         .exclude(purchase_check__purchase_status__in=PURCHASE_LOCKED)
+        .exclude(id__in=waiting_for_payment(store).values('id'))
         .values_list('id', flat=True)
     ]
     existing = set(
