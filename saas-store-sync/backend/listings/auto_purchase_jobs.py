@@ -175,10 +175,10 @@ def import_fetched_file(run, filename: str, data: bytes, note: str = '') -> dict
     """Laptop uploaded the portal's orders file: import it and check every order. ``note``: what the laptop left
     out of the file and why (Etsy orders without a full address), shown with the result."""
     from .auto_purchase_check import queue_purchase_checks
-    from .order_file_import import check_file_is_this_shop, import_order_file
+    from .order_file_import import FETCH_SHIPPED_DAYS, check_file_is_this_shop, import_order_file
 
     check_file_is_this_shop(run.store, filename, data)
-    result = import_order_file(run.store, run.user, filename, data)
+    result = import_order_file(run.store, run.user, filename, data, shipped_days=FETCH_SHIPPED_DAYS)
     queued = queue_purchase_checks(run.store, result.get('order_ids') or [])
     if queued.get('queued'):
         result['message'] += f" Checking stock and profit for {queued['queued']} order(s)."

@@ -119,6 +119,10 @@ Other folders next to them, so nobody is confused:
   Download setup (`stores/fetch_laptops.py`, Order bot README "One-click fetch laptops"). These laptops update
   themselves from the Order bot's `main` through the app, so a push there reaches them without `git pull`, in about
   2 minutes and only between orders. The order's first line in the bot window says which bot version it ran with.
+  Fetch takes every open order (Reverb "paid", Etsy "Open") of any date, plus the orders placed in the last 2 days that
+  are already marked shipped there and are not in the app: those come in as Shipping complete and are never bought by
+  Process all, Process selected or scheduled ordering (`FETCH_SHIPPED_DAYS` in `listings/order_file_import.py`; on Etsy
+  the extension reads them from the Completed tab).
 - US buying laptop: one laptop buys for all US stores, set up with Orders, Buying laptop, Download setup
   (`stores/buying_laptop.py`, Order bot README "One-click buying laptop"). It also updates itself from the Order bot's
   `main`. The AU laptop is still set up by hand.

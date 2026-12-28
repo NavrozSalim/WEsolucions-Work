@@ -15,7 +15,7 @@ import html
 import io
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 DETECT = {
@@ -56,6 +56,10 @@ REVERB_FEE_COLUMNS = (
 # Open lines: Reverb "paid" (waiting to ship), Etsy "Open". Other statuses are skipped.
 REVERB_OPEN_STATUS = 'paid'
 ETSY_OPEN_STATUS = 'open'
+# Fetch also adds orders of the last days that the shop already marked shipped and that are not here yet. They come in as
+# Shipping complete, so they are not checked and Process all, Process selected and scheduled ordering never buy them.
+SHIPPED_STATUSES = {'reverb': {'shipped', 'picked up', 'received'}, 'etsy': {'shipped', 'completed'}}
+FETCH_SHIPPED_DAYS = 2
 US_COUNTRY_NAMES = {'united states', 'united states of america', 'usa', 'us'}
 # Order history files: optional columns with what was done for the order (first name found is used).
 # BigW exports already carry Tracking Code / Courier.
@@ -118,6 +122,7 @@ class ParsedFile:
     orders: list
     line_count: int
     skipped: list  # (row number, reason)
+    shipped: list = field(default_factory=list)  # recent orders the shop already marked shipped (``shipped_since``)
 
 
 # --------------------------------------------------------------------------- cells
@@ -223,8 +228,20 @@ def detect_format(headers) -> str | None:
     return None
 
 
-def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False) -> ParsedFile:
-    """``all_statuses``: keep BigW rows in every status (old orders uploaded for the record)."""
+def _is_recent_shipped(fmt: str, g, since: date | None) -> bool:
+    """A Reverb / Etsy row of an order that is marked shipped and was placed on ``since`` or later."""
+    if since is None or fmt not in SHIPPED_STATUSES:
+        return False
+    status = g('Order Status' if fmt == 'reverb' else 'Status').casefold().replace('_', ' ')
+    day = _day(g('Date'), month_first=True) if fmt == 'reverb' else _day(g('Order Date'))
+    return status in SHIPPED_STATUSES[fmt] and bool(day) and day >= since.isoformat()
+
+
+def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False,
+                     shipped_since: date | None = None) -> ParsedFile:
+    """``all_statuses``: keep BigW rows in every status (old orders uploaded for the record).
+    ``shipped_since``: also return the Reverb / Etsy orders placed since that day that are marked shipped, apart from the
+    open ones (``ParsedFile.shipped``)."""
     if len(data) > MAX_FILE_BYTES:
         raise OrderFileError('The file is larger than 10 MB.')
     headers, rows = _read_rows(filename, data)
@@ -247,6 +264,8 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False) 
     history_cols = _history_columns(index) if all_statuses else {}
 
     orders: dict[str, ParsedOrder] = {}
+    shipped: dict[str, ParsedOrder] = {}
+    unreadable: set[str] = set()
     skipped: list = []
     line_count = 0
     for offset, row in enumerate(rows):
@@ -256,6 +275,16 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False) 
             i = index.get(col.casefold())
             return _row[i].strip() if i is not None and i < len(_row) else ''
 
+        if _is_recent_shipped(fmt, g, shipped_since):
+            read = _reverb_row if fmt == 'reverb' else _etsy_row
+            try:
+                order_id, base, line = read(g, rownum, skipped, all_statuses=True)
+            except OrderFileError as exc:  # only for the record: it must not stop the open orders
+                skipped.append((rownum, str(exc)))
+                unreadable.add(g('Order ID'))
+                continue
+            _add_line(shipped, fmt, order_id, base, line)
+            continue
         if fmt == 'kogan':
             parsed = _kogan_row(g, rownum, skipped)
         elif fmt == 'reverb':
@@ -266,19 +295,28 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False) 
             parsed = _bigw_row(g, rownum, skipped, all_statuses=all_statuses)
         if parsed is None:
             continue
-        order_id, base, line = parsed
-        order = orders.get(order_id)
-        if order is None:
-            order = orders[order_id] = ParsedOrder(order_id=order_id, currency=FORMAT_CURRENCY[fmt], **base)
-        elif fmt in ('reverb', 'etsy'):
-            # Order-level shipping (and Reverb's fees) repeat on every row of the order: count them once.
-            line['shipping'] = None
-            if fmt == 'reverb':
-                line['commission'] = None
-        order.lines.append(line)
+        order = _add_line(orders, fmt, *parsed)
         line_count += 1
         _add_history_values(order, g, history_cols)
-    return ParsedFile(file_format=fmt, orders=list(orders.values()), line_count=line_count, skipped=skipped)
+    return ParsedFile(
+        file_format=fmt, orders=list(orders.values()), line_count=line_count, skipped=skipped,
+        # An order goes in whole or not at all, and an order that still has an open line is an open order.
+        shipped=[o for key, o in shipped.items() if key not in unreadable and key not in orders],
+    )
+
+
+def _add_line(orders: dict, fmt: str, order_id: str, base: dict, line: dict) -> ParsedOrder:
+    """Add one file row to its order (a new one for the order's first row)."""
+    order = orders.get(order_id)
+    if order is None:
+        order = orders[order_id] = ParsedOrder(order_id=order_id, currency=FORMAT_CURRENCY[fmt], **base)
+    elif fmt in ('reverb', 'etsy'):
+        # Order-level shipping (and Reverb's fees) repeat on every row of the order: count them once.
+        line['shipping'] = None
+        if fmt == 'reverb':
+            line['commission'] = None
+    order.lines.append(line)
+    return order
 
 
 def _history_columns(index: dict) -> dict:
@@ -684,8 +722,18 @@ def _save_history_done(row, order: ParsedOrder, user) -> tuple[bool, int]:
     return saved_number, added
 
 
+def _order_fields(order: ParsedOrder, fmt: str, filename: str) -> dict:
+    return {
+        'invoice_number': order.order_id,
+        'customer_info_json': order.customer,
+        'line_items_json': _line_items(order),
+        'total_amount_cents': _cents(order.total),
+        'raw_response_json': _raw_order(order, fmt, filename),
+    }
+
+
 def import_order_file(store, user, filename: str, data: bytes, *, history: bool = False,
-                      today_only: bool = False) -> dict:
+                      today_only: bool = False, shipped_days: int = 0) -> dict:
     """Parse the file and upsert one MarketplaceOrder per order ID. Returns counts for the UI.
 
     ``history`` (Upload order history): already complete orders kept for the record. New rows are
@@ -695,6 +743,10 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     ``today_only`` (Upload today's orders): the user uploads the whole marketplace file; only orders
     dated today in the store's time are added. Orders already on the store are left as they are.
 
+    ``shipped_days`` (Fetch of a Reverb / Etsy store): orders placed in the last days that are already marked shipped on
+    the marketplace and are not on the store are added as Shipping complete. They are not in ``order_ids``, so they are
+    not checked; a person can still Recheck and Process one.
+
     Nothing is deleted.
     """
     from django.db import transaction
@@ -703,7 +755,10 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
 
     if history and today_only:
         raise OrderFileError("Choose either order history or today's orders, not both.")
-    parsed = parse_order_file(filename, data, all_statuses=history)
+    parsed = parse_order_file(
+        filename, data, all_statuses=history,
+        shipped_since=store_today(store) - timedelta(days=shipped_days) if shipped_days else None,
+    )
     check_file_fits_store(parsed.file_format, store)
 
     in_file = len(parsed.orders)
@@ -715,7 +770,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         orders = [o for o in parsed.orders if o.ordered_at == today.isoformat()]
         undated = sum(1 for o in parsed.orders if not o.ordered_at)
 
-    created = updated = already = numbers_saved = trackings_added = 0
+    created = updated = already = numbers_saved = trackings_added = shipped_added = 0
     order_ids: list[str] = []
     with transaction.atomic():
         existing = {
@@ -731,13 +786,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
             if row is not None and today_only:
                 already += 1
                 continue
-            fields = {
-                'invoice_number': order.order_id,
-                'customer_info_json': order.customer,
-                'line_items_json': _line_items(order),
-                'total_amount_cents': _cents(order.total),
-                'raw_response_json': _raw_order(order, parsed.file_format, filename),
-            }
+            fields = _order_fields(order, parsed.file_format, filename)
             if row is None:
                 row = MarketplaceOrder.objects.create(
                     store=store,
@@ -761,6 +810,21 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
                 numbers_saved += int(saved)
                 trackings_added += added
             order_ids.append(str(row.id))
+        here = set(
+            MarketplaceOrder.objects.filter(
+                store=store, environment=Environment.PRODUCTION,
+                external_order_key__in=[o.order_id for o in parsed.shipped],
+            ).values_list('external_order_key', flat=True)
+        ) if parsed.shipped else set()
+        for order in parsed.shipped:
+            if order.order_id in here:
+                continue
+            MarketplaceOrder.objects.create(
+                store=store, user=user, external_order_key=order.order_id, environment=Environment.PRODUCTION,
+                status=OrderStatus.SHIPPING_COMPLETE, shipping_status='shipped',
+                **_order_fields(order, parsed.file_format, filename),
+            )
+            shipped_added += 1
 
     label = FORMAT_LABEL[parsed.file_format]
     if today_only:
@@ -776,6 +840,9 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
             f'{label} orders file: {len(parsed.orders)} order(s), {parsed.line_count} line(s). '
             f'{created} new, {updated} updated.'
         )
+    if shipped_added:
+        msg += (f' {shipped_added} order(s) of the last {shipped_days} days were already shipped on {label} and not here '
+                'yet: added as Shipping complete, nothing is bought for them.')
     if parsed.skipped:
         msg += f' {len(parsed.skipped)} row(s) skipped (not open orders).'
     if parsed.file_format == 'etsy' and orders:
@@ -791,6 +858,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         'created': created,
         'updated': updated,
         'already': already,
+        'shipped_added': shipped_added,
         'other_days': in_file - len(orders) if today_only else 0,
         'today': today.isoformat() if today else None,
         'vendor_numbers_saved': numbers_saved,
