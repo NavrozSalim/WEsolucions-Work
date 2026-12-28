@@ -24,6 +24,7 @@ from . import (
     export_xlsx,
     listing_service,
     marketplace_lookup,
+    order_profit_sheet,
     order_service,
     photo_upload,
     shipping_service,
@@ -2012,6 +2013,8 @@ class StoreOrdersExportView(APIView):
     """Download store orders as an Excel (.xlsx) file.
 
     Optional ``?status=paid`` (or any local OrderStatus value) filters rows.
+    Reverb and Etsy stores get the monthly sales and purchase sheet (``order_profit_sheet``). Without a status
+    filter it leaves out cancelled, refunded and not yet paid orders.
     """
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
@@ -2019,6 +2022,7 @@ class StoreOrdersExportView(APIView):
         store = _get_store(request, store_pk)
         qs = (
             MarketplaceOrder.objects.filter(store=store)
+            .select_related('purchase_check')
             .prefetch_related('shipments', 'vendor_pos')
             .order_by('-created_at')
         )
@@ -2027,10 +2031,14 @@ class StoreOrdersExportView(APIView):
             qs = qs.filter(status=status_filter)
         orders = list(qs)
 
-        content = export_xlsx.build_orders_xlsx(orders, store)
-        safe_name = ''.join(c if c.isalnum() or c in '-_' else '_' for c in (store.name or 'store'))[:40]
-        suffix = f'_{status_filter}' if status_filter and status_filter not in ('all', '*') else ''
-        filename = f'orders_{safe_name}{suffix}.xlsx'
+        filtered = bool(status_filter) and status_filter not in ('all', '*')
+        if order_profit_sheet.marketplace_code(store) in order_profit_sheet.MARKETPLACES:
+            content, filename = order_profit_sheet.build_profit_sheet(
+                [o for o in orders if filtered or order_profit_sheet.is_sale(o)], store)
+        else:
+            content = export_xlsx.build_orders_xlsx(orders, store)
+            safe_name = ''.join(c if c.isalnum() or c in '-_' else '_' for c in (store.name or 'store'))[:40]
+            filename = f"orders_{safe_name}{f'_{status_filter}' if filtered else ''}.xlsx"
         response = HttpResponse(
             content,
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

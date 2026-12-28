@@ -1,0 +1,171 @@
+"""Export Excel of Reverb and Etsy stores: the monthly sales and purchase sheet. The customers are made up."""
+import io
+from datetime import datetime
+
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from openpyxl import load_workbook
+from rest_framework.test import APIClient
+
+from listings.models import MarketplaceOrder, OrderPurchaseCheck, OrderStatus
+from listings.order_file_import import import_order_file
+from listings.test_us_order_files import ETSY_HEADER, REVERB_HEADER, csv_bytes, etsy_row, reverb_row
+from marketplace.models import Marketplace
+from stores.models import Store
+
+HEADERS = ['S.no', 'Date', 'Portal', 'Order', 'Sales Order', 'Customer', 'Payment Method', 'Sell TID', 'Product', 'Qty',
+           'Sale Price per unit', 'Total Shipping', 'Total Sales Tax', 'Total sale', 'Store Fee', 'PayPal / Stripe Fee',
+           'Earning', 'Purchase Price', 'Shipping Purchased', 'Purchase Tax', 'Total purchase', 'Profit',
+           'Payment Method', 'Purchase TID', 'Purchase Store', 'Item #']
+
+
+@override_settings(DEBUG=True, ENCRYPTION_KEY=Fernet.generate_key().decode())
+class ProfitSheetTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='ps', email='ps@example.com', password='pass12345')
+        self.c = APIClient()
+        self.c.force_authenticate(self.user)
+
+    def store(self, code, name='Alpha6'):
+        mp = Marketplace.objects.get_or_create(code=code, defaults={'name': code.title()})[0]
+        return Store.objects.create(user=self.user, name=name, region='USA', api_token='t', marketplace=mp,
+                                    auto_buy_vendor='amazon')
+
+    def add(self, store, header, *rows):
+        import_order_file(store, self.user, 'orders.csv', csv_bytes(header, *rows))
+
+    def export(self, store, **params):
+        res = self.c.get(f'/api/v1/stores/{store.id}/orders/export/', params)
+        self.assertEqual(res.status_code, 200)
+        return load_workbook(io.BytesIO(res.content)), res['Content-Disposition']
+
+    def bought(self, order, *lines, number='111-1111111-1111111', **fields):
+        OrderPurchaseCheck.objects.filter(order=order).delete()
+        return OrderPurchaseCheck.objects.create(
+            order=order, store=order.store, status='buyable', vendor_order_number=number,
+            lines_json=[{'vendor_code': 'amazon', 'vendor_id': 'B0TEST0001', **ln} for ln in lines],
+            **{'purchase_status': 'purchased', **fields})
+
+    def cells(self, ws, row, letters):
+        return [ws[f'{letter}{row}'].value for letter in letters]
+
+    def test_a_bought_reverb_order_fills_the_owners_columns(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row(qty='2', subtotal='40.00'))
+        self.bought(MarketplaceOrder.objects.get(), {
+            'sku': 'ARSL-TEST1-U', 'vendor_price_cents': 900, 'delivery_fee_cents': 299, 'checkout_total_cents': 2243,
+            'paid_with': 'Card-1234'})
+        wb, disposition = self.export(store)
+        self.assertIn('filename="Alpha6 December 2026.xlsx"', disposition)
+        self.assertEqual(wb.sheetnames, ['December 2026'])
+        ws = wb.active
+        self.assertEqual([c.value for c in ws[1]], HEADERS)
+        self.assertEqual(self.cells(ws, 2, 'ABCDEFGH'), [
+            1, datetime(2026, 12, 11), 'Reverb', '90000001', 'S01', 'Test School', 'Bank', '=D2'])
+        self.assertEqual(self.cells(ws, 2, 'IJKLM'), ['XLR Cables 3ft, 6 Pack', 2, 20, 0, 3.45])
+        self.assertEqual(self.cells(ws, 2, 'NOPQ'), ['=J2*K2+M2+L2', '=+N2*0.1', None, '=+N2-O2'])
+        # 2 x 9.00 + 2.99 delivery + 1.44 tax = the 22.43 paid at checkout
+        self.assertEqual(self.cells(ws, 2, 'RSTUV'), [9, 2.99, 1.44, '=J2*R2+S2+T2', '=Q2-U2'])
+        self.assertEqual(self.cells(ws, 2, 'WXYZ'), ['Card-1234', '111-1111111-1111111', 'Amazon', 'B0TEST0001'])
+        self.assertEqual((ws['A1'].fill.fgColor.rgb, ws['A1'].font.color.rgb, ws['A1'].font.b), ('FF7030A0', 'FFFFFFFF', True))
+        self.assertEqual((ws['I2'].border.left.style, ws['I2'].alignment.horizontal), ('thin', 'center'))
+        self.assertIn('"$"', ws['K2'].number_format)
+        self.assertEqual(round(ws.column_dimensions['I'].width, 1), 62.4)
+
+    def test_etsy_tax_and_shipping_are_counted_once_per_order(self):
+        store = self.store('etsy')
+        self.add(store, ETSY_HEADER, etsy_row(), etsy_row(order_id='5000000002', shipping='4.99').replace('12.94', '30.40'),
+                 etsy_row(order_id='5000000002', sku='SSL-TEST2-NEW', shipping='4.99').replace('12.94', '30.40'))
+        ws = self.export(store)[0].active
+        self.assertEqual(self.cells(ws, 2, 'ACDFJKLM'), [1, 'Etsy', '5000000001', 'Pat Example', 1, 11.98, 0, 0.96])
+        self.assertEqual(self.cells(ws, 3, 'DEKLM'), ['5000000002', 'S02', 11.98, 4.99, 1.45])
+        self.assertEqual(self.cells(ws, 4, 'DEKLM'), ['5000000002', 'S03', 11.98, None, None])
+
+    def test_months_are_separate_sheets_oldest_order_first(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row('1', day='2026-12-20'), reverb_row('2', day='2026-11-30'),
+                 reverb_row('3', day='2026-12-02'))
+        wb, disposition = self.export(store)
+        self.assertEqual(wb.sheetnames, ['December 2026', 'November 2026'])
+        self.assertEqual([[r[3], r[4]] for r in wb['December 2026'].iter_rows(min_row=2, values_only=True)],
+                         [['3', 'S01'], ['1', 'S02']])
+        self.assertEqual(wb['November 2026']['E2'].value, 'S01')
+        self.assertIn('Alpha6 November 2026 to December 2026.xlsx', disposition)
+
+    def test_cancelled_refunded_and_unpaid_orders_are_no_sales(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, *(reverb_row(str(n)) for n in range(1, 6)))
+        for key, status in (('2', OrderStatus.CANCELLED), ('3', OrderStatus.REFUNDED), ('4', OrderStatus.NEW),
+                            ('5', OrderStatus.SHIPPING_COMPLETE)):
+            MarketplaceOrder.objects.filter(external_order_key=key).update(status=status)
+        ws = self.export(store)[0].active
+        self.assertEqual(sorted(r[3] for r in ws.iter_rows(min_row=2, values_only=True)), ['1', '5'])
+        ws = self.export(store, status='cancelled')[0].active    # chosen on the page: that is what comes
+        self.assertEqual([r[3] for r in ws.iter_rows(min_row=2, values_only=True)], ['2'])
+
+    def test_an_order_that_is_not_bought_has_no_purchase_cost(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row())
+        order = MarketplaceOrder.objects.get()
+        self.bought(order, {'sku': 'ARSL-TEST1-U', 'vendor_price_cents': 900, 'checkout_total_cents': 5000},
+                    purchase_status='failed', number='')
+        ws = self.export(store)[0].active
+        self.assertEqual(self.cells(ws, 2, 'RSTWXYZ'), [0, None, 0, None, None, 'Amazon', 'B0TEST0001'])
+        OrderPurchaseCheck.objects.all().delete()                # never checked
+        ws = self.export(store)[0].active
+        self.assertEqual(self.cells(ws, 2, 'RSTWXYZ'), [0, None, 0, None, None, None, None])
+
+    def test_purchase_cost_always_adds_up_to_what_was_paid(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row(qty='2'))
+        order, line = MarketplaceOrder.objects.get(), {'sku': 'ARSL-TEST1-U', 'vendor_price_cents': 900}
+        for extra, fields, want in (
+            ({'checkout_total_cents': 1500}, {}, [7.5, None, 0]),                              # a coupon at checkout
+            ({'checkout_total_cents': 1999, 'vendor_price_cents': None}, {}, [9.995, None, 0]),  # no price from the check
+            ({'shipping_cents': 0}, {}, [9, 0, 0]),                                            # no checkout total
+            ({'checkout_total_cents': 9999}, {'purchased_manually': True}, [9, None, 0]),      # that try was not the buy
+        ):
+            self.bought(order, {**line, **extra}, number='UNREAD', **fields)
+            ws = self.export(store)[0].active
+            self.assertEqual(self.cells(ws, 2, 'RSTX'), [*want, None], extra)
+
+    def test_items_of_one_order_have_their_own_purchase(self):
+        store = self.store('etsy')
+        self.add(store, ETSY_HEADER, etsy_row(), etsy_row(sku='SSL-TEST2-NEW'))
+        order = MarketplaceOrder.objects.get()
+        first = {'sku': 'SSL-TEST1-NEW', 'vendor_price_cents': 500, 'checkout_total_cents': 540}
+        second = {'sku': 'SSL-TEST2-NEW', 'vendor_price_cents': 700, 'vendor_code': 'ebay', 'vendor_id': '123456789012'}
+        self.bought(order, {**first, 'vendor_order_number': '111-1'},
+                    {**second, 'vendor_order_number': '111-2', 'checkout_total_cents': 750}, number='111-1, 111-2')
+        ws = self.export(store)[0].active
+        self.assertEqual([self.cells(ws, r, 'RTXYZ') for r in (2, 3)], [
+            [5, 0.4, '111-1', 'Amazon', 'B0TEST0001'], [7, 0.5, '111-2', 'eBay', '123456789012']])
+        self.bought(order, {**first, 'vendor_order_number': '111-1'}, second, number='111-1')   # only the first was bought
+        ws = self.export(store)[0].active
+        self.assertEqual([self.cells(ws, r, 'RX') for r in (2, 3)], [[5, '111-1'], [0, None]])
+
+    def test_text_from_the_marketplace_is_never_a_formula(self):
+        store = self.store('etsy')
+        self.add(store, ETSY_HEADER, etsy_row(title='"=HYPERLINK(1)"'))
+        MarketplaceOrder.objects.update(edits_json={'name': {'value': '=1+1', 'was': 'Pat Example'}})
+        ws = self.export(store)[0].active
+        self.assertEqual([(ws[c].value, ws[c].data_type) for c in ('F2', 'I2', 'H2')],
+                         [('=1+1', 's'), ('=HYPERLINK(1)', 's'), ('=D2', 'f')])
+
+    def test_reverb_api_order_has_the_price_per_piece(self):
+        store = self.store('reverb')
+        MarketplaceOrder.objects.create(
+            user=self.user, store=store, external_order_key='77', invoice_number='77', status=OrderStatus.PAID,
+            line_items_json=[{'title': 'Capo', 'sku': 'C-1', 'quantity': 2, 'priceCents': 4000}],
+            raw_response_json={'createdAt': '2026-11-05T22:00:00-06:00', 'shippingCents': 500, 'taxCents': 320,
+                               '_reverb': {'amount_product_subtotal': {'amount': '40.00', 'amount_cents': 4000}}})
+        ws = self.export(store)[0].active
+        self.assertEqual(self.cells(ws, 2, 'BJKLM'), [datetime(2026, 11, 5), 2, 20, 5, 3.2])
+
+    def test_no_orders_and_other_marketplaces(self):
+        wb, disposition = self.export(self.store('etsy', 'New Shop'))
+        self.assertEqual([c.value for c in wb.active[1]], HEADERS)
+        self.assertIn('New Shop Orders.xlsx', disposition)
+        wb, disposition = self.export(self.store('kogan', 'AU Shop'))
+        self.assertEqual((wb.active['A1'].value, 'orders_AU_Shop.xlsx' in disposition), ('Invoice', True))

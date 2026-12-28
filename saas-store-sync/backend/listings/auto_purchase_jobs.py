@@ -977,6 +977,8 @@ def _apply_delivery(check, by_sku) -> list:
             ln['delivery_text'] = str(r['delivery_text']).strip()[:200]
         if total is not None:
             ln['checkout_total_cents'] = total
+        if r.get('status') == 'purchased' and str(r.get('paid_with') or '').strip():
+            ln['paid_with'] = str(r['paid_with']).strip()[:40]   # "Card-1234": for the Excel export
         if r.get('status') == 'loss_after_delivery' and total is not None:
             spend = int(ln.get('cost_cents') or 0) + int(ln.get('shipping_cents') or 0)
             ln['checkout_extra_cents'] = total - spend

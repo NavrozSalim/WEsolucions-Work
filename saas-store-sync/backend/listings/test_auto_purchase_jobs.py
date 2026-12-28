@@ -39,7 +39,8 @@ def xlsx_rows(content: bytes):
 def result_xlsx(rows):
     cols = ['order_id', 'sku', 'buy_qty', 'vendor', 'vendor_url', 'stock_seen', 'status',
             'vendor_order_number', 'error', 'screenshot']
-    cols += [k for k in ('delivery_date', 'delivery_days', 'delivery_fee', 'delivery_text', 'checkout_total')
+    cols += [k for k in ('delivery_date', 'delivery_days', 'delivery_fee', 'delivery_text', 'checkout_total',
+                          'paid_with')
              if any(k in r for r in rows)]
     wb = openpyxl.Workbook()
     wb.active.append(cols)
@@ -359,7 +360,7 @@ class AutoPurchaseJobTests(TestCase):
         self.complete(self.claim(), 0, done=[
             {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-1-New', 'status': 'purchased', 'vendor_order_number': '249-1',
              'delivery_date': '2026-11-26', 'delivery_days': 7, 'delivery_fee': 0, 'delivery_text': 'Thursday 26 Nov FREE',
-             'checkout_total': 30.0},
+             'checkout_total': 30.0, 'paid_with': 'Card-1234'},
             {'order_id': 'TJPQ6RDG', 'sku': 'TFS-KAZ-2-New', 'status': 'purchased', 'vendor_order_number': '249-1',
              'delivery_date': '2026-12-03', 'delivery_days': 14, 'delivery_fee': 0, 'delivery_text': 'Thursday 3 Dec FREE',
              'checkout_total': 16.0},
@@ -367,6 +368,7 @@ class AutoPurchaseJobTests(TestCase):
         c = self.check(order)
         self.assertEqual(c.purchase_status, 'purchased')
         self.assertEqual(c.lines_json[1]['delivery_date'], '2026-12-03')
+        self.assertEqual([ln.get('paid_with') for ln in c.lines_json], ['Card-1234', None])   # older bots send none
         listed = {o['invoice_number']: o for o in self.c.get(self.url()).data['orders']}
         delivery = listed['TJPQ6RDG']['purchase_check']['delivery']
         self.assertEqual((delivery['date'], delivery['days'], delivery['late'], delivery['fee_cents']),

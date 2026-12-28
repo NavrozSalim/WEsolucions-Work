@@ -35,7 +35,8 @@ per server, nginx serves `frontend/dist`.
 ### Inside `saas-store-sync/`
 - `backend/` Django, settings `core.settings`. Apps:
   - `listings` (biggest): StoreListing, MarketplaceOrder, OrderPurchaseCheck (Auto Purchasing), OrderTracking,
-    support tickets, Orders Sheet (`order_sheet.py`), per-marketplace subpackages (bunnings, etsy, lasoo, mydeal,
+    support tickets, Orders Sheet (`order_sheet.py`), Export Excel (`export_xlsx.py`; Reverb and Etsy stores get the
+    owner's monthly sales and purchase sheet, `order_profit_sheet.py`), per-marketplace subpackages (bunnings, etsy, lasoo, mydeal,
     reverb, shopify, temu). `auto_purchase_jobs.py` queues jobs for the Order bot.
   - `catalog`: ProductMapping (store to vendor URL), uploads, scrape state and watchdog, marketplace push,
     Temporary OFS (hold chosen SKUs at stock 0), Auto Bot views, `celery_routing.py`.
