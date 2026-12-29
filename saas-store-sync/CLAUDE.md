@@ -137,8 +137,10 @@ Other folders next to them, so nobody is confused:
   SoftEther IP. Set up with Orders, Buying laptops, Add laptop (`stores/buying_laptop.py`, Order bot README "One-click
   buying laptop"). The stores are `IngestToken.stores`; the first laptop has an empty list and buys for every US store no
   other laptop was given. They also update themselves from the Order bot's `main`. The AU laptop is still set up by hand.
-  Setup asks for each purchase account where it is signed in: a profile of the normal Chrome or Edge (through Microsoft's
-  Playwright Extension and its key, `core/normal_browser.py`), or the bot's own Chrome, signed in once.
+  Setup asks for each store where its purchase account is signed in: a profile of the normal Chrome or Edge (through
+  Microsoft's Playwright Extension and its key, `core/normal_browser.py`), the bot's own Chrome, signed in once, or
+  nowhere yet (nothing is bought). Stores with the same profile have one login; when a login has no account of its own in
+  the app, setup has the app make it (`give_accounts` in `stores/buying_laptop.py`), so nobody makes accounts first.
 - US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for
   that store and says so (`purchase_account_for` in `listings/auto_purchase_jobs.py`). AU still takes the first one. This
   and "is the laptop of the store online" run in the order check too, so a change there needs Main **and** 144.

@@ -25,6 +25,7 @@ BUY_SCOPE = 'order-buy'
 REGION = 'USA'
 LABEL_ENDING = ' buying laptop'
 FIRST_NAME = 'US'
+SHOP_NAMES = {'amazon': 'Amazon', 'ebay': 'eBay'}     # in the name of a purchase account the setup makes
 # The jobs of an order. Tracking and Fetch jobs have their own rules.
 ORDER_KINDS = (AutoOrderRun.Kind.RUN, AutoOrderRun.Kind.PURCHASE, AutoOrderRun.Kind.LOOKUP_ORDER,
                AutoOrderRun.Kind.READ_PRODUCT)
@@ -105,8 +106,17 @@ def purchase_accounts(stores) -> tuple[list[dict], list[dict]]:
     return list(accounts.values()), missing
 
 
+def _us_vendors(store) -> list[str]:
+    from .auto_buy import auto_buy_vendor_codes
+
+    return [v for v in auto_buy_vendor_codes(store) if v in Store.AUTO_BUY_VENDORS_BY_REGION[REGION]]
+
+
 def setup_info(token) -> dict:
-    """What the setup of this laptop asks for. ``also_on``: the other laptop that buys with the same account."""
+    """What the setup of this laptop asks for. ``also_on``: the other laptop that buys with the same account.
+    ``needs``: every store with every shop it buys from, and the account it has for it now ('' for none)."""
+    from listings.auto_purchase_jobs import purchase_account_for
+
     others = {}
     for t in tokens(token.created_by_id):
         if t.pk != token.pk:
@@ -114,8 +124,73 @@ def setup_info(token) -> dict:
                 others.setdefault((account['vendor'], account['name']), laptop_name(t))
     stores = stores_of(token)
     accounts, _ = purchase_accounts(stores)
-    return {'name': laptop_name(token), 'stores': [s.name for s in stores],
+    needs = []
+    for store in stores:
+        for vendor in _us_vendors(store):
+            account = purchase_account_for(store, vendor)
+            needs.append({'store': store.name, 'vendor': vendor, 'account': account.name if account else ''})
+    return {'name': laptop_name(token), 'stores': [s.name for s in stores], 'needs': needs,
             'accounts': [{**a, 'also_on': others.get((a['vendor'], a['name']), '')} for a in accounts]}
+
+
+def give_accounts(token, logins) -> None:
+    """The setup of this laptop says which of its stores buy with one login: [{'vendor', 'stores': [names]}].
+
+    Each login gets a purchase account that no other store uses: the one its stores have when only they have it, else a
+    new one named after the first store ('AMH Amazon'). A store that had no account chosen because there was only one
+    keeps that one: with a second account in the app nothing would be bought for it any more.
+    """
+    from listings.auto_purchase_jobs import purchase_account_for
+
+    from .auto_buy import auto_buy_entries, set_auto_buy_entries
+    from .models import PurchaseAccount
+
+    owner = token.created_by_id
+    mine = {norm_name(s.name): s for s in stores_of(token)}
+    groups, seen = [], set()
+    for login in logins if isinstance(logins, list) else []:
+        vendor = login.get('vendor') if isinstance(login, dict) else None
+        names = login.get('stores') if isinstance(login, dict) else None
+        stores = [mine.get(norm_name(str(n))) for n in names] if isinstance(names, list) else []
+        if not stores or any(s is None or vendor not in _us_vendors(s) or (s.pk, vendor) in seen for s in stores):
+            raise LaptopError('The stores of this laptop have changed in the app. Start the setup again.')
+        seen |= {(s.pk, vendor) for s in stores}
+        groups.append((vendor, stores))
+
+    everyone = list(Store.objects.filter(user_id=owner, region=REGION).select_related('user').order_by('name'))
+    now = {(s.pk, v): purchase_account_for(s, v) for s in everyone for v in _us_vendors(s)}
+    new, taken, made = {}, set(), set()
+    with transaction.atomic():
+        for vendor, stores in groups:
+            ids = {s.pk for s in stores}
+
+            def only_theirs(account, moving=frozenset()):   # moving: stores that get another account below
+                return account.pk not in taken and all(
+                    pk in ids or (pk, v) in moving for (pk, v), a in now.items() if a and a.pk == account.pk)
+            account = next((a for a in (now[s.pk, vendor] for s in stores) if a and only_theirs(a)), None)
+            if account is None:
+                wanted = f"{re.sub(r'-ETSY$', '', stores[0].name, flags=re.IGNORECASE)} {SHOP_NAMES[vendor]}"[:90]
+                name, n = wanted, 1
+                while True:
+                    found = PurchaseAccount.objects.filter(user_id=owner, name__iexact=name).first()
+                    if found is None:
+                        account = PurchaseAccount.objects.create(user_id=owner, vendor=vendor, region=REGION, name=name,
+                                                                 chrome_profile=name)
+                        made.add(vendor)
+                    elif found.vendor == vendor and found.region == REGION and only_theirs(found, seen):
+                        account = found
+                    if account is not None:
+                        break
+                    n += 1
+                    name = f'{wanted} {n}'
+            taken.add(account.pk)
+            for s in stores:
+                new[s.pk, vendor] = account
+        for s in everyone:
+            entries = auto_buy_entries(s)
+            chosen = [(v, new.get((s.pk, v)) or a or (now.get((s.pk, v)) if v in made else None)) for v, a in entries]
+            if [a and a.pk for _, a in chosen] != [a and a.pk for _, a in entries]:
+                set_auto_buy_entries(s, chosen)
 
 
 def tokens(owner_id=None) -> list:

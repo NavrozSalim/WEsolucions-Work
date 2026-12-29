@@ -11,6 +11,8 @@ Token scope: "order-bot". A token with an owner only sees that owner's runs.
   GET  /api/v1/ingest/order-bot/package/version/             newest bot version (one-click laptops)
   GET  /api/v1/ingest/order-bot/package/                     the bot's files as a zip
   GET  /api/v1/ingest/order-bot/buy-setup/                   the name, stores and purchase accounts of a buying laptop
+  POST /api/v1/ingest/order-bot/buy-setup/  {"logins": [{"vendor": "amazon", "stores": ["AMH", "AMH-ETSY"]}]}
+                                                             these stores buy with one login: the same answer as GET
 
 A token that also has the scope "order-fetch" is a fetch laptop (see ``fetch_laptops``): it only gets the Fetch jobs
 of its own stores. One with the scope "order-buy" is a one-click buying laptop (see ``buying_laptop``): the US orders of
@@ -27,7 +29,7 @@ from django.db.models.functions import Trim, Upper
 from django.http import FileResponse, HttpResponse
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -218,11 +220,22 @@ class JobOrdersFileView(_Base):
 
 class BuySetupView(_Base):
     """Setup of a one-click buying laptop: which stores it buys for and with which purchase accounts."""
+    parser_classes = [JSONParser]
 
     def get(self, request):
         token = self.token(request)
         if not buying_laptop.is_buying_laptop(token):
             return Response({'error': 'This is not a buying laptop.'}, status=status.HTTP_403_FORBIDDEN)
+        return Response(buying_laptop.setup_info(token))
+
+    def post(self, request):
+        token = self.token(request)
+        if not buying_laptop.is_buying_laptop(token):
+            return Response({'error': 'This is not a buying laptop.'}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            buying_laptop.give_accounts(token, request.data.get('logins'))
+        except buying_laptop.LaptopError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(buying_laptop.setup_info(token))
 
 

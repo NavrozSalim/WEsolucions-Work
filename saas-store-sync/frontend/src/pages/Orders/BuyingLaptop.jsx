@@ -134,7 +134,8 @@ function StoresForm({ laptop, data, busy, onSave, onBack }) {
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                     A Reverb store and its Etsy store belong on the same laptop when they buy with the same account.
                     One laptop can also buy for stores in Chrome and stores in Edge: tick them all here, and its setup asks
-                    for each purchase account which browser it is in.
+                    for each store which browser and profile it buys in. Stores with another login get a purchase
+                    account of their own by themselves.
                 </p>
             </fieldset>
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -217,7 +218,7 @@ export default function BuyingLaptop({ open, storeId, onClose }) {
                 title: 'Stores saved',
                 text: added.length
                     ? `On the ${laptop.label}, open "US order bot settings" on the desktop: type the card of ${added.join(', ')} and `
-                        + 'sign in when it uses another purchase account.'
+                        + 'pick the browser profile it buys in.'
                     : `The ${laptop.label} buys for ${stores.join(', ')}.`,
             };
         }, 'Could not save the stores.');
@@ -297,12 +298,13 @@ export default function BuyingLaptop({ open, storeId, onClose }) {
                             <Warning>
                                 Choose the purchase account of {missing(true)} in Store Settings, Auto Purchasing. You have
                                 more than one, and the app does not guess: nothing is bought until you choose.
+                                The setup of its laptop asks for it too.
                             </Warning>
                         )}
                         {missing(false) && (
                             <Warning>
-                                No purchase account in the app for {missing(false)}. Add it in Store Settings, Auto Purchasing,
-                                before you set up the laptop.
+                                No purchase account in the app for {missing(false)}. The setup of its laptop makes it, when you pick
+                                where the store is signed in.
                             </Warning>
                         )}
                         {data.shared_accounts.map((a) => (

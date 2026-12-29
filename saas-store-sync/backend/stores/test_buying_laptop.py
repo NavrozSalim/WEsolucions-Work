@@ -181,6 +181,74 @@ class BuyingLaptopTests(TestCase):
         self.link(Store.objects.get(name='AMH'), 'amazon', self.account('AMH Amazon'))
         self.assertEqual((also_on(amh), also_on(first)), ({'AMH Amazon': ''}, {'Amazon US': ''}))
 
+    # ------------------------------------------------------------ the setup says which stores have one login
+
+    def logins(self, laptop, *groups):
+        return laptop.post(SETUP, {'logins': [{'vendor': v, 'stores': list(s)} for v, *s in groups]}, format='json')
+
+    def accounts_now(self):
+        from listings.auto_purchase_jobs import purchase_account_for
+        from stores.auto_buy import auto_buy_vendor_codes
+        return {f'{s.name}/{v}': getattr(purchase_account_for(s, v), 'name', None)
+                for s in Store.objects.filter(user=self.user, region='USA') for v in auto_buy_vendor_codes(s)}
+
+    def test_each_login_gets_its_own_account_and_the_other_stores_keep_theirs(self):
+        ebay = self.account('eBay US', 'ebay')
+        for name in ('AMH', 'AMH-ETSY', 'SSL', 'AHJ-ETSY'):
+            store = self.store(name)
+            self.link(store, 'amazon', None)
+            self.link(store, 'ebay', ebay)
+        first = self.first_laptop()
+        laptop, _, _ = self.set_up('Laptop2', ['AMH', 'AMH-ETSY', 'SSL', 'AHJ-ETSY'])
+        self.assertEqual({a['name'] for a in laptop.get(SETUP).data['accounts']}, {'Amazon US', 'eBay US'})
+        res = self.logins(laptop, ('amazon', 'AMH', 'AMH-ETSY'), ('amazon', 'SSL', 'AHJ-ETSY'), ('ebay', 'AMH'))
+        self.assertEqual(res.status_code, 200, res.data)
+        expected = {
+            'WMS/amazon': 'Amazon US', 'ZAK/ebay': 'eBay US',      # had none chosen: still bought after this
+            'AMH/amazon': 'AMH Amazon', 'AMH-ETSY/amazon': 'AMH Amazon', 'AMH/ebay': 'AMH eBay', 'AMH-ETSY/ebay': 'eBay US',
+            'SSL/amazon': 'SSL Amazon', 'AHJ-ETSY/amazon': 'SSL Amazon', 'SSL/ebay': 'eBay US', 'AHJ-ETSY/ebay': 'eBay US'}
+        self.assertEqual(self.accounts_now(), expected)
+        self.assertIn({'store': 'AHJ-ETSY', 'vendor': 'amazon', 'account': 'SSL Amazon'}, res.data['needs'])
+        self.assertEqual([s for s in first.get(SETUP).data['stores']], ['WMS', 'ZAK'])
+        # Setup again: the accounts they have are theirs alone, so nothing changes.
+        self.logins(laptop, ('amazon', 'SSL', 'AHJ-ETSY'), ('amazon', 'AMH-ETSY', 'AMH'), ('ebay', 'AMH'))
+        self.assertEqual(self.accounts_now(), expected)
+        # AHJ-ETSY turns out to have a login of its own.
+        self.logins(laptop, ('amazon', 'AHJ-ETSY'), ('amazon', 'SSL'))
+        self.assertEqual({**expected, 'AHJ-ETSY/amazon': 'AHJ Amazon', }, self.accounts_now())
+
+    def test_a_login_keeps_an_account_that_only_its_stores_have(self):
+        self.store('AMH')
+        self.link(self.wms, 'amazon', self.amazon)
+        laptop, _, _ = self.set_up('Laptop2', ['AMH'])
+        self.link(Store.objects.get(name='AMH'), 'amazon', self.account('Brand account', email='a@example.com'))
+        self.logins(laptop, ('amazon', 'AMH'))
+        self.assertEqual(self.accounts_now()['AMH/amazon'], 'Brand account')
+        StoreAutoBuyVendor.objects.filter(store__name='AMH').update(account=None)
+        self.account('amh amazon')      # made by hand, not used by any store
+        self.logins(laptop, ('amazon', 'AMH'))
+        self.assertEqual(self.accounts_now()['AMH/amazon'], 'amh amazon')
+
+    def test_scheduled_ordering_stays_when_the_account_changes(self):
+        row = self.link(self.store('AMH'), 'amazon', self.amazon)
+        StoreAutoBuyVendor.objects.filter(pk=row.pk).update(auto_process=True, process_times=['09:00'])
+        self.logins(self.set_up('Laptop2', ['AMH'])[0], ('amazon', 'AMH'))
+        row.refresh_from_db()
+        self.assertEqual((row.account.name, row.auto_process, row.process_times), ('AMH Amazon', True, ['09:00']))
+        store = Store.objects.get(name='AMH')
+        self.assertEqual(store.auto_buy_account, row.account)
+
+    def test_a_laptop_only_changes_its_own_stores(self):
+        self.store('AMH')
+        laptop, _, _ = self.set_up('Laptop2', ['AMH'])
+        for wrong in ([('amazon', 'WMS')], [('amazon', 'Foreign')], [('ebay', 'AMH')], [('amazon_au', 'AMH')],
+                      [('amazon', 'AMH'), ('amazon', 'AMH')], [('amazon',)]):
+            self.assertEqual(self.logins(laptop, *wrong).status_code, 400, wrong)
+        for body in ({}, {'logins': []}, {'logins': 'x'}, {'logins': ['x']}):
+            self.assertIn(laptop.post(SETUP, body, format='json').status_code, (200, 400))
+        self.assertEqual(PurchaseAccount.objects.count(), 1)
+        self.assertEqual(self.by_hand()[1].post(SETUP, {'logins': []}, format='json').status_code, 403)
+
     # ------------------------------------------------------------ which laptop an order goes to
 
     def test_an_order_goes_only_to_the_laptop_of_its_store(self):
