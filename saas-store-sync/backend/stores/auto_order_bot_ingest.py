@@ -223,9 +223,7 @@ class BuySetupView(_Base):
         token = self.token(request)
         if not buying_laptop.is_buying_laptop(token):
             return Response({'error': 'This is not a buying laptop.'}, status=status.HTTP_403_FORBIDDEN)
-        stores = buying_laptop.stores_of(token)
-        accounts, _ = buying_laptop.purchase_accounts(stores)
-        return Response({'name': buying_laptop.laptop_name(token), 'stores': [s.name for s in stores], 'accounts': accounts})
+        return Response(buying_laptop.setup_info(token))
 
 
 class PackageVersionView(_Base):

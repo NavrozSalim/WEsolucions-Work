@@ -105,6 +105,19 @@ def purchase_accounts(stores) -> tuple[list[dict], list[dict]]:
     return list(accounts.values()), missing
 
 
+def setup_info(token) -> dict:
+    """What the setup of this laptop asks for. ``also_on``: the other laptop that buys with the same account."""
+    others = {}
+    for t in tokens(token.created_by_id):
+        if t.pk != token.pk:
+            for account in purchase_accounts(stores_of(t))[0]:
+                others.setdefault((account['vendor'], account['name']), laptop_name(t))
+    stores = stores_of(token)
+    accounts, _ = purchase_accounts(stores)
+    return {'name': laptop_name(token), 'stores': [s.name for s in stores],
+            'accounts': [{**a, 'also_on': others.get((a['vendor'], a['name']), '')} for a in accounts]}
+
+
 def tokens(owner_id=None) -> list:
     """The active buying laptops of this owner (None: of everybody), the one without a list of stores first."""
     from catalog.models import IngestToken

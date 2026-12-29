@@ -161,14 +161,25 @@ class BuyingLaptopTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual((res.data['name'], res.data['stores']), ('US', ['WMS', 'ZAK']))
         self.assertCountEqual(res.data['accounts'], [
-            {'name': 'Amazon US', 'vendor': 'amazon', 'email': '', 'stores': ['WMS']},
-            {'name': 'eBay US', 'vendor': 'ebay', 'email': 'e@example.com', 'stores': ['ZAK']},
-            {'name': 'Amazon US 2', 'vendor': 'amazon', 'email': '', 'stores': ['ZAK']}])
+            {'name': 'Amazon US', 'vendor': 'amazon', 'email': '', 'stores': ['WMS'], 'also_on': ''},
+            {'name': 'eBay US', 'vendor': 'ebay', 'email': 'e@example.com', 'stores': ['ZAK'], 'also_on': ''},
+            {'name': 'Amazon US 2', 'vendor': 'amazon', 'email': '', 'stores': ['ZAK'], 'also_on': ''}])
         self.assertEqual(self.by_hand()[1].get(SETUP).status_code, 403)
         zak, _, _ = self.set_up('ZAK', ['ZAK'])
         self.assertEqual([laptop.get(SETUP).data['stores'], zak.get(SETUP).data['stores']], [['WMS'], ['ZAK']])
         self.assertEqual([a['name'] for a in laptop.get(SETUP).data['accounts']], ['Amazon US'])
         self.assertCountEqual([a['name'] for a in zak.get(SETUP).data['accounts']], ['eBay US', 'Amazon US 2'])
+
+    def test_the_laptop_hears_that_another_one_has_its_account(self):
+        """A store without an account of its own gets the owner's only one, which can be the login of another laptop."""
+        self.store('AMH')
+        first = self.first_laptop()
+        amh, _, _ = self.set_up('AMH', ['AMH'])
+        also_on = lambda laptop: {a['name']: a['also_on'] for a in laptop.get(SETUP).data['accounts']}  # noqa: E731
+        self.assertEqual((also_on(amh), also_on(first)), ({'Amazon US': 'US'}, {'Amazon US': 'AMH'}))
+        self.link(self.wms, 'amazon', self.amazon)
+        self.link(Store.objects.get(name='AMH'), 'amazon', self.account('AMH Amazon'))
+        self.assertEqual((also_on(amh), also_on(first)), ({'AMH Amazon': ''}, {'Amazon US': ''}))
 
     # ------------------------------------------------------------ which laptop an order goes to
 
