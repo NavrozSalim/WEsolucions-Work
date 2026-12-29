@@ -656,6 +656,38 @@ def _resolve_heb_url_for_row(
     )
 
 
+def _shopify_mapping_by_sku(vendor: Vendor, row: CatalogUploadRow, store) -> ProductMapping | None:
+    """Catalog row this Shopify SKU already has in the store, or None.
+
+    Earlier uploads saved the product under its Vendor ID (or Vendor SKU), not under the
+    listing SKU, so an Add of the same SKU would put it in the catalog twice.
+    """
+    from listings.shopify.catalog import store_is_shopify
+
+    sku = _normalize(row.marketplace_child_sku_raw)
+    if not sku or not store_is_shopify(store):
+        return None
+    qs = (
+        ProductMapping.objects.filter(store=store, product__vendor=vendor)
+        .select_related('product')
+        .order_by('-is_active', 'pk')
+    )
+    no_child = Q(marketplace_child_sku__isnull=True) | Q(marketplace_child_sku='')
+    return (
+        qs.filter(marketplace_child_sku=sku).first()
+        or qs.filter(no_child, marketplace_parent_sku=sku).first()
+    )
+
+
+def _can_keep_product(pm: ProductMapping, vendor_id: str) -> bool:
+    """False when a new Vendor ID on this product would also change another store's listing."""
+    product = pm.product
+    known = {(v or '').strip().lower() for v in (product.inventory_vendor_id, product.vendor_sku)}
+    if not vendor_id or vendor_id.lower() in known:
+        return True
+    return not ProductMapping.objects.filter(product=product).exclude(pk=pm.pk).exists()
+
+
 def _get_or_create_product(vendor: Vendor, row: CatalogUploadRow, *, store) -> Product:
     """Get or create Product from row."""
     from catalog.vendor_url_resolve import resolve_vendor_url_for_row, sync_product_vendor_url_from_row
@@ -698,16 +730,23 @@ def _get_or_create_product(vendor: Vendor, row: CatalogUploadRow, *, store) -> P
     vid = _normalize(row.variation_id_raw) or ''
     url = resolve_vendor_url_for_row(vendor, row, vendor_sku=vsku)
     inv_vendor_id = _normalize(row.vendor_id_raw) or ''
-    product, created = Product.objects.get_or_create(
-        vendor=vendor,
-        vendor_sku=vsku,
-        variation_id=vid,
-        owner_id=store.user_id,
-        defaults={
-            'vendor_url': url or None,
-            'inventory_vendor_id': inv_vendor_id,
-        },
-    )
+    listed = _shopify_mapping_by_sku(vendor, row, store)
+    if listed is not None and _can_keep_product(listed, inv_vendor_id):
+        product = listed.product
+    else:
+        product, _ = Product.objects.get_or_create(
+            vendor=vendor,
+            vendor_sku=vsku,
+            variation_id=vid,
+            owner_id=store.user_id,
+            defaults={
+                'vendor_url': url or None,
+                'inventory_vendor_id': inv_vendor_id,
+            },
+        )
+        if listed is not None and not ProductMapping.objects.filter(store=store, product=product).exists():
+            listed.product = product
+            listed.save(update_fields=['product'])
     sync_product_vendor_url_from_row(product, vendor, row)
     if inv_vendor_id and product.inventory_vendor_id != inv_vendor_id:
         product.inventory_vendor_id = inv_vendor_id

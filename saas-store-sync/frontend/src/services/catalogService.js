@@ -250,7 +250,7 @@ export const cancelCatalogPushListings = (storeId) =>
     api.post(`/stores/${storeId}/catalog/push-listings/cancel/`, {});
 
 /** Map store row from /catalog/stores/ to a catalog sample CSV kind. */
-export const CATALOG_TEMPLATE_KINDS = ['reverb', 'walmart', 'sears', 'kogan', 'mydeal', 'etsy'];
+export const CATALOG_TEMPLATE_KINDS = ['reverb', 'walmart', 'sears', 'kogan', 'mydeal', 'etsy', 'shopify'];
 
 export const resolveMarketplaceTemplateKind = (store) => {
     if (!store) return '';
@@ -263,6 +263,7 @@ export const resolveMarketplaceTemplateKind = (store) => {
     if (n.includes('kogan')) return 'kogan';
     if (n.includes('mydeal') || n === 'woolworths' || n === 'wmp') return 'mydeal';
     if (n.includes('etsy')) return 'etsy';
+    if (n.includes('shopify')) return 'shopify';
     return '';
 };
 

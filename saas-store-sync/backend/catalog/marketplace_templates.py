@@ -19,8 +19,12 @@ KNOWN_CATALOG_TEMPLATE_KINDS = frozenset({
     'kogan',
     'mydeal',
     'etsy',
+    'shopify',
 })
 SKU_AS_PARENT_KINDS = frozenset({'reverb', 'kogan', 'mydeal'})
+# Same columns as Kogan, but the SKU is also saved as the child SKU: it keeps two SKUs
+# with the same Vendor ID apart. eBay rows still need the parent SKU.
+SKU_AS_CHILD_KINDS = frozenset({'etsy', 'shopify'})
 
 # Internal field keys matching EXPECTED_COLUMNS in services.py
 INTERNAL_FIELDS = [
@@ -68,6 +72,8 @@ def store_marketplace_kind(store: Store) -> str:
         return 'mydeal'
     if 'etsy' in name:
         return 'etsy'
+    if 'shopify' in name:
+        return 'shopify'
     if name in KNOWN_CATALOG_TEMPLATE_KINDS:
         return name
     return 'other'
@@ -94,6 +100,7 @@ def template_kind_from_store_adapter(store: Store) -> str:
         'SearsAdapter': 'sears',
         'KoganAdapter': 'kogan',
         'EtsyAdapter': 'etsy',
+        'ShopifyAdapter': 'shopify',
     }.get(cls_name, 'other')
 
 
@@ -195,8 +202,7 @@ def build_field_indices(header: list, store: Store) -> dict[str, int | None]:
         if kind in SKU_AS_PARENT_KINDS:
             if idx['marketplace parent sku'] is None:
                 idx['marketplace parent sku'] = sku_i
-        elif kind in ('walmart', 'etsy'):
-            # Etsy: the child SKU keeps two SKUs with the same Vendor ID apart; eBay rows need the parent SKU.
+        elif kind == 'walmart' or kind in SKU_AS_CHILD_KINDS:
             if idx['marketplace child sku'] is None:
                 idx['marketplace child sku'] = sku_i
             if idx['marketplace parent sku'] is None:
@@ -283,11 +289,12 @@ def validate_marketplace_headers(indices: dict[str, int | None], store: Store) -
         if not _req('vendor url') and not _req('vendor id'):
             return 'Walmart uploads require "Vendor URL" and/or "Vendor ID".'
 
-    elif kind == 'etsy':
+    elif kind in SKU_AS_CHILD_KINDS:
+        label = {'shopify': 'Shopify'}.get(kind, 'Etsy')
         if not (_req('marketplace child sku') or _req('marketplace parent sku') or _req('vendor sku')):
-            return 'Etsy uploads require a listing SKU column: use "SKU".'
+            return f'{label} uploads require a listing SKU column: use "SKU".'
         if not _req('vendor url') and not _req('vendor id'):
-            return 'Etsy uploads require "Vendor URL" and/or "Vendor ID" (for vendor lookup and scraping).'
+            return f'{label} uploads require "Vendor URL" and/or "Vendor ID" (for vendor lookup and scraping).'
 
     elif kind == 'sears':
         if not _req('marketplace child sku'):
@@ -471,11 +478,12 @@ def _catalog_template_rows_for_kind(kind: str) -> tuple[list[str], list[list[str
         ]
         return headers, rows
 
-    # reverb / kogan / mydeal / etsy: same SKU-based catalog columns, different label
+    # reverb / kogan / mydeal / etsy / shopify: same SKU-based catalog columns, different label
     marketplace_label = {
         'kogan': 'Kogan',
         'mydeal': 'MyDeal',
         'etsy': 'Etsy',
+        'shopify': 'Shopify',
     }.get(kind, 'Reverb')
     headers = [
         'Vendor Name',
@@ -590,13 +598,13 @@ def upload_row_to_cells(
             r.vendor_url_raw or '',
             r.action_raw or 'Add',
         ]
-    elif kind in SKU_AS_PARENT_KINDS or kind == 'etsy':
+    elif kind in SKU_AS_PARENT_KINDS or kind in SKU_AS_CHILD_KINDS:
         cells = [
             r.vendor_name_raw or '',
             r.vendor_id_raw or '',
             r.marketplace_name_raw or '',
             r.store_name_raw or '',
-            sku_walmart() if kind == 'etsy' else sku_reverb(),
+            sku_walmart() if kind in SKU_AS_CHILD_KINDS else sku_reverb(),
             r.vendor_url_raw or '',
             r.action_raw or 'Add',
         ]

@@ -6,7 +6,7 @@ const ACCEPT = '.xlsx,.xls,.csv';
 
 function marketplaceKind(code, name) {
     const c = String(code || '').trim().toLowerCase();
-    if (['walmart', 'sears', 'reverb', 'kogan', 'mydeal', 'etsy'].includes(c)) return c;
+    if (['walmart', 'sears', 'reverb', 'kogan', 'mydeal', 'etsy', 'shopify'].includes(c)) return c;
     const n = String(name || '').trim().toLowerCase();
     if (n.includes('walmart')) return 'walmart';
     if (n.includes('sears')) return 'sears';
@@ -14,6 +14,7 @@ function marketplaceKind(code, name) {
     if (n.includes('kogan')) return 'kogan';
     if (n.includes('mydeal') || n === 'woolworths' || n === 'wmp') return 'mydeal';
     if (n.includes('etsy')) return 'etsy';
+    if (n.includes('shopify')) return 'shopify';
     return '';
 }
 
@@ -54,6 +55,15 @@ function templateCopy(kind) {
                     'Etsy: Vendor Name, Vendor ID, Marketplace Name, Store Name, SKU, Vendor URL, Action.',
                 deleteHint:
                     'Delete only the SKUs in this file. Same Etsy columns; set Action to Delete. Leave Replace store catalog unchecked.',
+            };
+        case 'shopify':
+            return {
+                catalogTitle: 'Shopify catalog template',
+                deleteTitle: 'Shopify delete template',
+                catalogHint:
+                    'Shopify: Vendor Name, Vendor ID, Marketplace Name, Store Name, SKU, Vendor URL, Action.',
+                deleteHint:
+                    'Delete only the SKUs in this file. Same Shopify columns; set Action to Delete. Leave Replace store catalog unchecked.',
             };
         case 'kogan':
             return {
