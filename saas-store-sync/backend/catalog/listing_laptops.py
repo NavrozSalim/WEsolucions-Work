@@ -27,7 +27,7 @@ from .models import HebScrapeJob, IngestToken
 
 LISTING_SCOPE = 'listing-laptop'
 # The accounts in the Store list. A file with another store name still runs through "All stores in the file".
-LISTING_ACCOUNTS = ('MMS', 'AMH', 'TSS', 'ZAK', 'WMS', 'INHA', 'SSL', 'IQ')
+LISTING_ACCOUNTS = ('MMS', 'AMH', 'TSS', 'ZAK', 'WMS', 'INHA', 'SSL', 'IQ', 'ZYCOM')
 ONLINE = timedelta(minutes=2)
 WORKING = timedelta(minutes=10)     # a laptop with a job that was heard from this recently really works on it
 POLL_KEPT = timedelta(minutes=1)    # last_poll is not written on every poll

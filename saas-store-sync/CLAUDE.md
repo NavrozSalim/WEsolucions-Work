@@ -146,8 +146,8 @@ Other folders next to them, so nobody is confused:
 - US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for
   that store and says so (`purchase_account_for` in `listings/auto_purchase_jobs.py`). AU still takes the first one. This
   and "is the laptop of the store online" run in the order check too, so a change there needs Main **and** 144.
-- Listing laptops (Reverb and Etsy listing bots): each account (MMS, AMH, TSS, ZAK, WMS, INHA, SSL, IQ) has its own setup
-  file. One laptop can run one account or several (run the files one after the other; each account has its own token, IP
+- Listing laptops (Reverb and Etsy listing bots): each account (MMS, AMH, TSS, ZAK, WMS, INHA, SSL, IQ, ZYCOM) has its own
+  setup file (the list is `LISTING_ACCOUNTS`). One laptop can run one account or several (run the files one after the other; each account has its own token, IP
   and Chrome, the accounts take turns, one job at a time). Set up with Auto Bot, Laptops, Download setup (`catalog/listing_laptops.py`,
   Listing Runner README "One-click laptop"). The app hands out one package of three repos: Listing Runner, Reverb bot and
   Etsy bot (`catalog/listing_bot_package.py`), and these laptops update themselves from their `main` between jobs, so a

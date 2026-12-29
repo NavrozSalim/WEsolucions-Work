@@ -24,7 +24,7 @@ from users.models import Organization
 
 User = get_user_model()
 MEDIA = tempfile.mkdtemp(prefix='listing_laptops_')
-LIST = ['MMS', 'AMH', 'TSS', 'ZAK', 'WMS', 'INHA', 'SSL', 'IQ']
+LIST = ['MMS', 'AMH', 'TSS', 'ZAK', 'WMS', 'INHA', 'SSL', 'IQ', 'ZYCOM']
 
 
 @override_settings(MEDIA_ROOT=MEDIA, FRONTEND_URL='https://app.example.com')
@@ -131,6 +131,16 @@ class ListingLaptopTests(TestCase):
         token = IngestToken.objects.get()
         self.assertEqual((token.scopes, token.stores, token.created_by), (['reverb', 'etsy', 'listing-laptop'], ['AMH'], self.user))
         self.assertEqual(self.setup_file('MZM')[0].status_code, 400)
+
+    def test_zycom_has_a_laptop_of_its_own_and_can_share_one(self):
+        self.assertIsNone(self.account('ZYCOM')['laptop'])
+        self.assertEqual(self.account('ZYCOM')['stores'], ['ZYCOM', 'ZYCOM-ETSY'])
+        amh, zycom = self.new_laptop('AMH'), self.new_laptop('ZYCOM')
+        jobs = [self.job(job_type='reverb-stock', stores=('ZYCOM',)), self.job(stores=('ZYCOM-ETSY',), store='ZYCOM')]
+        self.assertEqual([j['store_label'] for j in jobs], ['ZYCOM', 'ZYCOM-ETSY'])
+        self.assertFalse(self.poll(amh, 'reverb', 'AMH', accounts='AMH,ZYCOM').get('job_id'))
+        self.assertEqual(self.poll(zycom, 'reverb', 'ZYCOM', accounts='AMH,ZYCOM')['job_id'], jobs[0]['id'])
+        self.assertEqual(self.account('AMH')['laptop']['shares_with'], ['ZYCOM'])
 
     def test_laptop_states_on_the_page(self):
         self.assertIsNone(self.account()['laptop'])
