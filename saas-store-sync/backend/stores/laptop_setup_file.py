@@ -52,20 +52,22 @@ def _check(server, token, account='x'):
             raise ValueError('This account name cannot be used in a setup file: use letters, numbers, spaces and "-".')
 
 
-def fetch_setup_file(server: str, account: str, token: str) -> str:
+def fetch_setup_file(server: str, account: str, token: str, shops=()) -> str:
+    """``shops``: the marketplaces of the account's stores in the app ("reverb", "etsy"). Setup asks for no other one."""
     _check(server, token, account)
+    more = f'set "SPH_ACCOUNT={account}"\nset "SPH_SHOPS={",".join(s for s in ("reverb", "etsy") if s in shops)}"\n'
     return SETUP_BAT.format(
-        title=f'{account} fetch laptop setup', server=server, token=token, more=f'set "SPH_ACCOUNT={account}"\n',
+        title=f'{account} fetch laptop setup', server=server, token=token, more=more,
         folder='SellerPilotFetchBot', does=f'Setting up this laptop to fetch {account} orders.', before='',
         package='order-bot', where='Orders, Fetch laptops', check='', script=r'setup\setup.ps1').replace('\n', '\r\n')
 
 
-def buying_setup_file(server: str, token: str) -> str:
-    _check(server, token)
+def buying_setup_file(server: str, name: str, token: str) -> str:
+    _check(server, token, name)
     return SETUP_BAT.format(
-        title='US buying laptop setup', server=server, token=token, more='', folder='SellerPilotOrderBot',
-        does='Setting up this laptop to buy US orders.', before=BOT_RUNS.format(),
-        package='order-bot', where='Orders, Buying laptop', check=NO_BUYER, script=r'setup\buyer.ps1').replace('\n', '\r\n')
+        title=f'{name} buying laptop setup', server=server, token=token, more='', folder='SellerPilotOrderBot',
+        does=f'Setting up the {name} buying laptop. It buys US orders.', before=BOT_RUNS.format(),
+        package='order-bot', where='Orders, Buying laptops', check=NO_BUYER, script=r'setup\buyer.ps1').replace('\n', '\r\n')
 
 
 def listing_setup_file(server: str, account: str, token: str) -> str:

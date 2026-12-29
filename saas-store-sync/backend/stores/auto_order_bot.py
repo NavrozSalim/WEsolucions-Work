@@ -256,16 +256,21 @@ def _store_tokens(store, scope) -> list:
             if scope in (t.scopes or []) and t.created_by_id in (None, store.user_id)]
 
 
+def _buyers(store) -> list:
+    """The laptops that get this store's orders. Fetch laptops never buy."""
+    from .buying_laptop import buyers_for
+    from .fetch_laptops import is_fetch_laptop
+
+    return buyers_for(store, [t for t in _store_tokens(store, LAPTOP_SCOPE) if not is_fetch_laptop(t)])
+
+
 def _newest(found) -> dict:
     return _status(*max(((at, label) for at, label in found if at), key=lambda x: x[0], default=(None, '')))
 
 
 def order_bot_status(store) -> dict:
-    """The laptop that buys for this store: one of the store's country. Fetch laptops never buy."""
-    from .fetch_laptops import is_fetch_laptop
-
-    return _newest((agent_seen(t, 'order', store.region), t.label)
-                   for t in _store_tokens(store, LAPTOP_SCOPE) if not is_fetch_laptop(t))
+    """The laptop that buys for this store: the one it was given to, else one of the store's country."""
+    return _newest((agent_seen(t, 'order', store.region), t.label) for t in _buyers(store))
 
 
 def order_bot_online(store) -> bool:
@@ -369,13 +374,11 @@ def record_poll(token, kinds, regions, **extra) -> None:
 
 
 def laptop_online_for(store, kind) -> bool:
-    """True when an order bot laptop that takes ``kind`` jobs for this store's country asked for a job in the
-    last two minutes (its token is the store owner's, or has no owner)."""
-    from catalog.models import IngestToken
-
+    """True when an order bot laptop that takes ``kind`` jobs of this store asked for a job in the last two minutes
+    (its token is the store owner's, or has no owner)."""
     since = timezone.now() - timedelta(seconds=ONLINE_SECONDS)
-    for t in IngestToken.objects.filter(is_active=True, last_used_at__gte=since):
-        if LAPTOP_SCOPE not in (t.scopes or []) or t.created_by_id not in (None, store.user_id):
+    for t in _buyers(store):
+        if t.last_used_at is None or t.last_used_at < since:
             continue
         poll = (t.last_poll or {}).get('order') if isinstance(t.last_poll, dict) else None
         if not isinstance(poll, dict):

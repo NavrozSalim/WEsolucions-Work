@@ -227,7 +227,16 @@ class StoreSerializer(serializers.ModelSerializer):
             seen.add(vendor)
             account, new = None, None
             new_raw = row.get('account_new') or None
-            if new_raw:
+            name = ' '.join(str((new_raw or {}).get('name') or '').split())
+            if name and region == 'USA':
+                # A US buying laptop makes the Chrome profile itself, from the account's name.
+                if len(name) > 100:
+                    raise ValidationError({'auto_buy_vendors': f'{label}: the account name is too long.'})
+                if owner is not None and PurchaseAccount.objects.filter(user=owner, name__iexact=name).exists():
+                    raise ValidationError({'auto_buy_vendors': f'You already have a purchase account named {name}. '
+                                                               'Choose it in the list, or type another name.'})
+                new = {'name': name, 'chrome_profile': name, 'email': str(new_raw.get('email') or '').strip()}
+            elif new_raw:
                 profile = str(new_raw.get('chrome_profile') or '').strip()
                 if not profile:
                     raise ValidationError({'auto_buy_vendors': f'{label}: Chrome profile is required for a new purchase account.'})
@@ -307,12 +316,14 @@ class StoreSerializer(serializers.ModelSerializer):
                 raise ValidationError({'auto_buy_account': 'That purchase account is for a different vendor or region.'})
             attrs['auto_buy_account'] = None  # vendor changed: the old account no longer fits
 
-    def _get_or_create_account(self, store, vendor, region, profile, email):
-        acct = PurchaseAccount.objects.filter(
-            user=store.user, vendor=vendor, region=region, chrome_profile=profile,
-        ).first()
+    def _get_or_create_account(self, store, vendor, region, profile, email, name=None):
+        """``name``: always a new account. Otherwise the one with this Chrome profile, when there is one."""
+        found = PurchaseAccount.objects.filter(user=store.user, vendor=vendor, region=region, chrome_profile=profile)
+        if region == 'USA' and email:  # another sign-in name is another account, whatever its Chrome profile
+            found = found.filter(email__in=('', email))
+        acct = None if name else found.first()
         if acct is None:
-            label = dict(Store.AUTO_BUY_VENDOR_CHOICES).get(vendor, vendor)
+            label = name or dict(Store.AUTO_BUY_VENDOR_CHOICES).get(vendor, vendor)
             name, n = label, 2
             while PurchaseAccount.objects.filter(user=store.user, name=name).exists():
                 name, n = f'{label} {n}', n + 1
@@ -336,6 +347,7 @@ class StoreSerializer(serializers.ModelSerializer):
                 if r['new'] and store.user_id:
                     account = self._get_or_create_account(
                         store, r['vendor'], r['region'], r['new']['chrome_profile'], r['new']['email'],
+                        name=r['new'].get('name'),
                     )
                 entries.append((r['vendor'], account))
             schedules = {r['vendor']: r['schedule'] for r in rows if r.get('schedule') is not None}

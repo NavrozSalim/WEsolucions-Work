@@ -2517,7 +2517,7 @@ export default function Orders() {
                                 title="The laptop that buys the US orders: set it up or see if it is on"
                             >
                                 <Laptop className="mr-1.5 h-4 w-4" />
-                                Buying laptop
+                                Buying laptops
                             </Button>
                         )}
                         {selectedStoreData?.auto_buy_vendor && (

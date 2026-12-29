@@ -94,6 +94,13 @@ class FetchLaptopTests(TestCase):
         self.assertEqual((token.stores, token.scopes, token.created_by), (
             ['WMS', 'WMS-ETSY'], ['order-bot', 'order-fetch'], self.user))
 
+    def test_setup_file_knows_the_marketplaces_of_the_account(self):
+        self.store('WMS-ETSY', self.etsy)
+        self.store('AHJ-ETSY', self.etsy)
+        for account, shops in (('WMS', 'reverb,etsy'), ('ZAK', 'reverb'), ('AHJ', 'etsy')):
+            text = self.c.post(LAPTOPS, {'account': account}, format='json').content.decode()
+            self.assertIn(f'set "SPH_ACCOUNT={account}"\r\nset "SPH_SHOPS={shops}"\r\n', text)
+
     def test_new_setup_file_replaces_the_old_laptop_only_for_that_account(self):
         old, _, _ = self.set_up()
         zak, _, _ = self.set_up('ZAK')
@@ -141,6 +148,15 @@ class FetchLaptopTests(TestCase):
         self.assertEqual((job['kind'], job['marketplace'], job['store_name']), ('fetch_orders', 'reverb', 'WMS'))
         self.assertEqual(zak.get(job['status_url']).status_code, 404)
         self.assertEqual(wms.get(job['status_url']).status_code, 200)
+
+    def test_an_account_stays_online_without_taking_a_job(self):
+        """One laptop fetches for several accounts: during a fetch of one, it reports for the others with kinds=none."""
+        wms, _, _ = self.set_up()
+        self.assertEqual(self.c.post(self.fetch_url()).status_code, 202)
+        self.assertIsNone(self.ask(wms, kinds='none', shop='wms-music')['job_id'])
+        row = self.c.get(LAPTOPS).data['accounts'][0]['laptop']
+        self.assertEqual((row['online'], row['shop']), (True, 'wms-music'))
+        self.assertEqual(self.ask(wms)['store_name'], 'WMS')  # the fetch still waits for its turn
 
     def test_fetch_laptop_never_gets_a_purchase_or_its_files(self):
         wms, _, _ = self.set_up()

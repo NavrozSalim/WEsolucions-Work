@@ -33,7 +33,7 @@ export const autoBuyVendorLabel = (code) => {
 export const autoBuyVendorsLabel = (codes) => (codes || []).map(autoBuyVendorLabel).filter(Boolean).join(', ');
 
 export const NEW_ACCOUNT = 'new';
-const emptyNewAccount = () => ({ chrome_profile: '', email: '' });
+const emptyNewAccount = () => ({ name: '', chrome_profile: '', email: '' });
 
 /** Timezones for the order schedule, per store Region (same lists as Auto Scheduling). */
 const ORDER_TIMEZONES = {
@@ -93,9 +93,11 @@ export function buildAutoBuyPayload(form) {
         auto_buy_vendors: rows.map((r) => {
             const schedule = schedulePayload(r, form.region);
             if (r.account === NEW_ACCOUNT) {
-                const profile = (r.account_new?.chrome_profile || '').trim();
-                return profile
-                    ? { vendor: r.vendor, account_new: { chrome_profile: profile, email: (r.account_new?.email || '').trim() }, ...schedule }
+                // US: a name. The buying laptop makes the Chrome profile itself.
+                const field = form.region === 'USA' ? 'name' : 'chrome_profile';
+                const value = (r.account_new?.[field] || '').trim();
+                return value
+                    ? { vendor: r.vendor, account_new: { [field]: value, email: (r.account_new?.email || '').trim() }, ...schedule }
                     : { vendor: r.vendor, account: null, ...schedule };
             }
             return { vendor: r.vendor, account: r.account || null, ...schedule };
@@ -273,7 +275,8 @@ function OrderScheduleSection({ row, region, onChange }) {
     );
 }
 
-function accountLabel(a) {
+function accountLabel(a, region) {
+    if (region === 'USA') return `${a.name}${a.email ? ` · ${a.email}` : ''}`;
     const where = a.chrome_profile || a.user_data_dir;
     return `${a.name} · profile "${where}"${a.email ? ` · ${a.email}` : ''}`;
 }
@@ -297,9 +300,12 @@ export default function AutoPurchasingStep({ region, rows, onRowsChange, storeId
     }, [region]);
 
     const accountsFor = useMemo(() => (vendor) => accounts.filter((a) => a.vendor === vendor), [accounts]);
+    // US: never filled in. The first account can belong to another brand, with its own laptop, card and IP.
+    const isUs = region === 'USA';
     const defaultAccount = (vendor) => {
         const list = accountsFor(vendor);
-        return list.length ? String(list[0].id) : NEW_ACCOUNT;
+        if (!list.length) return NEW_ACCOUNT;
+        return isUs ? '' : String(list[0].id);
     };
 
     // Fill in a sensible account once the account list has loaded.
@@ -346,7 +352,8 @@ export default function AutoPurchasingStep({ region, rows, onRowsChange, storeId
                     {visibleRows.map((row, i) => {
                         const list = accountsFor(row.vendor);
                         const isNew = row.account === NEW_ACCOUNT;
-                        const missingProfile = isNew && !(row.account_new?.chrome_profile || '').trim();
+                        const missingProfile = isNew && !(row.account_new?.[isUs ? 'name' : 'chrome_profile'] || '').trim();
+                        const label = autoBuyVendorLabel(row.vendor);
                         return (
                             <div key={`${row.vendor}-${i}`} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900/60">
                                 <div className="grid gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] sm:items-end">
@@ -361,7 +368,8 @@ export default function AutoPurchasingStep({ region, rows, onRowsChange, storeId
                                         value={row.account || ''}
                                         onChange={(e) => update(i, { account: e.target.value })}
                                         options={[
-                                            ...list.map((a) => ({ value: String(a.id), label: accountLabel(a) })),
+                                            ...(row.account ? [] : [{ value: '', label: 'Choose the purchase account…' }]),
+                                            ...list.map((a) => ({ value: String(a.id), label: accountLabel(a, region) })),
                                             { value: NEW_ACCOUNT, label: '+ New purchase account…' },
                                         ]}
                                     />
@@ -377,14 +385,31 @@ export default function AutoPurchasingStep({ region, rows, onRowsChange, storeId
                                         <span className="sr-only">Remove</span>
                                     </Button>
                                 </div>
+                                {isUs && !row.account && list.length > 0 && (
+                                    <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">
+                                        {list.length > 1
+                                            ? `Choose the account this store buys with. Until then its ${label} orders cannot be bought.`
+                                            : `Until you choose, this store buys with ${list[0].name}, your only ${label} account.`}
+                                    </p>
+                                )}
                                 {isNew && (
                                     <div className="mt-3 grid gap-3 rounded-lg bg-slate-50 p-3 sm:grid-cols-2 dark:bg-slate-800/50">
-                                        <Input
-                                            label="Chrome profile on the laptop"
-                                            placeholder="e.g. Default or Profile 3"
-                                            value={row.account_new?.chrome_profile || ''}
-                                            onChange={(e) => update(i, { account_new: { ...row.account_new, chrome_profile: e.target.value } })}
-                                        />
+                                        {isUs ? (
+                                            <Input
+                                                label="Name of the account"
+                                                placeholder={`e.g. AMH ${label.replace(' US', '')}`}
+                                                maxLength={100}
+                                                value={row.account_new?.name || ''}
+                                                onChange={(e) => update(i, { account_new: { ...row.account_new, name: e.target.value } })}
+                                            />
+                                        ) : (
+                                            <Input
+                                                label="Chrome profile on the laptop"
+                                                placeholder="e.g. Default or Profile 3"
+                                                value={row.account_new?.chrome_profile || ''}
+                                                onChange={(e) => update(i, { account_new: { ...row.account_new, chrome_profile: e.target.value } })}
+                                            />
+                                        )}
                                         <Input
                                             label="Account email (optional)"
                                             placeholder={`${autoBuyVendorLabel(row.vendor)} login email`}
@@ -393,7 +418,7 @@ export default function AutoPurchasingStep({ region, rows, onRowsChange, storeId
                                         />
                                         {missingProfile && (
                                             <p className="text-xs text-amber-700 sm:col-span-2 dark:text-amber-400">
-                                                Enter the Chrome profile, or {autoBuyVendorLabel(row.vendor)} orders cannot be bought with Process.
+                                                Enter the {isUs ? 'name' : 'Chrome profile'}, or {label} orders cannot be bought with Process.
                                             </p>
                                         )}
                                     </div>
@@ -415,8 +440,12 @@ export default function AutoPurchasingStep({ region, rows, onRowsChange, storeId
             )}
 
             <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-400">
-                A purchase account is a Chrome profile on the worker laptop (a folder in C:\OrderBot\chrome-profiles)
-                signed in to that vendor with a card saved on the vendor site. No passwords or card numbers are stored here.
+                {isUs
+                    ? 'A purchase account is one Amazon or eBay login with a card saved there. You sign in to it once, on the '
+                        + 'buying laptop of this store (Orders, Buying laptops). '
+                    : 'A purchase account is a Chrome profile on the worker laptop (a folder in C:\\OrderBot\\chrome-profiles) '
+                        + 'signed in to that vendor with a card saved on the vendor site. '}
+                No passwords or card numbers are stored here.
                 One account can serve several stores. An order whose items come from different vendors is bought by hand.
             </p>
         </div>

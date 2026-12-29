@@ -10,10 +10,11 @@ Token scope: "order-bot". A token with an owner only sees that owner's runs.
   POST /api/v1/ingest/order-bot/jobs/<id>/complete/          multipart: exit_code, stdout, done, remaining, log
   GET  /api/v1/ingest/order-bot/package/version/             newest bot version (one-click laptops)
   GET  /api/v1/ingest/order-bot/package/                     the bot's files as a zip
-  GET  /api/v1/ingest/order-bot/buy-setup/                   the stores and purchase accounts of a buying laptop
+  GET  /api/v1/ingest/order-bot/buy-setup/                   the name, stores and purchase accounts of a buying laptop
 
 A token that also has the scope "order-fetch" is a fetch laptop (see ``fetch_laptops``): it only gets the Fetch jobs
-of its own stores. One with the scope "order-buy" is a one-click buying laptop (see ``buying_laptop``): US orders only.
+of its own stores. One with the scope "order-buy" is a one-click buying laptop (see ``buying_laptop``): the US orders of
+its own stores only.
 """
 from __future__ import annotations
 
@@ -58,6 +59,8 @@ class _Base(APIView):
         if fetch_laptops.is_fetch_laptop(token) and not (
                 run.kind == AutoOrderRun.Kind.FETCH_ORDERS and fetch_laptops.fetches_for(token, run.store)):
             return None  # a fetch laptop only reaches its own stores' fetches
+        if buying_laptop.is_buying_laptop(token) and run.laptop != token.label:
+            return None  # a buying laptop only reaches the jobs it was given
         return run
 
 
@@ -121,6 +124,7 @@ class NextJobView(_Base):
                     store_name_key__in=fetch_laptops.laptop_stores(token))
             else:
                 qs = qs.exclude(laptop_fetch)  # not signed in to these shops: their own laptop fetches them
+                qs = buying_laptop.own_jobs(qs, token)  # an order goes only to the laptop of its store
             run = qs.select_related('store').order_by('started_at').first()
             if run is not None:
                 run.status = AutoOrderRun.Status.RUNNING
@@ -219,9 +223,9 @@ class BuySetupView(_Base):
         token = self.token(request)
         if not buying_laptop.is_buying_laptop(token):
             return Response({'error': 'This is not a buying laptop.'}, status=status.HTTP_403_FORBIDDEN)
-        stores = buying_laptop.buying_stores(token.created_by_id)
+        stores = buying_laptop.stores_of(token)
         accounts, _ = buying_laptop.purchase_accounts(stores)
-        return Response({'stores': [s.name for s in stores], 'accounts': accounts})
+        return Response({'name': buying_laptop.laptop_name(token), 'stores': [s.name for s in stores], 'accounts': accounts})
 
 
 class PackageVersionView(_Base):

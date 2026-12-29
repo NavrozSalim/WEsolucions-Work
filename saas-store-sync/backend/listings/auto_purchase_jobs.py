@@ -192,24 +192,41 @@ def import_fetched_file(run, filename: str, data: bytes, note: str = '') -> dict
 
 # --------------------------------------------------------------------------- Process
 
+def owner_accounts(store, vendor):
+    """The purchase accounts the store's owner has for this vendor in the store's country."""
+    from stores.models import PurchaseAccount
+
+    return PurchaseAccount.objects.filter(user=store.user, vendor=vendor, region=store.region).order_by('created_at', 'id')
+
+
 def purchase_account_for(store, vendor=None):
     """The account set for ``vendor`` on the store's Auto Purchasing step; otherwise the owner's first one.
 
-    ``vendor`` defaults to the store's first Auto buying vendor.
+    None for a US store that has no account set while the owner has several: the first one can belong to another
+    brand, and its laptop, card and IP would not fit. ``vendor`` defaults to the store's first Auto buying vendor.
     """
     from stores.auto_buy import auto_buy_entries
-    from stores.models import PurchaseAccount
 
     entries = auto_buy_entries(store)
     vendor = vendor or (entries[0][0] if entries else store.auto_buy_vendor)
     for v, linked in entries:
         if v == vendor and linked is not None and linked.vendor == vendor and linked.region == store.region:
             return linked
-    return (
-        PurchaseAccount.objects.filter(user=store.user, vendor=vendor, region=store.region)
-        .order_by('created_at', 'id')
-        .first()
-    )
+    found = list(owner_accounts(store, vendor)[:2])
+    if len(found) > 1 and store.region == 'USA':
+        return None
+    return found[0] if found else None
+
+
+def no_account_text(store, vendor) -> str:
+    """Why ``purchase_account_for`` found no account, and what to do."""
+    from listings.auto_purchase_check import AUTO_BUY_LABELS
+
+    label = AUTO_BUY_LABELS.get(vendor, vendor)
+    if owner_accounts(store, vendor).exists():
+        return (f'You have more than one purchase account for {label}. Choose the one {store.name} buys with on the '
+                "store's Auto Purchasing step first (Store Settings → Edit).")
+    return f"Add a purchase account for {label} on the store's Auto Purchasing step first (Store Settings → Edit)."
 
 
 def _money(cents) -> str:
@@ -361,12 +378,7 @@ def start_purchase(order, user, *, force=False):
         vendor = vendors.pop()
         account = purchase_account_for(store, vendor)
         if account is None:
-            from listings.auto_purchase_check import AUTO_BUY_LABELS
-
-            raise AutoPurchaseError(
-                f'Add a purchase account for {AUTO_BUY_LABELS.get(vendor, vendor)} '
-                f"on the store's Auto Purchasing step first (Store Settings → Edit)."
-            )
+            raise AutoPurchaseError(no_account_text(store, vendor))
 
         run = _new_run(
             store, user, kind=AutoOrderRun.Kind.PURCHASE, marketplace=marketplace,
@@ -783,7 +795,8 @@ def start_order_lookup(order, user):
     vendor = sorted(v for v in vendors if v)[0] if any(vendors) else ''
     account = purchase_account_for(store, vendor) if vendor else None
     if account is None:
-        raise AutoPurchaseError("No purchase account for this order's vendor on the store's Auto Purchasing step.")
+        raise AutoPurchaseError(no_account_text(store, vendor) if vendor else
+                                "No purchase account for this order's vendor on the store's Auto Purchasing step.")
     run = _new_run(store, user, kind=AutoOrderRun.Kind.LOOKUP_ORDER, marketplace=marketplace,
                    account_name=account.name, vendor=account.vendor, order_id=order.id, place=False)
     run_dir = Path(run.run_dir)

@@ -16,7 +16,8 @@ function laptopState(laptop) {
 }
 
 /** Orders page: the laptop that downloads the open store's orders file. Set up with one file to double-click.
- *  A Reverb store and its Etsy store (WMS, WMS-ETSY) share one account and one laptop. */
+ *  A Reverb store and its Etsy store (WMS, WMS-ETSY) share one account and one laptop. One laptop can hold several
+ *  accounts: the setup file of each is run on it. */
 export default function FetchLaptops({ open, storeName, onClose, onChanged }) {
     const [accounts, setAccounts] = useState(null);
     const [error, setError] = useState('');
@@ -87,14 +88,17 @@ export default function FetchLaptops({ open, storeName, onClose, onChanged }) {
             <div className="space-y-4">
                 <p className="text-sm text-slate-600 dark:text-slate-400">
                     This laptop downloads the {row?.account || storeName} orders when you click Fetch. It never buys.
+                    One laptop can fetch for several accounts: run the setup file of each account on it. Each account
+                    keeps its own Chrome profile and SoftEther connection (IP), and they fetch one at a time.
                 </p>
                 {error && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
                 {downloaded && downloaded === row?.account && (
                     <div role="status" className="rounded-lg bg-accent-50 px-3 py-2 text-sm text-slate-700 dark:bg-accent-500/10 dark:text-slate-200">
                         <p className="font-medium">{downloaded} setup file downloaded</p>
                         <p className="mt-0.5">
-                            On the {downloaded} laptop, double-click the file. If Windows shows a warning, click More info,
-                            then Run anyway. Keep the file private: it connects that laptop to your account.
+                            On the laptop that fetches for {downloaded}, double-click the file. If Windows shows a warning,
+                            click More info, then Run anyway. If the laptop already fetches for another account, setup
+                            asks to add {downloaded} to it. Keep the file private: it connects that laptop to your account.
                         </p>
                     </div>
                 )}

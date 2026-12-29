@@ -120,8 +120,10 @@ Other folders next to them, so nobody is confused:
 - Order bot: one laptop per country. Each laptop's `agent.json` has `"regions": ["au"]` or `["us"]`; the server
   (`stores/auto_order_bot_ingest.py`) then hands it only that country's store jobs. The US laptop has
   `"vpn_account": ""`.
-- Fetch laptops (US Reverb): one laptop per account (WMS, ZAK, INHA, ...) that only downloads the orders file when the
-  user clicks Fetch; it never buys, and the buying laptop never gets a Reverb fetch. Set up with Orders, Fetch laptops,
+- Fetch laptops (US Reverb and Etsy): each account (WMS, ZAK, INHA, AMH, ...) has its own setup file, and one laptop can
+  hold one account or several (run the files one after the other; each has its own Chrome profile and SoftEther IP, they
+  fetch one at a time). They only download the orders file when the user clicks Fetch; they never buy, and a buying laptop
+  never gets a Reverb fetch. Set up with Orders, Fetch laptops,
   Download setup (`stores/fetch_laptops.py`, Order bot README "One-click fetch laptops"). These laptops update
   themselves from the Order bot's `main` through the app, so a push there reaches them without `git pull`, in about
   2 minutes and only between orders. The order's first line in the bot window says which bot version it ran with.
@@ -131,9 +133,13 @@ Other folders next to them, so nobody is confused:
   They are never bought by Process all, Process selected or scheduled ordering. An order that is not paid yet comes in
   as New and cannot be checked or bought; the first Fetch after the payment makes it a normal order. After a change to
   the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy laptop.
-- US buying laptop: one laptop buys for all US stores, set up with Orders, Buying laptop, Download setup
-  (`stores/buying_laptop.py`, Order bot README "One-click buying laptop"). It also updates itself from the Order bot's
-  `main`. The AU laptop is still set up by hand.
+- US buying laptops: one or more, each buys only for its own stores with their purchase accounts, card digits and one
+  SoftEther IP. Set up with Orders, Buying laptops, Add laptop (`stores/buying_laptop.py`, Order bot README "One-click
+  buying laptop"). The stores are `IngestToken.stores`; the first laptop has an empty list and buys for every US store no
+  other laptop was given. They also update themselves from the Order bot's `main`. The AU laptop is still set up by hand.
+- US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for
+  that store and says so (`purchase_account_for` in `listings/auto_purchase_jobs.py`). AU still takes the first one. This
+  and "is the laptop of the store online" run in the order check too, so a change there needs Main **and** 144.
 - Listing laptops (Reverb and Etsy listing bots): each account (MMS, AMH, TSS, ZAK, WMS, INHA, SSL, IQ) has its own setup
   file. One laptop can run one account or several (run the files one after the other; each account has its own token, IP
   and Chrome, the accounts take turns, one job at a time). Set up with Auto Bot, Laptops, Download setup (`catalog/listing_laptops.py`,
@@ -171,6 +177,8 @@ Other folders next to them, so nobody is confused:
 - Auto Purchasing: check on `heavy-au`, retries on proxy and refused pages, one job per store, laptops declare
   their stores, the bot's own "STOPPED" line is shown as the error. Order bot now retries Chrome start once and
   says which Chrome holds the profile when it still fails.
+- Second US store group (2026-12-29): AMH, SSL (Reverb and Etsy), AHJ, AUL (Etsy only). One fetch laptop for all four,
+  buying on other laptops, SoftEther IPs. Built and tested without a browser; first real try is AMH with 1 or 2 orders.
 - One-click listing laptops (2026-12-24): built and tested without a browser; first real try on one laptop still to do.
 - Other recent streams: Temporary OFS, vendor portal (inventory upload, Vendor POs), vendor feeds (V8, Nora,
   Wallkoala, Costway), Reverb listing bot pacing.

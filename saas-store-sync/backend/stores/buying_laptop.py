@@ -1,22 +1,33 @@
-"""The one-click buying laptop: buys the US orders of one owner's stores, set up with one file (Orders, Buying laptop).
+"""One-click buying laptops: each buys the US orders of its own stores, set up with one file (Orders, Buying laptops).
 
-It is an ``IngestToken`` with the scopes ``order-bot`` and ``order-buy``. The app tells it which stores and purchase
-accounts there are; the last 4 digits of each store's card are typed on the laptop and stay there. Laptops set up by
-hand (AU, and the US one before this) keep their plain ``order-bot`` token and work as before.
+A laptop is an ``IngestToken`` with the scopes ``order-bot`` and ``order-buy``. Its ``stores`` are the names of the
+stores it was given; an order goes only to the laptop of its store. A laptop without a list (the first one, from before
+there could be several) buys for every US store that no other laptop was given.
+
+The app tells a laptop which stores and purchase accounts it has; the last 4 digits of each store's card are typed on
+the laptop and stay there. Laptops set up by hand (AU, and the US one before this) keep their plain ``order-bot`` token
+and work as before, except that they get no order of a store that was given to a buying laptop.
 """
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import timedelta
 
+from django.db import transaction
 from django.utils import timezone
 
+from .fetch_laptops import laptop_stores, norm_name
 from .models import AutoOrderRun, Store
 
 BUY_SCOPE = 'order-buy'
 REGION = 'USA'
-LABEL = 'US buying laptop'
+LABEL_ENDING = ' buying laptop'
+FIRST_NAME = 'US'
+# The jobs of an order. Tracking and Fetch jobs have their own rules.
+ORDER_KINDS = (AutoOrderRun.Kind.RUN, AutoOrderRun.Kind.PURCHASE, AutoOrderRun.Kind.LOOKUP_ORDER,
+               AutoOrderRun.Kind.READ_PRODUCT)
 WORKING_MINUTES = 10      # a job the laptop reported on this recently is really in work
 OTHERS_SEEN = timedelta(days=2)
 
@@ -25,16 +36,55 @@ def is_buying_laptop(token) -> bool:
     return BUY_SCOPE in (token.scopes or [])
 
 
+def laptop_name(token) -> str:
+    """'AMH' of the 'AMH buying laptop'."""
+    return token.label.removesuffix(LABEL_ENDING)
+
+
+def given_to(token, store) -> bool:
+    return is_buying_laptop(token) and store.region == REGION and token.created_by_id == store.user_id \
+        and norm_name(store.name) in laptop_stores(token)
+
+
+def buyers_for(store, found) -> list:
+    """The laptops among the tokens ``found`` that get this store's orders: only the one the store was given to, else
+    every laptop without a list of stores."""
+    return [t for t in found if given_to(t, store)] or \
+        [t for t in found if not (is_buying_laptop(t) and laptop_stores(t))]
+
+
+def given_store_ids(found) -> list:
+    """Ids of the US stores that were given to one of these laptops."""
+    names = {(t.created_by_id, name) for t in found if is_buying_laptop(t) for name in laptop_stores(t)}
+    if not names:
+        return []
+    rows = Store.objects.filter(region=REGION, user_id__in={owner for owner, _ in names}).values_list('id', 'user_id', 'name')
+    return [pk for pk, owner, name in rows if (owner, norm_name(name)) in names]
+
+
+def own_jobs(runs, token):
+    """Out of these jobs, the ones this laptop may take. ``token``: any order bot laptop except a fetch laptop."""
+    if is_buying_laptop(token) and laptop_stores(token):
+        return runs.filter(store_id__in=given_store_ids([token]))
+    return runs.exclude(kind__in=ORDER_KINDS, store_id__in=given_store_ids(tokens(token.created_by_id)))
+
+
 def buying_stores(owner_id) -> list:
     """The owner's US stores with an Auto buying vendor."""
     return [s for s in Store.objects.filter(user_id=owner_id, region=REGION, orphaned_at__isnull=True)
             .select_related('user', 'marketplace').order_by('name') if s.is_auto_purchase]
 
 
+def stores_of(token) -> list:
+    """The stores this laptop buys for."""
+    found = tokens(token.created_by_id)
+    return [s for s in buying_stores(token.created_by_id) if any(t.pk == token.pk for t in buyers_for(s, found))]
+
+
 def purchase_accounts(stores) -> tuple[list[dict], list[dict]]:
-    """(accounts these stores buy with, [{store, vendor}] without an account). The account is chosen the same way as
-    when an order is bought."""
-    from listings.auto_purchase_jobs import purchase_account_for
+    """(accounts these stores buy with, [{store, vendor, choose}] without an account). The account is chosen the same
+    way as when an order is bought. ``choose``: there are several, and the store does not say which one."""
+    from listings.auto_purchase_jobs import owner_accounts, purchase_account_for
 
     from .auto_buy import auto_buy_vendor_codes
 
@@ -46,7 +96,8 @@ def purchase_accounts(stores) -> tuple[list[dict], list[dict]]:
                 continue
             account = purchase_account_for(store, vendor)
             if account is None:
-                missing.append({'store': store.name, 'vendor': labels.get(vendor, vendor)})
+                missing.append({'store': store.name, 'vendor': labels.get(vendor, vendor),
+                                'choose': owner_accounts(store, vendor).exists()})
                 continue
             row = accounts.setdefault(account.id, {
                 'name': account.name, 'vendor': account.vendor, 'email': account.email, 'stores': []})
@@ -54,11 +105,14 @@ def purchase_accounts(stores) -> tuple[list[dict], list[dict]]:
     return list(accounts.values()), missing
 
 
-def tokens(owner_id) -> list:
+def tokens(owner_id=None) -> list:
+    """The active buying laptops of this owner (None: of everybody), the one without a list of stores first."""
     from catalog.models import IngestToken
 
-    return [t for t in IngestToken.objects.filter(is_active=True, created_by_id=owner_id).order_by('-created_at')
-            if is_buying_laptop(t)]
+    found = IngestToken.objects.filter(is_active=True).order_by('label', '-created_at')
+    if owner_id:
+        found = found.filter(created_by_id=owner_id)
+    return sorted((t for t in found if is_buying_laptop(t)), key=lambda t: bool(laptop_stores(t)))
 
 
 def working_on(token) -> AutoOrderRun | None:
@@ -71,18 +125,76 @@ def working_on(token) -> AutoOrderRun | None:
               ).select_related('store').first()
 
 
-def create_token(owner_id):
-    """A new token for the owner's buying laptop; the earlier one stops working. Returns (token, plaintext)."""
+class LaptopError(ValueError):
+    """What the person has to change, in plain words."""
+
+
+def _give(owner_id, names, laptop=None) -> tuple[list, list]:
+    """(the names as the stores have them, the other laptops that lose one of them, not saved yet)."""
+    wanted = {norm_name(n) for n in names or []}
+    stores = [s.name for s in buying_stores(owner_id) if norm_name(s.name) in wanted]
+    if not stores or len(stores) != len(wanted):
+        raise LaptopError('Choose the stores this laptop buys for.')
+    others = []
+    for other in tokens(owner_id):
+        if (laptop is not None and other.pk == laptop.pk) or not wanted & set(laptop_stores(other)):
+            continue
+        other.stores = [n for n in other.stores if norm_name(n) not in wanted]
+        if not other.stores:  # an empty list would mean: every store that is left
+            raise LaptopError(f'The {other.label} would have no store left. Remove that laptop first, or give it '
+                              'another store.')
+        others.append(other)
+    return stores, others
+
+
+def set_stores(token, names) -> None:
+    """Give the laptop these stores. The laptop that had one of them loses it."""
+    token.stores, others = _give(token.created_by_id, names, token)
+    with transaction.atomic():
+        for t in (*others, token):
+            t.save(update_fields=['stores'])
+
+
+def _new_token(owner_id, label, stores):
     from catalog.models import IngestToken
 
-    for old in tokens(owner_id):
-        old.is_active = False
-        old.save(update_fields=['is_active'])
     raw = secrets.token_urlsafe(48)
-    token = IngestToken.objects.create(
-        label=LABEL, token_hash=hashlib.sha256(raw.encode('utf-8')).hexdigest(), token_prefix=raw[:8],
-        scopes=['order-bot', BUY_SCOPE], created_by_id=owner_id)
-    return token, raw
+    IngestToken.objects.create(
+        label=label, token_hash=hashlib.sha256(raw.encode('utf-8')).hexdigest(), token_prefix=raw[:8],
+        scopes=['order-bot', BUY_SCOPE], created_by_id=owner_id, stores=stores)
+    return raw
+
+
+def clean_name(name) -> str:
+    """'AMH' for ' AMH buying laptop '."""
+    name = ' '.join(str(name or '').split())
+    return re.sub(r'\s*buying laptop$', '', name, flags=re.IGNORECASE)
+
+
+def add_laptop(owner_id, name, stores) -> str:
+    """One more buying laptop. Returns its token in plain text; every other laptop keeps working."""
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,39}', name):
+        raise LaptopError('Give the laptop a name of at most 40 letters, numbers and spaces, for example AMH.')
+    # A job is remembered with the label of its laptop, so no two laptops may have the same one.
+    if any(laptop_name(t).lower() == name.lower() for t in tokens(owner_id)):
+        raise LaptopError(f'There is already a laptop with the name {name}. Choose another name.')
+    stores, others = _give(owner_id, stores)
+    with transaction.atomic():
+        for other in others:
+            other.save(update_fields=['stores'])
+        return _new_token(owner_id, name + LABEL_ENDING, stores)
+
+
+def new_setup(token) -> str:
+    """A new token for the same laptop (or the one that takes its place); the earlier one stops working."""
+    with transaction.atomic():
+        remove(token)
+        return _new_token(token.created_by_id, token.label, token.stores)
+
+
+def remove(token) -> None:
+    token.is_active = False
+    token.save(update_fields=['is_active'])
 
 
 def other_buyers(owner_id) -> list[dict]:
@@ -104,31 +216,40 @@ def other_buyers(owner_id) -> list[dict]:
     return out
 
 
-def status(owner_id) -> dict:
-    """Everything the Buying laptop window shows."""
+def _laptop(token, stores, accounts) -> dict:
     from .auto_order_bot import ONLINE_SECONDS, agent_seen
+    from .fetch_laptops import last_poll
 
-    stores = buying_stores(owner_id)
-    accounts, missing = purchase_accounts(stores)
-    token = next(iter(tokens(owner_id)), None)
-    laptop, cards = None, None
-    if token is not None:
-        seen = agent_seen(token, 'order')
-        poll = token.last_poll.get('order') if isinstance(token.last_poll, dict) else None
-        if seen and isinstance(poll, dict):
-            cards = {_key(n) for n in str(poll.get('cards') or '').split(',') if n.strip()}
-        run = working_on(token)
-        laptop = {
-            'id': str(token.id), 'label': token.label, 'seen_at': seen.isoformat() if seen else None,
-            'online': bool(seen and timezone.now() - seen <= timedelta(seconds=ONLINE_SECONDS)),
-            'version': str((poll or {}).get('version') or '')[:7], 'busy_store': run.store.name if run else '',
-        }
+    seen, poll, run = agent_seen(token, 'order'), last_poll(token), working_on(token)
+    # None until the laptop has told which of its stores have a card.
+    cards = {norm_name(n) for n in str(poll.get('cards') or '').split(',') if n.strip()} if seen and poll else None
     return {
-        'laptop': laptop, 'accounts': accounts, 'missing_accounts': missing, 'others': other_buyers(owner_id),
-        # has_card: null until the laptop has told which stores have one.
-        'stores': [{'name': s.name, 'has_card': None if cards is None else _key(s.name) in cards} for s in stores],
+        'id': str(token.id), 'name': laptop_name(token), 'label': token.label,
+        'seen_at': seen.isoformat() if seen else None,
+        'online': bool(seen and timezone.now() - seen <= timedelta(seconds=ONLINE_SECONDS)),
+        'version': str(poll.get('version') or '')[:7], 'busy_store': run.store.name if run else '',
+        'takes_the_rest': not laptop_stores(token), 'accounts': accounts,
+        'stores': [{'name': s.name, 'has_card': None if cards is None else norm_name(s.name) in cards} for s in stores],
     }
 
 
-def _key(name) -> str:
-    return ' '.join(str(name or '').split()).lower()
+def status(owner_id) -> dict:
+    """Everything the Buying laptops window shows."""
+    found, stores = tokens(owner_id), buying_stores(owner_id)
+    of_laptop = {t.pk: [] for t in found}
+    left = []
+    for store in stores:
+        token = next(iter(buyers_for(store, found)), None)
+        (left if token is None else of_laptop[token.pk]).append(store)
+    laptops, on = [], {}
+    for token in found:
+        accounts, _ = purchase_accounts(of_laptop[token.pk])
+        laptops.append(_laptop(token, of_laptop[token.pk], accounts))
+        for account in accounts:
+            on.setdefault(account['name'], []).append(laptop_name(token))
+    return {
+        'laptops': laptops, 'stores': [s.name for s in stores], 'no_laptop': [s.name for s in left],
+        'missing_accounts': purchase_accounts(stores)[1], 'others': other_buyers(owner_id),
+        # The shop would see one account at two places at the same time.
+        'shared_accounts': [{'name': name, 'laptops': names} for name, names in on.items() if len(names) > 1],
+    }

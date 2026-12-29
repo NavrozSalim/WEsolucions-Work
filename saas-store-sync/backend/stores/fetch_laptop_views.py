@@ -70,17 +70,19 @@ class FetchLaptopsView(APIView):
 
     def post(self, request):
         account = fl.account_name(request.data.get('account'))
-        owners = [owner for owner, name in _accounts(request.user) if name == account]
+        accounts = _accounts(request.user)
+        owners = [owner for owner, name in accounts if name == account]
         if not owners:
             return Response({'detail': 'Choose one of your US Reverb or Etsy accounts. Its store needs an Auto buying '
                                        'vendor on the Auto Purchasing step.'}, status=status.HTTP_400_BAD_REQUEST)
         owner = request.user.id if request.user.id in owners else owners[0]
+        shops = {fl.marketplace_code(s) for s in accounts[(owner, account)]}
         try:
-            fetch_setup_file(app_address(request), account, 'x' * 20)  # check the values before the old laptop stops working
+            fetch_setup_file(app_address(request), account, 'x' * 20, shops)  # check the values before the old laptop stops working
         except ValueError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         _, raw = fl.create_token(owner, account)
-        res = HttpResponse(fetch_setup_file(app_address(request), account, raw), content_type='application/octet-stream')
+        res = HttpResponse(fetch_setup_file(app_address(request), account, raw, shops), content_type='application/octet-stream')
         name = re.sub(r'[^A-Za-z0-9-]+', '-', account).strip('-') or 'store'
         res['Content-Disposition'] = f'attachment; filename="{name}-fetch-laptop-setup.bat"'
         res['Cache-Control'] = 'no-store'
