@@ -133,6 +133,8 @@ function StoresForm({ laptop, data, busy, onSave, onBack }) {
                 </div>
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                     A Reverb store and its Etsy store belong on the same laptop when they buy with the same account.
+                    One laptop can also buy for stores in Chrome and stores in Edge: tick them all here, and its setup asks
+                    for each purchase account which browser it is in.
                 </p>
             </fieldset>
             <div className="flex flex-wrap items-center justify-end gap-2">
