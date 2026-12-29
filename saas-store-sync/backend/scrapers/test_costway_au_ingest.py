@@ -122,6 +122,33 @@ class LoadCostwayCsvTests(unittest.TestCase):
         self.assertEqual(entry['Posted Price'], 109.95)
         self.assertEqual(entry['Posted Inventory'], 5)
 
+    def test_a_negative_qty_is_sold_out_not_an_unreadable_row(self):
+        row = ['CM22824', '78934052', 'Tree', 'Desc', '68.95', 'Decor', 'https://au.costway.com/tree.html', '-10', '17.79']
+        path = _write_csv([COSTWAY_FEED_HEADER, [*row, 'http://au.costway.com/a.jpg', ' http://au.costway.com/b.jpg']])
+        stats = {}
+        try:
+            lookup, _, _ = load_costway_via_csv(path, stats=stats)
+        finally:
+            os.unlink(path)
+        entry = lookup['78934052-CM22824']
+        self.assertEqual((entry['Posted Price'], entry['Posted Inventory']), (68.95, 0))
+        self.assertEqual(stats, {'rows': 1, 'priced': 1, 'skipped': 0})
+
+    def test_item_no_without_its_leading_zero_is_the_same_product(self):
+        path = _write_csv([
+            COSTWAY_FEED_HEADER,
+            ['SP37449FS', '08769143', 'Barre', 'Desc', '99.95', 'Toys', 'https://au.costway.com/barre.html', '66', '9.1', ''],
+        ])
+        try:
+            lookup, compact, _ = load_costway_via_csv(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(list(lookup), ['08769143-SP37449FS'])
+        for sku in ('COW-8769143-SP37449FS-New', 'COW-08769143-SP37449FS-New'):
+            hit = lookup_costway_price_stock(lookup, compact, vendor_id='SP37449FS', sku=sku)
+            self.assertEqual((hit['Posted Price'], hit['Posted Inventory']), (99.95, 66))
+        self.assertIsNone(lookup_costway_price_stock(lookup, compact, sku='COW-769143-SP37449FS-New'))
+
     def test_weight_is_not_used_as_qty(self):
         lookup, _, _ = load_costway_via_csv(self.path)
         self.assertEqual(lookup['73982054-TP10003']['Posted Inventory'], 5)

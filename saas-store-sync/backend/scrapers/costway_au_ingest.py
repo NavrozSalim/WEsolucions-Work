@@ -340,7 +340,7 @@ def _cell(row, idx):
 
 
 _BARE_PRICE_RE = re.compile(r"^\$?\d+(?:\.\d+)?$")
-_BARE_QTY_RE = re.compile(r"^\d+$")
+_BARE_QTY_RE = re.compile(r"^-?\d+$")
 _PRODUCT_URL_RE = re.compile(
     r"https?://[^\s\"']*costway\.com/[^\s\"']+\.html",
     re.IGNORECASE,
@@ -349,7 +349,7 @@ _PRODUCT_URL_RE = re.compile(
 # Description splits the earlier columns.
 _PRICE_QTY_NEAR_URL_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*,\s*[^,\n]{0,120}?,\s*"
-    r"(https?://[^\s,\"']*costway\.com/[^\s,\"']+\.html)\s*,\s*(\d+)",
+    r"(https?://[^\s,\"']*costway\.com/[^\s,\"']+\.html)\s*,\s*(-?\d+)",
     re.IGNORECASE,
 )
 
@@ -363,10 +363,11 @@ def _bare_price(value):
 
 
 def _bare_qty(value):
+    """Whole number. Costway writes sold out as a negative number (-10), so that is stock 0."""
     text = str(value or "").strip()
     if not _BARE_QTY_RE.match(text):
         return None
-    return int(text)
+    return max(0, int(text))
 
 
 def _is_image_url(text: str) -> bool:
@@ -409,7 +410,7 @@ def _anchored_price_qty_link(row):
         if buried:
             return (
                 round_precise(float(buried.group(1)), 2),
-                int(buried.group(3)),
+                max(0, int(buried.group(3))),
                 buried.group(2),
             )
     return None
@@ -494,6 +495,9 @@ def load_costway_via_csv(path: str, *, stats: dict | None = None) -> tuple[dict,
             ckey = compact_id(pair)
             if ckey:
                 lookup_compact[ckey] = entry
+            if pair.startswith("0"):
+                # Excel drops the leading 0 of Item NO., so listing SKUs often have 8769143 for 08769143.
+                lookup_compact.setdefault(compact_id(pair.lstrip("0")), entry)
 
     if lookup and priced_rows == 0:
         logger.warning(

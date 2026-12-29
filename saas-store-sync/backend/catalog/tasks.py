@@ -688,6 +688,17 @@ def _can_keep_product(pm: ProductMapping, vendor_id: str) -> bool:
     return not ProductMapping.objects.filter(product=product).exclude(pk=pm.pk).exists()
 
 
+def _is_short_costway_id(vendor: Vendor, new_id: str, saved_id: str) -> bool:
+    """True when a file has PV10568 for a product saved as 25577270-PV10568.
+
+    Only the long ID is in the Costway file, so saving the short one would lose the price and
+    stock of every store that shares the product.
+    """
+    from scrapers.costway_au_ingest import is_costway_vendor_code
+
+    return is_costway_vendor_code(vendor.code) and saved_id.lower().endswith(f'-{new_id.lower()}')
+
+
 def _get_or_create_product(vendor: Vendor, row: CatalogUploadRow, *, store) -> Product:
     """Get or create Product from row."""
     from catalog.vendor_url_resolve import resolve_vendor_url_for_row, sync_product_vendor_url_from_row
@@ -748,7 +759,8 @@ def _get_or_create_product(vendor: Vendor, row: CatalogUploadRow, *, store) -> P
             listed.product = product
             listed.save(update_fields=['product'])
     sync_product_vendor_url_from_row(product, vendor, row)
-    if inv_vendor_id and product.inventory_vendor_id != inv_vendor_id:
+    saved_id = product.inventory_vendor_id or ''
+    if inv_vendor_id and saved_id != inv_vendor_id and not _is_short_costway_id(vendor, inv_vendor_id, saved_id):
         product.inventory_vendor_id = inv_vendor_id
         product.save(update_fields=['inventory_vendor_id'])
     return product

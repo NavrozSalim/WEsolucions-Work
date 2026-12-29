@@ -132,7 +132,7 @@ class ShopifyCatalogTemplateTests(TestCase):
         self.assertEqual(self._active().get().id, old.id)
 
     def test_a_renamed_costway_vendor_id_is_still_the_same_row(self):
-        """rename_costway_vendor_ids saves PV10568 as 25577270-PV10568; files may have either one."""
+        """Files may have PV10568 or 25577270-PV10568. The long one stays: only that is in the Costway file."""
         for saved, in_file in (('25577270-PV10568', 'PV10568'), ('PV10568', '25577270-PV10568')):
             for shared in (False, True):
                 with self.subTest(saved=saved, in_file=in_file, shared=shared):
@@ -145,7 +145,7 @@ class ShopifyCatalogTemplateTests(TestCase):
                     _, result = self._sync(COLUMNS, self._row(vendor_id=in_file))
                     self.assertEqual((result['added'], result['updated']), (0, 1))
                     pm = self._active().get()
-                    self.assertEqual((pm.id, pm.product.inventory_vendor_id), (old.id, in_file))
+                    self.assertEqual((pm.id, pm.product.inventory_vendor_id), (old.id, '25577270-PV10568'))
                     Product.objects.filter(owner=self.user).delete()
 
     def test_a_new_vendor_id_does_not_change_the_product_of_another_store(self):
