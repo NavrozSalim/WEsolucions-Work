@@ -5,6 +5,10 @@
 # DATABASE_URL and REDIS_URL must reach the main app.
 #
 #   docker compose -f docker-compose.au-Data-scraper.prod.yml --env-file .env.prod up -d --build
+#
+# AU price scraping and Auto Purchasing checks (queue heavy-au) run only on the AU Scraper
+# server (docker-compose.au-scraper.prod.yml). This server runs discovery and the Costway feed,
+# so celery_worker_au is off unless started on purpose with --profile au-catalog.
 
 x-au-image: &au-image
   image: saas-store-sync-au-scraper
@@ -78,6 +82,8 @@ x-au-env: &au-env
 services:
   celery_worker_au:
     <<: *au-image
+    # Off by default: heavy-au belongs to the AU Scraper server only.
+    profiles: ["au-catalog"]
     command: >-
       celery -A core worker -l info
       -Q heavy-au
