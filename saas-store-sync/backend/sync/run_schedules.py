@@ -28,6 +28,12 @@ still sends every listing's last price and stock (vendors with their own times i
 Queue. One run per store at a time. A due run is saved as ``waiting`` and the minute
 checker starts it when the store is free (no other run, no scrape, no store update,
 no marketplace push). A run that waits longer than ``MAX_QUEUE_WAIT`` is skipped.
+
+File runs. Costway, Vevor and V8 only read a file, so on inventory-only stores their own
+run times do not wait for a browser scrape, or for the run that waits for one: a slow eBay
+or Amazon scrape used to outlast ``MAX_QUEUE_WAIT`` and their runs were skipped for days.
+A file run reads its own vendor's file only, one file run per store at a time, and shares
+the store's one marketplace push: whichever run comes second waits for the first.
 """
 from __future__ import annotations
 
@@ -63,6 +69,9 @@ RUN_STALE = timedelta(minutes=45)
 # The final marketplace push sends no heartbeats; during it a run stays alive this long
 # (a managed push may run for hours; ``push_store_inventory`` allows 5).
 PUSH_STALE = timedelta(hours=6)
+# A file run and a browser run can end together: the second push waits this long for the first.
+PUSH_LOCK_WAIT_SEC = 60 * 60
+PUSH_LOCK_POLL_SEC = 5
 # Heartbeats are written at most this often.
 HEARTBEAT_EVERY_SEC = 60
 # Manual "Update now" runs (StoreSyncRun) count as busy for this long.
@@ -381,6 +390,54 @@ def _push_running(store) -> bool:
         return False
 
 
+_FILE_VENDOR_RE = re.compile(r'^(vevor|costway)([_-]?au)?$', re.IGNORECASE)
+
+
+def _file_kind(store, vendor) -> str:
+    """'vevor' / 'costway' / 'v8' when a run of this vendor only reads a file, else ''."""
+    from scrapers.v8_ingest import is_v8_vendor_code
+
+    if vendor is None or _is_managed(store):
+        return ''
+    code = (getattr(vendor, 'code', '') or '').strip()
+    match = _FILE_VENDOR_RE.match(code)
+    if match:
+        return match.group(1).lower()
+    return 'v8' if is_v8_vendor_code(code) else ''
+
+
+def _live_runs(store_id, now_utc=None) -> list:
+    from sync.models import ScheduledRun
+
+    return list(
+        ScheduledRun.objects.filter(_alive_q(now_utc or timezone.now()), store_id=store_id)
+        .select_related('vendor')
+    )
+
+
+def _file_run_busy_reason(store, vendor_id, now_utc) -> str:
+    """Why a file run cannot start now. A browser scrape of other vendors does not count."""
+    from catalog.models import StoreCatalogCeleryScrapeState
+
+    for active in _live_runs(store.id, now_utc):
+        name = _run_name(active.kind, active.vendor_id, active.vendor)
+        if _file_kind(store, active.vendor):
+            return f'{name} is running'
+        if (active.summary or {}).get('phase') == 'push':
+            return f'{name} is sending to the marketplace'
+        if active.vendor_id is None and vendor_id not in _excluded_vendor_ids(store, active.kind):
+            return f'{name} is running'  # that run covers this vendor too
+    if StoreCatalogCeleryScrapeState.objects.filter(
+        store_id=store.id, scrape_vendor_id=str(vendor_id),
+    ).exists():
+        return 'a scrape of this vendor is running'
+    if _store_update_running(store, now_utc):
+        return 'a store update is running'
+    if _push_running(store):
+        return 'a marketplace sync is running'
+    return ''
+
+
 def store_busy_reason(store, now_utc=None) -> str:
     """Why a new run cannot start on this store now ('' when it is free)."""
     from sync.models import ScheduledRun
@@ -402,14 +459,22 @@ def store_busy_reason(store, now_utc=None) -> str:
     return ''
 
 
-def run_hold_active(store_id) -> bool:
-    """True while a scheduled run is going on this store (per-row marketplace pushes are held)."""
-    from sync.models import ScheduledRun
+def run_hold_active(store_id, vendor_id=None) -> bool:
+    """True while a scheduled run is going on this store (per-row marketplace pushes are held).
 
+    With ``vendor_id``, a file run of another vendor does not count: it never sends that
+    vendor's rows, so holding them would leave a sold-out listing live until its next run.
+    """
     if not store_id:
         return False
     try:
-        return ScheduledRun.objects.filter(_alive_q(timezone.now()), store_id=store_id).exists()
+        runs = _live_runs(store_id)
+        if vendor_id is None or not runs:
+            return bool(runs)
+        from stores.models import Store
+
+        store = Store.objects.only('id', 'management_mode').get(pk=store_id)
+        return any(run.vendor_id == vendor_id or not _file_kind(store, run.vendor) for run in runs)
     except Exception:  # noqa: BLE001 — never block a scrape on this check
         logger.exception('run_hold_active check failed store=%s', store_id)
         return False
@@ -469,7 +534,10 @@ def expire_runs(now_utc=None) -> None:
 
 
 def try_start_next(store_id, now_utc=None):
-    """Start the oldest waiting run of this store if the store is free. Returns the run or None."""
+    """Start the oldest waiting run of this store that can start. Returns the run or None.
+
+    A run starts when the store is free; a file run also next to a browser scrape.
+    """
     from stores.models import Store
     from sync.models import ScheduledRun
 
@@ -486,23 +554,27 @@ def try_start_next(store_id, now_utc=None):
         )
         if not waiting:
             return None
-        reason = store_busy_reason(store, now_utc)
-        if reason:
-            for run in waiting:
-                summary = dict(run.summary or {})
-                if summary.get('wait_logged'):
-                    continue
-                summary['wait_logged'] = True
-                ScheduledRun.objects.filter(pk=run.pk).update(summary=summary)
-                _log(
-                    store,
-                    f'{_run_name(run.kind, run.vendor_id, run.vendor)} is waiting: {reason}. '
-                    'It starts when that finishes.',
-                    f'{_action_prefix(run.kind)}_waiting',
-                    {'reason': reason, 'run_id': str(run.id)},
-                )
+        store_reason = store_busy_reason(store, now_utc)
+        for run in waiting:
+            reason = store_reason
+            if reason and _file_kind(store, run.vendor):
+                reason = _file_run_busy_reason(store, run.vendor_id, now_utc)
+            if not reason:
+                break
+            summary = dict(run.summary or {})
+            if summary.get('wait_logged'):
+                continue
+            summary['wait_logged'] = True
+            ScheduledRun.objects.filter(pk=run.pk).update(summary=summary)
+            _log(
+                store,
+                f'{_run_name(run.kind, run.vendor_id, run.vendor)} is waiting: {reason}. '
+                'It starts when that finishes.',
+                f'{_action_prefix(run.kind)}_waiting',
+                {'reason': reason, 'run_id': str(run.id)},
+            )
+        else:
             return None
-        run = waiting[0]
         ScheduledRun.objects.filter(pk=run.pk).update(
             status=ScheduledRun.STATUS_RUNNING, started_at=now_utc, heartbeat_at=now_utc,
         )
@@ -702,28 +774,57 @@ def _catalog_reset_failed(store, include, exclude) -> int:
     )
 
 
+def _log_feed_problem(store, key, label, res) -> None:
+    if not isinstance(res, dict) or res.get('status') != 'failed':
+        return
+    _log(
+        store,
+        f'{label} feed refresh did not finish ({str(res.get("error") or "unknown error")[:200]}). '
+        f'Its listings stay Pending, so this run does not send them.',
+        'scheduled_run_warning',
+        {'vendor_feed': key},
+    )
+
+
+_FILE_LABEL = {'vevor': 'Vevor AU', 'costway': 'Costway AU', 'v8': 'V8'}
+
+
+def _file_scrape_pass(store, vendor_id, kind, heartbeat) -> dict:
+    """Read this vendor's file into its Pending rows. No browser scrape, no other vendor."""
+    from catalog.tasks import invoke_costway_au_ingest, run_v8_file_refresh, run_vevor_au_ingest
+
+    heartbeat(force=True)
+    try:
+        if kind == 'vevor':
+            res = run_vevor_au_ingest(str(store.id))
+        elif kind == 'costway':
+            res = invoke_costway_au_ingest(str(store.id))
+        else:
+            res = run_v8_file_refresh(str(store.id), vendor_id, on_row=heartbeat)
+    except Exception as exc:  # noqa: BLE001 — its rows stay Pending and are not sent
+        logger.exception('Scheduled run file refresh failed store=%s vendor=%s', store.id, kind)
+        res = {'status': 'failed', 'error': str(exc) or type(exc).__name__}
+    _log_feed_problem(store, kind, _FILE_LABEL[kind], res)
+    heartbeat(force=True)
+    return {}
+
+
 def _catalog_scrape_pass(store, source, heartbeat) -> dict:
     """Vendor feeds + live browser scrape, waiting for the scrape. Returns a stop reason or {}."""
     from sync.tasks import _run_browser_scrape_for_scheduled_update, _scheduled_ingest_refresh
 
     heartbeat(force=True)
+    # A file run going next to this one reads its own vendor's file.
+    own_file_runs = {_file_kind(store, run.vendor) for run in _live_runs(store.id)} - {''}
     try:
-        feeds = _scheduled_ingest_refresh(store) or {}
+        feeds = _scheduled_ingest_refresh(store, skip_feeds=own_file_runs) or {}
     except Exception as exc:  # noqa: BLE001 — one vendor feed must not stop the scrape
         logger.exception('Scheduled run ingest refresh failed store=%s', store.id)
         _log(store, f'Vendor feed refresh failed ({str(exc)[:200]}); continuing with the scrape.',
              'scheduled_run_warning')
         feeds = {}
-    for key, label in (('vevor', 'Vevor AU'), ('costway', 'Costway AU')):
-        res = feeds.get(key)
-        if isinstance(res, dict) and res.get('status') == 'failed':
-            _log(
-                store,
-                f'{label} feed refresh did not finish ({str(res.get("error") or "unknown error")[:200]}). '
-                f'Its listings stay Pending, so this run does not send them.',
-                'scheduled_run_warning',
-                {'vendor_feed': key},
-            )
+    for key in ('vevor', 'costway'):
+        _log_feed_problem(store, key, _FILE_LABEL[key], feeds.get(key))
     heartbeat(force=True)
     res = _run_browser_scrape_for_scheduled_update(store, source, on_poll=heartbeat) or {}
     heartbeat(force=True)
@@ -736,17 +837,44 @@ def _catalog_scrape_pass(store, source, heartbeat) -> dict:
     return {}
 
 
-def _catalog_push(store, run, include, exclude) -> dict:
+_PUSH_OWNER_PREFIX = 'scheduled-run:'
+
+
+def _take_push_lock(store_key, owner, heartbeat) -> bool:
+    """Take the store's push lock, waiting while another live scheduled run pushes.
+
+    A Manual sync is not waited for (as before): the caller skips its push.
+    """
+    from sync.models import ScheduledRun
+    from sync.push_listings_lock import get_push_listings_lock_owner, try_acquire_push_listings_lock
+
+    deadline = time.monotonic() + PUSH_LOCK_WAIT_SEC
+    while not try_acquire_push_listings_lock(store_key, owner):
+        holder = get_push_listings_lock_owner(store_key)
+        if holder is not None:  # None: released just now, so try again
+            if not holder.startswith(_PUSH_OWNER_PREFIX):
+                return False
+            run_id = holder[len(_PUSH_OWNER_PREFIX):]
+            if not ScheduledRun.objects.filter(_alive_q(timezone.now()), pk=run_id).exists():
+                return False
+        if time.monotonic() >= deadline:
+            return False
+        heartbeat()
+        time.sleep(PUSH_LOCK_POLL_SEC)
+    return True
+
+
+def _catalog_push(store, run, include, exclude, heartbeat) -> dict:
     """Manual sync push of the rows in scope, under the store's push lock."""
     from sync.push_listings_cancel import clear_push_listings_cancel, should_abort_push_listings
-    from sync.push_listings_lock import release_push_listings_lock, try_acquire_push_listings_lock
+    from sync.push_listings_lock import release_push_listings_lock
     from sync.tasks import _execute_store_push_listings_only, _store_can_push_to_marketplace
 
     if not _store_can_push_to_marketplace(store.id):
         return {'push': 'skipped_not_connected'}
     store_key = str(store.id)
-    owner = f'scheduled-run:{run.id}'
-    if not try_acquire_push_listings_lock(store_key, owner):
+    owner = f'{_PUSH_OWNER_PREFIX}{run.id}'
+    if not _take_push_lock(store_key, owner, heartbeat):
         return {'push': 'skipped_push_already_running'}
     try:
         if should_abort_push_listings(store_key):
@@ -798,6 +926,10 @@ def _mydeal_bot_upload(store, include, exclude) -> dict:
     except upload_runs.UploadRunError as exc:
         msg = str(exc)
         if 'already waiting or running' in msg:
+            # Another run's upload is still waiting for the laptop: send these vendors with it.
+            waiting = upload_runs.add_to_waiting_auto_run(store, vendor_ids)
+            if waiting is not None:
+                return {'push': 'queued', 'upload_run_id': str(waiting.id), 'upload_vendors': len(vendor_ids)}
             return {'push': 'skipped_upload_already_queued'}
         return {'push': 'skipped_upload_error', 'push_error': msg[:300]}
     return {'push': 'queued', 'upload_run_id': str(run.id), 'upload_vendors': len(vendor_ids)}
@@ -946,12 +1078,16 @@ def execute_run(run_id) -> dict:
     else:
         reset_all = lambda: _catalog_reset_all(store, include, exclude)  # noqa: E731
         reset_failed = lambda: _catalog_reset_failed(store, include, exclude)  # noqa: E731
-        scrape_pass = lambda: _catalog_scrape_pass(store, source, heartbeat)  # noqa: E731
+        file_kind = _file_kind(store, run.vendor)
+        if file_kind:
+            scrape_pass = lambda: _file_scrape_pass(store, vendor_id, file_kind, heartbeat)  # noqa: E731
+        else:
+            scrape_pass = lambda: _catalog_scrape_pass(store, source, heartbeat)  # noqa: E731
         failed_count = lambda: _catalog_failed_count(store, include, exclude)  # noqa: E731
         if _store_is_mydeal(store):
             push = lambda: _mydeal_bot_upload(store, include, exclude)  # noqa: E731
         else:
-            push = lambda: _catalog_push(store, run, include, exclude)  # noqa: E731
+            push = lambda: _catalog_push(store, run, include, exclude, heartbeat)  # noqa: E731
 
     summary = {
         'started_at': now.isoformat(),
@@ -1086,7 +1222,7 @@ def _push_result_note(summary) -> str:
     if push == 'skipped_not_connected':
         return ' Marketplace push skipped: the store is not connected.'
     if push == 'skipped_push_already_running':
-        return ' Marketplace push skipped: a Manual sync was already running.'
+        return ' Marketplace push skipped: another marketplace sync was still running.'
     if push == 'skipped_scrape_still_running':
         return ' Marketplace push skipped: the scrape is still running.'
     if push == 'queued':

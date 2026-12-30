@@ -3772,6 +3772,41 @@ def invoke_costway_au_ingest(store_id: str, *, job_id: str | None = None) -> dic
     return async_result.get(timeout=timeout, disable_sync_subtasks=False)
 
 
+def run_v8_file_refresh(store_id: str, vendor_id, *, on_row=None) -> dict:
+    """Apply the store's V8 file to its Pending V8 rows, without a scrape worker.
+
+    Same rules as the V8 rows of a store-wide scrape (``_apply_v8_stock``). For V8's own
+    run times, which do not wait for a browser scrape of the store's other vendors.
+    """
+    from stores.models import Store
+    from stores.v8 import load_store_v8
+    from sync.tasks import _build_store_vendor_pricing_inventory_caches
+
+    store = Store.objects.select_related('marketplace').get(id=store_id)
+    rows = list(
+        ProductMapping.objects.filter(
+            store=store, is_active=True, sync_status='pending', product__vendor_id=vendor_id,
+        ).select_related('product', 'product__vendor').order_by('id')
+    )
+    if not rows:
+        return {'status': 'skipped', 'reason': 'no_pending_v8', 'updated': 0, 'failed': 0}
+    price_by_vid, _price_fb, inv_by_vid, inv_fb = _build_store_vendor_pricing_inventory_caches(store)
+    v8_map, v8_vendor_pk = load_store_v8(store)
+    now = timezone.now()
+    failed = 0
+    for pm in rows:
+        if on_row is not None:
+            on_row()
+        if _apply_v8_stock(
+            pm, pm.product, None,
+            v8_map=v8_map, v8_vendor_pk=v8_vendor_pk,
+            inv_by_vid=inv_by_vid, inv_fb=inv_fb, price_by_vid=price_by_vid,
+            now=now, store=store,
+        ):
+            failed += 1
+    return {'status': 'ok', 'updated': len(rows) - failed, 'failed': failed}
+
+
 @shared_task(bind=True, max_retries=3)
 def catalog_update_task(self, upload_id: str):
     """

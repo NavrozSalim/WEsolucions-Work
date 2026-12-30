@@ -107,7 +107,8 @@ class ScheduledRun(models.Model):
     """One Auto Scraping or Scheduled Update run (store-wide or one vendor).
 
     Also the per-store queue: a run waits while the store is busy, and only one
-    run is ``running`` per store at a time. ``heartbeat_at`` moves while the run
+    run is ``running`` per store at a time (a Costway, Vevor or V8 run may go next to
+    one that waits for a browser scrape). ``heartbeat_at`` moves while the run
     is alive, so a run killed by a worker restart stops blocking the store.
     """
     STATUS_WAITING = 'waiting'

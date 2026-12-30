@@ -782,11 +782,13 @@ def _store_has_pending_costway_listings(store_id) -> bool:
     ).exists()
 
 
-def _scheduled_ingest_refresh(store) -> dict:
+def _scheduled_ingest_refresh(store, skip_feeds=()) -> dict:
     """
     After pending reset: refresh ingest-only vendors (Vevor XLSX feed inline on
     main; Costway CSV via AU ``feed-au`` worker and wait; HEB/Costco desktop
     jobs queued when applicable).
+
+    ``skip_feeds`` ('vevor', 'costway'): feeds that vendor's own run is reading now.
     """
     from catalog.ingest_views import SUPPORTED_VENDORS
     from catalog.models import HebScrapeJob
@@ -799,11 +801,11 @@ def _scheduled_ingest_refresh(store) -> dict:
 
     result = {'vevor': None, 'costway': None, 'desktop_jobs': []}
 
-    if _store_has_pending_vevor_listings(store.id):
+    if 'vevor' not in skip_feeds and _store_has_pending_vevor_listings(store.id):
         logger.info('Scheduled update: running Vevor AU feed ingest for store %s', store.name)
         result['vevor'] = run_vevor_au_ingest(str(store.id))
 
-    if _store_has_pending_costway_listings(store.id):
+    if 'costway' not in skip_feeds and _store_has_pending_costway_listings(store.id):
         logger.info(
             'Scheduled update: running Costway AU CSV ingest on feed-au for store %s',
             store.name,

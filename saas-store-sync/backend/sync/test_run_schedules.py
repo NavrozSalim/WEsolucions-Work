@@ -638,6 +638,34 @@ class MydealBotUploadTests(Base):
         self.assertEqual(second['push'], 'skipped_upload_already_queued')
         self.assertEqual(run.status, 'success')
 
+    def test_other_vendor_joins_the_scheduled_upload_that_waits_for_the_laptop(self):
+        from catalog.models import MydealUploadRun
+
+        for sku, vendor in (('c1', self.costco), ('a1', self.amazon)):
+            self._mapping(sku, 'scraped', vendor)
+            self._template(sku)
+            self._vendor_row(vendor, rs.KIND_UPDATE)
+        _, first = self._run(vendor=self.costco)
+        _, second = self._run(vendor=self.amazon)
+        self.assertEqual((second['push'], second['upload_run_id']), ('queued', first['upload_run_id']))
+        upload = MydealUploadRun.objects.get()
+        self.assertEqual([v['id'] for v in upload.vendors], [str(self.costco.id), str(self.amazon.id)])
+
+    def test_does_not_join_a_claimed_upload_or_one_a_person_started(self):
+        from catalog.models import MydealUploadRun
+
+        for sku, vendor in (('c1', self.costco), ('a1', self.amazon)):
+            self._mapping(sku, 'scraped', vendor)
+            self._template(sku)
+            self._vendor_row(vendor, rs.KIND_UPDATE)
+        self._run(vendor=self.costco)
+        for change in ({'status': MydealUploadRun.Status.RUNNING}, {'status': MydealUploadRun.Status.PENDING, 'user': self.user}):
+            with self.subTest(change=change):
+                MydealUploadRun.objects.update(**change)
+                _, result = self._run(vendor=self.amazon)
+                self.assertEqual(result['push'], 'skipped_upload_already_queued')
+                self.assertEqual(len(MydealUploadRun.objects.get().vendors), 1)
+
     def test_vendor_scrape_still_running_at_wait_limit_still_queues_upload(self):
         from catalog.models import MydealUploadRun
 

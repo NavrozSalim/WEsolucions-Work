@@ -164,11 +164,12 @@ def _push_held_for_auto_scrape(pm, store) -> bool:
     """No per-row marketplace push while an Auto Scraping / Scheduled Update run is active.
 
     Auto Scraping sends nothing; a Scheduled Update sends every row once at the end
-    (Failed rows with their stock 0).
+    (Failed rows with their stock 0). A Costway, Vevor or V8 run holds only its own rows.
     """
     from sync.run_schedules import run_hold_active
 
-    if not run_hold_active(getattr(store, 'id', None) or pm.store_id):
+    vendor_id = getattr(getattr(pm, 'product', None), 'vendor_id', None)
+    if not run_hold_active(getattr(store, 'id', None) or pm.store_id, vendor_id):
         return False
     logger.info(
         'Scheduled run active: marketplace push held pm=%s sku=%s',

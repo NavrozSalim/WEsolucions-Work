@@ -196,7 +196,7 @@ const PUSH_TEXT = {
     cancelled: 'marketplace push cancelled',
     failed: 'marketplace push failed',
     skipped_not_connected: 'not sent (store not connected)',
-    skipped_push_already_running: 'not sent (a Manual sync was running)',
+    skipped_push_already_running: 'not sent (another marketplace sync was running)',
     skipped_scrape_still_running: 'not sent (scrape still running)',
     queued: 'upload queued for the bot laptop',
     skipped_upload_already_queued: 'upload not queued (another upload was waiting or running)',
@@ -514,7 +514,8 @@ export function AutoSchedulingStep({
         <div className="space-y-4">
             <p className="text-sm text-slate-600 dark:text-slate-400">
                 Set when this store is scraped and updated. Runs on one store happen one at a time: a run that comes
-                due while another is going waits for it (up to 3 hours).
+                due while another is going waits for it (up to 3 hours). On inventory-only stores, Costway, Vevor and V8
+                vendor times do not wait for a slow website scrape, because they only read a file.
             </p>
             <ScheduleCard
                 kind="scrape"

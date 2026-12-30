@@ -155,6 +155,33 @@ def start_run(store, user, vendor_ids, kinds, *, dry_run: bool = False) -> Mydea
     return run
 
 
+def add_to_waiting_auto_run(store, vendor_ids) -> MydealUploadRun | None:
+    """Add vendors to the store's scheduled upload that no laptop has claimed yet.
+
+    The ZIP is built when the laptop claims the run, so it carries their current prices and
+    stock. Returns None when there is no such upload (claimed, or started by a person) or
+    it already has all these vendors.
+    """
+    names = {v['id']: v['name'] for v in vendor_template_summary(store)}
+    with transaction.atomic():
+        run = (
+            MydealUploadRun.objects.select_for_update()
+            .filter(store=store, status=MydealUploadRun.Status.PENDING, user__isnull=True, dry_run=False)
+            .first()
+        )
+        if run is None or set(run.kinds or []) != set(KINDS):
+            return None
+        have = {v.get('id') for v in run.vendors or []}
+        added = [{'id': vid, 'name': names[vid]} for vid in vendor_ids if vid in names and vid not in have]
+        if not added:
+            return None
+        run.vendors = [*(run.vendors or []), *added]
+        run.save(update_fields=['vendors'])
+    _activity(run, f"Added to the waiting marketplace upload: {', '.join(v['name'] for v in added)}.",
+              'mydeal_upload_queued')
+    return run
+
+
 def log_claimed(run: MydealUploadRun) -> None:
     laptop = f' {run.laptop}' if run.laptop else ''
     _activity(run, f'Inventory bot laptop{laptop} started the marketplace upload: {_what(run)}.',
@@ -282,6 +309,6 @@ def serialize_run(run: MydealUploadRun, *, with_log: bool = True) -> dict[str, A
 
 
 __all__ = [
-    'ACTIVE', 'LAPTOP_SCOPE', 'UNMAPPED_VENDOR', 'UploadRunError', 'cancel_run', 'finish_run', 'log_claimed',
-    'record_progress', 'result_line', 'run_zip', 'serialize_run', 'start_run',
+    'ACTIVE', 'LAPTOP_SCOPE', 'UNMAPPED_VENDOR', 'UploadRunError', 'add_to_waiting_auto_run', 'cancel_run',
+    'finish_run', 'log_claimed', 'record_progress', 'result_line', 'run_zip', 'serialize_run', 'start_run',
 ]
