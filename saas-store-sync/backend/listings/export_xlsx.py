@@ -6,6 +6,8 @@ from datetime import datetime
 
 from openpyxl import Workbook
 
+from .auto_purchase_jobs import order_day, stamp_day
+from .order_file_import import store_timezone
 from .order_service import build_order_details, enrich_order_line_items, listing_lookup_cache
 from .order_sheet import apply_order_edits
 
@@ -183,6 +185,7 @@ def build_orders_xlsx(orders, store) -> bytes:
 
     One row per line item, including customer contact, shipping address,
     SKU/source URL, totals, marketplace tracking, and app-submitted shipments.
+    Date and Paid at are days in the store's own time, the same days the date filter of the export goes by.
     """
     wb = Workbook()
     ws = wb.active
@@ -235,7 +238,7 @@ def build_orders_xlsx(orders, store) -> bytes:
     ]
     ws.append(headers)
 
-    listing_indexes = listing_lookup_cache(store)
+    listing_indexes, tz_name = listing_lookup_cache(store), store_timezone(store)
     for order in orders:
         details = build_order_details(
             order.raw_response_json,
@@ -262,11 +265,8 @@ def build_orders_xlsx(orders, store) -> bytes:
 
         order_id = order.invoice_number or order.external_order_key or ""
         order_key = order.external_order_key or ""
-        ordered_at = dates.get("orderedAt") or order.created_at
-        if not ordered_at and rev.get("created_at"):
-            ordered_at = rev.get("created_at")
-        date_str = _format_date_short(ordered_at)
-        paid_str = _format_date_short(dates.get("paidAt"))
+        date_str = _format_date_short(order_day(order, tz_name))
+        paid_str = _format_date_short(stamp_day(dates.get("paidAt"), tz_name) or dates.get("paidAt"))
         buyer = _customer_name(details, order.customer_info_json)
         email = str(customer.get("email") or "").strip()
         phone = str(customer.get("phone") or "").strip()

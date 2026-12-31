@@ -2,6 +2,7 @@
 import csv
 import io
 import logging
+from datetime import date
 
 from django.db.models import Q
 from django.http import HttpResponse
@@ -31,7 +32,17 @@ from . import (
     ticket_service,
 )
 from .errors import MarketplaceError
-from .models import InventorySyncStatus, ListingAction, ListingStatus, ListingUpload, MarketplaceOrder, StoreListing, SupportTicket
+from .models import (
+    InventorySyncStatus,
+    ListingAction,
+    ListingStatus,
+    ListingUpload,
+    MarketplaceOrder,
+    OrderStatus,
+    StoreListing,
+    SupportTicket,
+)
+from .order_file_import import store_timezone
 from .pagination import ListingPagination
 from .photo_upload import PhotoUploadError
 from .reverb import listings as reverb_listings
@@ -2042,16 +2053,37 @@ class StoreOrdersSheetView(APIView):
         })
 
 
+def _query_days(request) -> tuple:
+    """(first day, last day) of ``?date_from=2026-12-01&date_to=2026-12-15``, both included; None = no limit on that side.
+    ValueError with the text for the user when they are no days: never a file with other days than the chosen ones."""
+    days = []
+    for name in ('date_from', 'date_to'):
+        text = (request.query_params.get(name) or '').strip()
+        try:
+            days.append(date.fromisoformat(text) if text else None)
+        except ValueError:
+            raise ValueError(f'"{text[:20]}" is not a date.')
+    first, last = days
+    if first and last and first > last:
+        raise ValueError('The first day is after the last day.')
+    return first, last
+
+
 class StoreOrdersExportView(APIView):
     """Download store orders as an Excel (.xlsx) file.
 
-    Optional ``?status=paid`` (or any local OrderStatus value) filters rows.
+    Optional: ``?status=paid`` (any local OrderStatus value, or ``open`` = new and paid) and ``?date_from`` /
+    ``?date_to``, the days of the file's Date column, both included.
     Reverb and Etsy stores get the monthly sales and purchase sheet (``order_profit_sheet``).
     """
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
+        try:
+            first, last = _query_days(request)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         qs = (
             MarketplaceOrder.objects.filter(store=store)
             .select_related('store__marketplace', 'purchase_check')
@@ -2061,15 +2093,28 @@ class StoreOrdersExportView(APIView):
         status_filter = (request.query_params.get('status') or '').strip().lower()
         filtered = bool(status_filter) and status_filter not in ('all', '*')
         if filtered:
-            qs = qs.filter(status=status_filter)
+            qs = qs.filter(status__in=[OrderStatus.NEW, OrderStatus.PAID] if status_filter == 'open' else [status_filter])
         orders = list(qs)
 
-        if order_profit_sheet.marketplace_code(store) in order_profit_sheet.MARKETPLACES:
-            content, filename = order_profit_sheet.build_profit_sheet(orders, store)
+        sales_sheet = order_profit_sheet.marketplace_code(store) in order_profit_sheet.MARKETPLACES
+        period = order_profit_sheet.days_text(first, last)
+        if period:
+            tz_name = store_timezone(store)
+            # The same day as in the file's Date column.
+            days = {o.id: order_profit_sheet.order_day(o) if sales_sheet else export_xlsx.order_day(o, tz_name) for o in orders}
+            orders = [o for o in orders if (first or date.min) <= days[o.id] <= (last or date.max)]
+            if not orders:
+                chosen = ' with this status' if filtered else ''
+                return Response({'detail': f'There are no orders{chosen} for these days: {period}.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+
+        if sales_sheet:
+            content, filename = order_profit_sheet.build_profit_sheet(orders, store, first, last)
         else:
             content = export_xlsx.build_orders_xlsx(orders, store)
             safe_name = ''.join(c if c.isalnum() or c in '-_' else '_' for c in (store.name or 'store'))[:40]
-            filename = f"orders_{safe_name}{f'_{status_filter}' if filtered else ''}.xlsx"
+            parts = [safe_name, status_filter if filtered else '', period.replace(' ', '_')]
+            filename = f"orders_{'_'.join(p for p in parts if p)}.xlsx"
         response = HttpResponse(
             content,
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

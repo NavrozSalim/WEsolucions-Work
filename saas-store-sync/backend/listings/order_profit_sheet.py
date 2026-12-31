@@ -12,6 +12,7 @@ the money columns stay right.
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from datetime import date, datetime, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
 
@@ -22,7 +23,7 @@ from openpyxl.utils import get_column_letter
 
 from .export_xlsx import _customer_name, _workbook_response_bytes
 from .models import OrderStatus, PurchaseCheckStatus, PurchaseStatus, TrackingStatus
-from .order_service import build_order_details
+from .order_service import _order_dates, build_order_details
 from .order_sheet import apply_order_edits
 
 MARKETPLACES = {'reverb': 'Reverb', 'etsy': 'Etsy'}
@@ -79,8 +80,9 @@ def _raw(order) -> dict:
     return order.raw_response_json if isinstance(order.raw_response_json, dict) else {}
 
 
-def order_day(order, details) -> date:
-    value = (details.get('dates') or {}).get('orderedAt')
+def order_day(order) -> date:
+    """The day in the Date column. The export's date filter goes by it too."""
+    value = _order_dates(_raw(order)).get('orderedAt')
     if isinstance(value, datetime):
         return value.date()
     try:
@@ -374,8 +376,19 @@ def _month(day: date) -> str:
     return day.strftime('%B %Y')
 
 
-def build_profit_sheet(orders, store) -> tuple[bytes, str]:
-    """(the .xlsx, its file name) for these orders."""
+def days_text(first: date | None, last: date | None) -> str:
+    """The chosen days in words: '1 Dec 2026 to 15 Dec 2026', '12 Dec 2026', 'from 1 Dec 2026'; '' = every day."""
+    if first and last:
+        return _day_text(first) if first == last else f'{_day_text(first)} to {_day_text(last)}'
+    return f'from {_day_text(first)}' if first else f'until {_day_text(last)}' if last else ''
+
+
+def _whole_months(first: date | None, last: date | None) -> bool:
+    return bool(first and last and first.day == 1 and last.day == monthrange(last.year, last.month)[1])
+
+
+def build_profit_sheet(orders, store, first: date | None = None, last: date | None = None) -> tuple[bytes, str]:
+    """(the .xlsx, its file name) for these orders. ``first`` and ``last``: the days they were chosen by, for the name."""
     portal = MARKETPLACES.get(marketplace_code(store), '')
     paid, months = paid_in_jobs(orders), {}
     for order in orders:
@@ -383,7 +396,7 @@ def build_profit_sheet(orders, store) -> tuple[bytes, str]:
             build_order_details(order.raw_response_json, customer_info=order.customer_info_json,
                                 line_items=order.line_items_json, total_cents=order.total_amount_cents),
             order.edits_json)
-        day = order_day(order, details)
+        day = order_day(order)
         months.setdefault((day.year, day.month), []).append((day, order.created_at, order, details))
 
     wb = Workbook()
@@ -415,5 +428,7 @@ def build_profit_sheet(orders, store) -> tuple[bytes, str]:
         _new_sheet(wb, 'Orders')
     names = [_month(date(y, m, 1)) for y, m in sorted(months)]
     period = names[0] if len(names) == 1 else f'{names[0]} to {names[-1]}' if names else 'Orders'
+    if (first or last) and not _whole_months(first, last):
+        period = days_text(first, last)
     safe = ''.join(c if c.isascii() and (c.isalnum() or c in '-_ ') else '_' for c in (store.name or 'store'))[:40].strip()
     return _workbook_response_bytes(wb), f'{safe} {period}.xlsx'

@@ -97,6 +97,54 @@ class ProfitSheetTests(TestCase):
         self.assertEqual(wb['November 2026']['E2'].value, 'S01')
         self.assertIn('Alpha6 November 2026 to December 2026.xlsx', disposition)
 
+    def days(self, store, **params):
+        """The order numbers of the file, sheet by sheet, and the file's name."""
+        wb, disposition = self.export(store, **params)
+        return ({ws.title: [r[3] for r in ws.iter_rows(min_row=2, values_only=True)] for ws in wb},
+                disposition.split('filename=')[1].strip('"'))
+
+    def test_only_the_orders_of_the_chosen_days(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, *(reverb_row(key, day=day) for key, day in (
+            ('1', '2026-11-30'), ('2', '2026-12-01'), ('3', '2026-12-15'), ('4', '2026-12-16'), ('5', '2026-12-31'))))
+        for (first, last), want in {
+            ('2026-12-01', '2026-12-15'): ({'December 2026': ['2', '3']}, 'Alpha6 1 Dec 2026 to 15 Dec 2026.xlsx'),
+            ('2026-12-15', '2026-12-15'): ({'December 2026': ['3']}, 'Alpha6 15 Dec 2026.xlsx'),
+            ('2026-12-16', ''): ({'December 2026': ['4', '5']}, 'Alpha6 from 16 Dec 2026.xlsx'),
+            ('', '2026-12-01'): ({'December 2026': ['2'], 'November 2026': ['1']}, 'Alpha6 until 1 Dec 2026.xlsx'),
+            # a whole month has the name it always had
+            ('2026-12-01', '2026-12-31'): ({'December 2026': ['2', '3', '4', '5']}, 'Alpha6 December 2026.xlsx'),
+            ('2026-11-01', '2026-12-31'): ({'December 2026': ['2', '3', '4', '5'], 'November 2026': ['1']},
+                                           'Alpha6 November 2026 to December 2026.xlsx'),
+        }.items():
+            with self.subTest(first=first, last=last):
+                self.assertEqual(self.days(store, date_from=first, date_to=last), want)
+        ws = self.export(store, date_from='2026-12-15', date_to='2026-12-15')[0].active
+        self.assertEqual(self.cells(ws, 2, 'ABDE'), [1, datetime(2026, 12, 15), '3', 'S01'])
+
+    def test_chosen_days_and_status_go_together(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, *(reverb_row(str(n), day=f'2026-12-0{n}') for n in range(1, 5)))
+        for key, status in (('2', OrderStatus.CANCELLED), ('3', OrderStatus.NEW), ('4', OrderStatus.CANCELLED)):
+            MarketplaceOrder.objects.filter(external_order_key=key).update(status=status)
+        self.assertEqual(self.days(store, status='cancelled', date_to='2026-12-03')[0], {'December 2026': ['2']})
+        self.assertEqual(self.days(store, status='open')[0], {'December 2026': ['1', '3']})   # new and paid
+
+    def test_no_file_when_the_days_have_no_order_or_are_wrong(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row(day='2026-12-11'))
+        for params, want in (
+            ({'date_from': '2026-10-01', 'date_to': '2026-10-31'},
+             'There are no orders for these days: 1 Oct 2026 to 31 Oct 2026.'),
+            ({'date_from': '2026-12-11', 'status': 'refunded'},
+             'There are no orders with this status for these days: from 11 Dec 2026.'),
+            ({'date_from': '2026-12-15', 'date_to': '2026-12-01'}, 'The first day is after the last day.'),
+            ({'date_from': '12/01/2026'}, '"12/01/2026" is not a date.'),
+        ):
+            with self.subTest(params=params):
+                res = self.c.get(f'/api/v1/stores/{store.id}/orders/export/', params)
+                self.assertEqual((res.status_code, res.data['detail']), (400, want))
+
     def statuses(self, store, **params):
         """The Status column by order number."""
         ws = self.export(store, **params)[0].active

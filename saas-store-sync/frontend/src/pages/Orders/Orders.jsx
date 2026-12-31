@@ -70,6 +70,7 @@ import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../componen
 import DropdownMenu from '../../components/ui/DropdownMenu';
 import OrdersSheet, { sheetCellValue } from './OrdersSheet';
 import { ItemIdButton, itemIdLines, ItemIdModal } from './ItemIdModal';
+import ExportModal from './ExportModal';
 import FetchLaptops from './FetchLaptops';
 import BuyingLaptop from './BuyingLaptop';
 
@@ -1387,7 +1388,7 @@ export default function Orders() {
     const [cancelLoading, setCancelLoading] = useState(false);
     const [refundOrderRow, setRefundOrderRow] = useState(null);
     const [refundLoading, setRefundLoading] = useState(false);
-    const [exporting, setExporting] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [statusFilter, setStatusFilter] = useState(() => {
         if (initialStatus === 'open' || initialStatus === 'all') return initialStatus === 'open' ? 'open' : 'all';
         if (Object.prototype.hasOwnProperty.call(STATUS_LABELS, initialStatus)) return initialStatus;
@@ -2331,30 +2332,6 @@ export default function Orders() {
         return tabs;
     }, [orders, statusFilter, selectedStoreData?.auto_buy_vendor, vendorFiltered, vendorFilter, customerSearch]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const handleExportExcel = () => {
-        if (!selectedStore || exporting) return;
-        setExporting(true);
-        // Bot filters (buying / tracking / upload) are only on this page: the Excel then has every order.
-        const exportStatus = statusFilter === 'all' || BOT_FILTERS[statusFilter] ? undefined : statusFilter;
-        exportOrdersExcel(selectedStore, selectedStoreData?.name || '', {
-            status: exportStatus,
-        })
-            .then(() => {
-                const salesSheet = ['reverb', 'etsy'].includes((selectedStoreData?.marketplace_code || '').toLowerCase());
-                const scope = !exportStatus
-                    ? (salesSheet ? 'all orders, one sheet per month' : 'all orders')
-                    : `status “${STATUS_LABELS[statusFilter] || statusFilter}”`;
-                setMessage({ text: `Excel downloaded (${scope}).`, variant: 'success' });
-            })
-            .catch((err) => {
-                setMessage({
-                    text: err.message || err.response?.data?.detail || 'Failed to export orders.',
-                    variant: 'error',
-                });
-            })
-            .finally(() => setExporting(false));
-    };
-
     return (
         <div className={`@container/orders w-full min-w-0 space-y-4 wrap-anywhere ${canSelect && selectedIds.length ? 'pb-52 sm:pb-28 xl:pb-20' : ''}`}>
             <PageHeader
@@ -2692,11 +2669,12 @@ export default function Orders() {
                             variant="secondary"
                             size="sm"
                             className="w-full justify-center sm:w-auto"
-                            onClick={handleExportExcel}
-                            disabled={exporting || loading || filteredOrders.length === 0}
+                            onClick={() => setExportOpen(true)}
+                            disabled={loading || orders.length === 0}
+                            title="Choose the days and the status, then download the orders as an Excel file"
                         >
-                            <FileDown className={`mr-1.5 h-4 w-4 ${exporting ? 'opacity-50' : ''}`} />
-                            {exporting ? 'Exporting…' : 'Export Excel'}
+                            <FileDown className="mr-1.5 h-4 w-4" />
+                            Export Excel
                         </Button>
                         {(selectedStoreData?.marketplace_code || '').toLowerCase() === 'lasoo' && (
                             <Button
@@ -3370,6 +3348,20 @@ export default function Orders() {
                 </div>
             )}
 
+            {exportOpen && selectedStoreData && (
+                <ExportModal
+                    store={selectedStoreData}
+                    // Bot filters (buying / tracking / upload) are only on this page: the Excel has marketplace statuses.
+                    statusOptions={statusFilterOptions.filter((o) => !BOT_FILTERS[o.value]).map(({ value, label }) => ({ value, label }))}
+                    initialStatus={BOT_FILTERS[statusFilter] ? 'all' : statusFilter}
+                    onExport={(choice) => exportOrdersExcel(selectedStore, selectedStoreData.name || '', choice)}
+                    onDone={(scope) => {
+                        setExportOpen(false);
+                        setMessage({ text: `Excel downloaded (${scope}).`, variant: 'success' });
+                    }}
+                    onClose={() => setExportOpen(false)}
+                />
+            )}
             <UploadTrackingModal
                 open={uploadAllOpen}
                 storeId={selectedStore}

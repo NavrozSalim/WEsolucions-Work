@@ -408,10 +408,12 @@ export const partialRefundOrder = (storeId, orderId, data = {}) =>
 export const getOrderCancelReasons = (storeId) =>
     api.get(`/stores/${storeId}/orders/cancel-reasons/`);
 
-/** Download store orders as Excel (.xlsx). Optional status filter (e.g. paid). */
-export const exportOrdersExcel = (storeId, storeName = '', { status } = {}) => {
+/** Download store orders as Excel (.xlsx). Optional: a status (e.g. paid) and the days, 'YYYY-MM-DD', both included. */
+export const exportOrdersExcel = (storeId, storeName = '', { status, dateFrom, dateTo } = {}) => {
     const params = {};
     if (status && status !== 'all') params.status = status;
+    if (dateFrom) params.date_from = dateFrom;
+    if (dateTo) params.date_to = dateTo;
     const safe = String(storeName || storeId).replace(/[^\w.-]+/g, '_').slice(0, 40) || 'store';
     const suffix = status && status !== 'all' ? `_${status}` : '';
     return apiDownload(api, `/stores/${storeId}/orders/export/`, {

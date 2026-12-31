@@ -696,14 +696,18 @@ def check_file_fits_store(fmt: str, store) -> None:
         )
 
 
+def store_timezone(store) -> str:
+    """The store's own time zone (AU: Sydney, USA: New York)."""
+    return STORE_TIMEZONES.get((store.region or '').strip().upper(), STORE_TIMEZONES['AU'])
+
+
 def store_today(store, now=None) -> date:
-    """Today's date in the store's own time (AU: Sydney, USA: New York)."""
+    """Today's date in the store's own time."""
     from zoneinfo import ZoneInfo
 
     from django.utils import timezone
 
-    tz = ZoneInfo(STORE_TIMEZONES.get((store.region or '').strip().upper(), STORE_TIMEZONES['AU']))
-    return (now or timezone.now()).astimezone(tz).date()
+    return (now or timezone.now()).astimezone(ZoneInfo(store_timezone(store))).date()
 
 
 def _history_status(order: ParsedOrder) -> str:

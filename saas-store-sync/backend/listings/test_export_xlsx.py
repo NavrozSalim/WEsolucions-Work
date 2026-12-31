@@ -2,6 +2,7 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from openpyxl import load_workbook
+from rest_framework.test import APIClient
 import io
 
 from marketplace.models import Marketplace
@@ -111,3 +112,52 @@ class OrdersExportXlsxTests(TestCase):
         self.assertEqual(data["Tracking (marketplace)"], "9400TRACK")
         self.assertEqual(data["Tracking (submitted)"], "APP-TRACK-1")
         self.assertEqual(data["Order total"], 17.47)
+
+
+class OrdersExportDaysTests(TestCase):
+    """The date filter of an AU store whose marketplace sends the time in UTC: the days are Sydney days."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="au", email="au@example.com", password="pw")
+        lasoo = Marketplace.objects.get_or_create(code="lasoo", defaults={"name": "Lasoo"})[0]
+        self.store = Store.objects.create(user=self.user, name="AU Shop", region="AU", marketplace=lasoo,
+                                          management_mode="full_store")
+        self.c = APIClient()
+        self.c.force_authenticate(self.user)
+        for key, created, paid in (
+            ("A", "2026-12-14T12:30:00Z", "2026-12-14T12:31:00Z"),   # 23:30 on the 14th in Sydney
+            ("B", "2026-12-14T21:00:00Z", "2026-12-14T21:05:00Z"),   # 08:00 on the 15th in Sydney
+            ("C", "2026-12-15", None),                               # an orders file gives the day only
+            ("D", "2026-12-15T13:30:00Z", None),                     # 00:30 on the 16th in Sydney
+        ):
+            MarketplaceOrder.objects.create(
+                user=self.user, store=self.store, external_order_key=key, invoice_number=key, status=OrderStatus.PAID,
+                environment="production", raw_response_json={"createdAt": created, "paidAt": paid})
+
+    def export(self, **params):
+        return self.c.get(f"/api/v1/stores/{self.store.id}/orders/export/", params)
+
+    def rows(self, res):
+        ws = load_workbook(io.BytesIO(res.content)).active
+        head = [c.value for c in ws[1]]
+        return {r["Invoice"]: (r["Date"], r["Paid at"])
+                for r in (dict(zip(head, row)) for row in ws.iter_rows(min_row=2, values_only=True))}
+
+    def test_the_days_are_the_stores_own(self):
+        res = self.export(date_from="2026-12-15", date_to="2026-12-15")
+        self.assertEqual(self.rows(res), {"B": ("12/15/2026", "12/15/2026"), "C": ("12/15/2026", None)})
+        self.assertIn('filename="orders_AU_Shop_15_Dec_2026.xlsx"', res["Content-Disposition"])
+
+    def test_without_days_every_order_is_in_the_file(self):
+        res = self.export()
+        self.assertEqual({key: day for key, (day, _paid) in self.rows(res).items()},
+                         {"A": "12/14/2026", "B": "12/15/2026", "C": "12/15/2026", "D": "12/16/2026"})
+        self.assertIn('filename="orders_AU_Shop.xlsx"', res["Content-Disposition"])
+
+    def test_name_has_the_status_and_the_days(self):
+        res = self.export(status="paid", date_from="2026-12-01", date_to="2026-12-31")
+        self.assertIn('filename="orders_AU_Shop_paid_1_Dec_2026_to_31_Dec_2026.xlsx"', res["Content-Disposition"])
+
+    def test_the_page_knows_the_stores_time_zone(self):
+        row = next(s for s in self.c.get("/api/v1/catalog/stores/").data if s["name"] == "AU Shop")
+        self.assertEqual(row["timezone"], "Australia/Sydney")

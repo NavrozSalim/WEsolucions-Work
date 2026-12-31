@@ -580,24 +580,16 @@ def order_vendor(store, check) -> str:
     return '' if vendors else (store.auto_buy_vendor or '')
 
 
-def order_day(order, tz_name: str = ''):
-    """The day the customer placed ``order``, in ``tz_name`` (None when unknown).
-
-    The marketplace's own order date (orders file ``orderDate``, API ``orderedAt`` / ``createdAt``);
-    an order without one counts from the day it came into the app.
-    """
+def stamp_day(stamp, tz_name: str = ''):
+    """The day of a time the marketplace sent (text or seconds since 1970), in ``tz_name``; None when it is no time."""
     from datetime import date, datetime
     from zoneinfo import ZoneInfo
-
-    from .order_service import _order_dates
 
     try:
         tz = ZoneInfo(tz_name or 'UTC')
     except Exception:
         tz = ZoneInfo('UTC')
-    raw = order.raw_response_json if isinstance(order.raw_response_json, dict) else {}
-    stamp = _order_dates(raw).get('orderedAt')
-    when = None
+    when = stamp if isinstance(stamp, datetime) else None
     if isinstance(stamp, (int, float)) and stamp > 0:
         when = datetime.fromtimestamp(stamp / 1000 if stamp > 1e11 else stamp, tz=ZoneInfo('UTC'))
     elif isinstance(stamp, str) and stamp.strip():
@@ -610,9 +602,19 @@ def order_day(order, tz_name: str = ''):
             when = None
         if when is not None and when.tzinfo is None:
             return when.date()  # marketplace local time
-    if when is None:
-        when = order.created_at
     return when.astimezone(tz).date() if when else None
+
+
+def order_day(order, tz_name: str = ''):
+    """The day the customer placed ``order``, in ``tz_name`` (None when unknown).
+
+    The marketplace's own order date (orders file ``orderDate``, API ``orderedAt`` / ``createdAt``);
+    an order without one counts from the day it came into the app.
+    """
+    from .order_service import _order_dates
+
+    raw = order.raw_response_json if isinstance(order.raw_response_json, dict) else {}
+    return stamp_day(_order_dates(raw).get('orderedAt'), tz_name) or stamp_day(order.created_at, tz_name)
 
 
 def process_all(store, user, vendor: str = '', order_ids=None, *, ordered_on=None, tz_name: str = '') -> dict:

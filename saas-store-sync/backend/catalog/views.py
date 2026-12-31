@@ -209,6 +209,7 @@ class CatalogStoresView(APIView):
                 st = next(x for x in stores if x.id == sid)
                 mydeal_status_map[str(sid)] = template_status(st)
 
+        from listings.order_file_import import store_timezone
         from stores.models import StoreAutoBuyVendor
 
         auto_buy_by_store = {}
@@ -225,6 +226,7 @@ class CatalogStoresView(APIView):
                 'marketplace_name': s.marketplace.name if s.marketplace else None,
                 'marketplace_code': (s.marketplace.code or '').strip() if s.marketplace else None,
                 'management_mode': s.management_mode,
+                'timezone': store_timezone(s),   # "Today" on the Orders page's export is the store's today
                 'auto_buy_vendor': s.auto_buy_vendor or '',
                 'auto_buy_vendors': auto_buy_by_store.get(s.id) or ([s.auto_buy_vendor] if s.auto_buy_vendor else []),
                 'product_count': (
