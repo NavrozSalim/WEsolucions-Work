@@ -57,13 +57,17 @@ REVERB_FEE_COLUMNS = (
 # Open lines: Reverb "paid" (waiting to ship), Etsy "Open". Other statuses are skipped.
 REVERB_OPEN_STATUS = 'paid'
 ETSY_OPEN_STATUS = 'open'
-OPEN_STATUS = {'reverb': REVERB_OPEN_STATUS, 'etsy': ETSY_OPEN_STATUS}
-# Fetch also adds recent orders that are not open on the marketplace and are not here yet: shipped ones of the last 2 days,
-# and of today and yesterday every order whatever its status. They are not checked, and Process all, Process selected and
-# scheduled ordering never buy them.
-SHIPPED_STATUSES = {'reverb': {'shipped', 'picked up', 'received'}, 'etsy': {'shipped', 'completed'}}
+# Reverb: Fetch also adds recent orders that are not open on the marketplace and are not here yet: shipped ones of the last
+# 2 days, and of today and yesterday every order whatever its status. They are not checked, and Process all, Process
+# selected and scheduled ordering never buy them.
+REVERB_SHIPPED_STATUSES = {'shipped', 'picked up', 'received'}
 FETCH_SHIPPED_DAYS = 2
 FETCH_ANY_STATUS_DAYS = 1
+# Etsy: Fetch adds only the open orders of today and the 2 days before that are not here yet. The laptop's extension uses
+# the same days when a person presses its button (DAYS in etsy-extension/page-button.js of the Order bot).
+ETSY_FETCH_DAYS = 2
+ETSY_KNOWN_ORDERS = 600     # order numbers sent to the laptop, so that it does not open these orders again
+NAMED_ORDERS = 10           # order numbers named in a message at most
 US_COUNTRY_NAMES = {'united states', 'united states of america', 'usa', 'us'}
 # Order history files: optional columns with what was done for the order (first name found is used).
 # BigW exports already carry Tracking Code / Courier.
@@ -235,22 +239,22 @@ def detect_format(headers) -> str | None:
 
 @dataclass
 class RecentClosed:
-    """Which orders that are not open Fetch takes: shipped ones placed since ``shipped_since``, any status since
+    """Which Reverb orders that are not open Fetch takes: shipped ones placed since ``shipped_since``, any status since
     ``any_since``, and the orders in ``follow`` (here already, waiting for the customer's payment) whatever their date."""
     shipped_since: date
     any_since: date
     follow: set = field(default_factory=set)
 
     def takes(self, fmt: str, g) -> bool:
-        if fmt not in OPEN_STATUS:
+        if fmt != 'reverb':
             return False
-        status = _plain_status(g('Order Status' if fmt == 'reverb' else 'Status'))
-        if status == OPEN_STATUS[fmt]:
+        status = _plain_status(g('Order Status'))
+        if status == REVERB_OPEN_STATUS:
             return False
         if g('Order ID') in self.follow:
             return True
-        day = _day(g('Date'), month_first=True) if fmt == 'reverb' else _day(g('Order Date'))
-        since = self.shipped_since if status in SHIPPED_STATUSES[fmt] else self.any_since
+        day = _day(g('Date'), month_first=True)
+        since = self.shipped_since if status in REVERB_SHIPPED_STATUSES else self.any_since
         return bool(day) and day >= since.isoformat()
 
 
@@ -258,8 +262,8 @@ def _plain_status(raw: str) -> str:
     return ' '.join((raw or '').casefold().replace('_', ' ').split())
 
 
-def _closed_status(order: ParsedOrder, fmt: str) -> str:
-    """Our status for an order that is not open on the marketplace. New: not paid yet, or a status we do not know."""
+def _closed_status(order: ParsedOrder) -> str:
+    """Our status for an order that is not open on Reverb. New: not paid yet, or a status we do not know."""
     from .models import OrderStatus
 
     raw = _plain_status(order.status_raw)
@@ -267,7 +271,7 @@ def _closed_status(order: ParsedOrder, fmt: str) -> str:
         return OrderStatus.REFUNDED
     if 'cancel' in raw:
         return OrderStatus.CANCELLED
-    return OrderStatus.SHIPPING_COMPLETE if raw in SHIPPED_STATUSES[fmt] else OrderStatus.NEW
+    return OrderStatus.SHIPPING_COMPLETE if raw in REVERB_SHIPPED_STATUSES else OrderStatus.NEW
 
 
 def is_waiting_for_payment(order) -> bool:
@@ -288,7 +292,7 @@ def waiting_for_payment(store):
 def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False,
                      recent: RecentClosed | None = None) -> ParsedFile:
     """``all_statuses``: keep BigW rows in every status (old orders uploaded for the record).
-    ``recent``: also return the Reverb / Etsy orders it takes that are not open, apart from the open ones
+    ``recent``: also return the Reverb orders it takes that are not open, apart from the open ones
     (``ParsedFile.closed``)."""
     if len(data) > MAX_FILE_BYTES:
         raise OrderFileError('The file is larger than 10 MB.')
@@ -324,9 +328,8 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False,
             return _row[i].strip() if i is not None and i < len(_row) else ''
 
         if recent is not None and recent.takes(fmt, g):
-            read = _reverb_row if fmt == 'reverb' else _etsy_row
             try:
-                order_id, base, line = read(g, rownum, skipped, all_statuses=True)
+                order_id, base, line = _reverb_row(g, rownum, skipped, all_statuses=True)
             except OrderFileError as exc:  # only for the record: it must not stop the open orders
                 skipped.append((rownum, str(exc)))
                 unreadable[g('Order ID')] = re.sub(r'^Row \d+: ', '', str(exc)).rstrip('.')
@@ -710,6 +713,27 @@ def store_today(store, now=None) -> date:
     return (now or timezone.now()).astimezone(ZoneInfo(store_timezone(store))).date()
 
 
+def etsy_fetch_since(store) -> str:
+    """The first day whose orders an Etsy Fetch adds, in the store's time."""
+    return (store_today(store) - timedelta(days=ETSY_FETCH_DAYS)).isoformat()
+
+
+def etsy_fetch_wanted(store) -> dict:
+    """What the laptop has to know for an Etsy Fetch: the first day, and the newest orders that are here already."""
+    from .models import Environment, MarketplaceOrder
+
+    known = (
+        MarketplaceOrder.objects.filter(store=store, environment=Environment.PRODUCTION)
+        .exclude(id__in=waiting_for_payment(store).values('id'))
+        .order_by('-created_at').values_list('external_order_key', flat=True)[:ETSY_KNOWN_ORDERS]
+    )
+    return {'since': etsy_fetch_since(store), 'known': list(known)}
+
+
+def _named(keys: list) -> str:
+    return f'{len(keys)} ({", ".join(keys[:NAMED_ORDERS])}{" ..." if len(keys) > NAMED_ORDERS else ""})'
+
+
 def _history_status(order: ParsedOrder) -> str:
     """Old orders are complete; a cancelled or refunded one (BigW status) keeps that status."""
     from .models import OrderStatus
@@ -794,9 +818,10 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     ``today_only`` (Upload today's orders): the user uploads the whole marketplace file; only orders
     dated today in the store's time are added. Orders already on the store are left as they are.
 
-    ``fetched`` (Fetch of a Reverb / Etsy store): recent orders that are not open on the marketplace and are not on the
-    store are added too, see ``FETCH_SHIPPED_DAYS`` and ``FETCH_ANY_STATUS_DAYS``. They are not in ``order_ids``, so they
-    are not checked. Orders on the store stay as they are, except one that waited for the customer's payment: it follows
+    ``fetched`` (Fetch of a Reverb / Etsy store). Reverb: recent orders that are not open on the marketplace and are not on
+    the store are added too, see ``FETCH_SHIPPED_DAYS`` and ``FETCH_ANY_STATUS_DAYS``. They are not in ``order_ids``, so
+    they are not checked. Etsy: only open orders since ``etsy_fetch_since`` that are not on the store yet are added; the
+    others stay as they are and are not checked again. On both, an order that waited for the customer's payment follows
     the marketplace, and becomes a normal order once it is paid.
 
     Nothing is deleted.
@@ -821,10 +846,23 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     orders = parsed.orders
     today = None
     undated = 0
+    new_only = fetched and parsed.file_format == 'etsy'
+    older: list[str] = []       # Etsy fetch: open orders that are not added, and are not here
+    no_date: list[str] = []
     if today_only:
         today = store_today(store)
         orders = [o for o in parsed.orders if o.ordered_at == today.isoformat()]
         undated = sum(1 for o in parsed.orders if not o.ordered_at)
+    elif new_only:
+        since = etsy_fetch_since(store)
+        here = set(
+            MarketplaceOrder.objects.filter(
+                store=store, environment=Environment.PRODUCTION, external_order_key__in=[o.order_id for o in orders],
+            ).values_list('external_order_key', flat=True)
+        )
+        no_date = [o.order_id for o in orders if o.order_id not in here and not o.ordered_at]
+        older = [o.order_id for o in orders if o.order_id not in here and o.ordered_at and o.ordered_at < since]
+        orders = [o for o in orders if o.order_id in here or (o.ordered_at and o.ordered_at >= since)]
 
     created = updated = already = numbers_saved = trackings_added = 0
     closed_added: Counter = Counter()  # our status -> orders added that are not open on the marketplace
@@ -842,7 +880,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         for order in orders:
             row = existing.get(order.order_id)
             now_paid = row is not None and is_waiting_for_payment(row)
-            if row is not None and today_only and not now_paid:
+            if row is not None and (today_only or new_only) and not now_paid:
                 already += 1
                 continue
             fields = _order_fields(order, parsed.file_format, filename)
@@ -880,7 +918,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
             )
         } if parsed.closed else {}
         for order in parsed.closed:
-            status = _closed_status(order, parsed.file_format)
+            status = _closed_status(order)
             fields = _order_fields(order, parsed.file_format, filename)
             fields['status'] = status
             if status == OrderStatus.SHIPPING_COMPLETE:
@@ -906,6 +944,14 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         )
         if undated:
             msg += f' ({undated} had no order date.)'
+    elif new_only:
+        msg = f'{label} orders file: {in_file} open order(s). {created} new, {already} already here.'
+        if updated:
+            msg += f' {updated} order(s) that waited for payment are paid now.'
+        if older:
+            msg += f' Placed before {since} and not added: {_named(older)}.'
+        if no_date:
+            msg += f' Without an order date and not added: {_named(no_date)}.'
     else:
         msg = (
             f'{label} orders file: {len(parsed.orders)} order(s), {parsed.line_count} line(s). '

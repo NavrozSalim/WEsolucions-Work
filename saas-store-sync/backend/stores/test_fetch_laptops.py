@@ -214,11 +214,15 @@ class FetchLaptopTests(TestCase):
             start_fetch(etsy, self.user, scheduled=True)
         head = ('Order ID,Order Date,Ship By Date,Status,Buyer Name,Street Address,City,State,ZIP Code,Country,'
                 'Item Title,SKU,Quantity,Item Price\r\n')
-        row = '3456789012,23/12/2026,28/12/2026,Open,Test Buyer,"12 Main St, Apt 4",Springfield,IL,62704,,Stand,A1,2,5.00\r\n'
-        for rows, count, note in ((row, 1, 'Left out 1: 3456789013 (no ZIP code).'), ('', 1, '')):  # then no open orders
+        def row(key, ago, status='Open'):
+            day = (store_today(etsy) - timedelta(days=ago)).strftime('%d/%m/%Y') if ago is not None else ''
+            return f'{key},{day},,{status},Test Buyer,"12 Main St, Apt 4",Springfield,IL,62704,,Stand,A1,2,5.00\r\n'
+
+        for rows, count, note in ((row('3456789012', 0), 1, 'Left out 1: 3456789013 (no ZIP code).'), ('', 1, '')):  # then none
             self.assertEqual(self.c.post(self.fetch_url(etsy)).status_code, 202)
             job = self.ask(wms)
             self.assertEqual((job['marketplace'], job['store_name']), ('etsy', 'WMS-ETSY'))
+            self.assertEqual(job['since'], (store_today(etsy) - timedelta(days=2)).isoformat())
             file = SimpleUploadedFile('etsy-orders-2026-12-23.csv', ('\ufeff' + head + rows).encode())
             res = wms.post(job['upload_url'], {'file': file, 'note': note}, format='multipart')
             self.assertEqual(res.status_code, 200, res.data)
@@ -227,21 +231,35 @@ class FetchLaptopTests(TestCase):
             self.assertEqual(shown['status'], 'finished')
             self.assertIn(note, shown['message'])
             self.assertEqual(MarketplaceOrder.objects.filter(store=etsy).count(), count)
-        # The laptop's file also has the orders of the last days that are on Etsy's Completed tab.
-        day = (store_today(etsy) - timedelta(days=2)).strftime('%d/%m/%Y')
-        done = ''.join(row.replace('3456789012,23/12/2026', f'{key},{day}').replace(',Open,', f',{status},')
-                       for key, status in (('3456789014', 'Completed'), ('3456789015', 'Shipped'), ('3456789016', 'Canceled'),
-                                           ('3456789012', 'Completed')))
-        yesterday = (store_today(etsy) - timedelta(days=1)).strftime('%d/%m/%Y')
-        done += row.replace('3456789012,23/12/2026', f'3456789017,{yesterday}').replace(',Open,', ',Canceled,')
+        self.assertEqual(job['known'], ['3456789012'])  # the laptop does not open this order again
+
+        # Only open orders of today and the 2 days before that are not here yet, also when the extension saves them all.
+        kept = MarketplaceOrder.objects.get(external_order_key='3456789012')
+        MarketplaceOrder.objects.filter(pk=kept.pk).update(total_amount_cents=777)
+        for key in ('3456789020', '3456789021'):    # they came in before the customer paid
+            MarketplaceOrder.objects.create(store=etsy, user=self.user, external_order_key=key, environment='production',
+                                            status='new', raw_response_json={'source': 'order_file'})
+        self.queue.reset_mock()
         self.c.post(self.fetch_url(etsy))
         job = self.ask(wms)
-        wms.post(job['upload_url'], {'file': SimpleUploadedFile('etsy.csv', (head + done).encode())}, format='multipart')
+        self.assertEqual(job['known'], ['3456789012'])
+        rows = ''.join([row('3456789012', 0), row('3456789014', 1), row('3456789015', 2), row('3456789016', 3),
+                        row('3456789017', None), row('3456789018', 0, 'Completed'), row('3456789019', 1, 'Canceled'),
+                        row('3456789020', 9)])
+        res = wms.post(job['upload_url'], {'file': SimpleUploadedFile('etsy.csv', (head + rows).encode())}, format='multipart')
+        self.assertEqual(res.status_code, 200, res.data)
         wms.post(job['complete_url'], {'exit_code': 0}, format='multipart')
         self.assertEqual(
             dict(MarketplaceOrder.objects.filter(store=etsy).values_list('external_order_key', 'status')),
-            {'3456789012': 'paid', '3456789014': 'shipping_complete', '3456789015': 'shipping_complete',
-             '3456789017': 'cancelled'})
+            {'3456789012': 'paid', '3456789014': 'paid', '3456789015': 'paid', '3456789020': 'paid', '3456789021': 'new'})
+        kept.refresh_from_db()
+        self.assertEqual(kept.total_amount_cents, 777)  # an order that is here is left as it is, and not checked again
+        checked = MarketplaceOrder.objects.filter(external_order_key__in=['3456789014', '3456789015', '3456789020'])
+        self.assertEqual(set(self.queue.call_args.args[1]), {str(o.id) for o in checked})
+        self.assertIn(
+            'Etsy orders file: 6 open order(s). 2 new, 1 already here. 1 order(s) that waited for payment are paid now. '
+            f'Placed before {job["since"]} and not added: 1 (3456789016). Without an order date and not added: 1 (3456789017).',
+            self.c.get(self.fetch_url(etsy)).data['fetch']['message'])
         address = MarketplaceOrder.objects.get(external_order_key='3456789012').customer_info_json['shippingAddress']
         self.assertEqual((address['line1'], address['city'], address['state'], address['postcode']),
                          ('12 Main St, Apt 4', 'Springfield', 'IL', '62704'))

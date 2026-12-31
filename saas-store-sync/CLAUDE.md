@@ -127,14 +127,16 @@ Other folders next to them, so nobody is confused:
   Download setup (`stores/fetch_laptops.py`, Order bot README "One-click fetch laptops"). These laptops update
   themselves from the Order bot's `main` through the app, so a push there reaches them without `git pull`, in about
   2 minutes and only between orders. The order's first line in the bot window says which bot version it ran with.
-  Fetch takes every open order (Reverb "paid", Etsy "Open") of any date. On Reverb that is all: the owner chose one export,
-  from `reverb.com/my/selling/orders?status=awaiting_shipment`, whose file has only the orders that wait for shipment (for
-  a shop with many orders, as AMH, Reverb only emails the file of all orders). On Etsy, orders that are not in the app yet
-  come in too: shipped ones of the last 2 days, and of today and yesterday every order whatever its status
-  (`FETCH_SHIPPED_DAYS` and `FETCH_ANY_STATUS_DAYS` in `listings/order_file_import.py`), read from the Completed tab.
-  They are never bought by Process all, Process selected or scheduled ordering. An order that is not paid yet comes in
-  as New and cannot be checked or bought; the first Fetch after the payment makes it a normal order. After a change to
-  the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy laptop.
+  On Reverb, Fetch takes every open ("paid") order of any date, and that is all: the owner chose one export, from
+  `reverb.com/my/selling/orders?status=awaiting_shipment`, whose file has only the orders that wait for shipment (for a
+  shop with many orders, as AMH, Reverb only emails the file of all orders). On Etsy, Fetch takes only open orders from
+  Etsy's New tab, placed today or in the 2 days before (New York day, `ETSY_FETCH_DAYS` in `listings/order_file_import.py`),
+  that are not in the app yet. The Completed tab is not read. Orders that are here stay as they are and are not checked
+  again by a Fetch; an older New order that is not here is named in the Fetch message, not added. The app sends the first
+  day and its order numbers with the job (`etsy_fetch_wanted`), so the extension does not open the others. An order that
+  is not paid yet comes in as New and cannot be checked or bought; the first Fetch after the payment makes it a normal
+  order. After a change to the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy
+  laptop.
 - US buying laptops: one or more, each buys only for its own stores with their purchase accounts, card digits and one
   SoftEther IP. Set up with Orders, Buying laptops, Add laptop (`stores/buying_laptop.py`, Order bot README "One-click
   buying laptop"). The stores are `IngestToken.stores`; the first laptop has an empty list and buys for every US store no

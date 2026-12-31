@@ -17,6 +17,7 @@ from rest_framework.test import APIClient
 from catalog.models import IngestToken
 from listings.models import Environment, MarketplaceOrder, OrderPurchaseCheck, OrderStatus
 from listings.order_file_import import OrderFileError, parse_order_file, store_today
+from listings.order_service import build_order_details
 from listings.test_auto_purchase_jobs import ALL_KINDS, NEXT, xlsx_rows
 from marketplace.models import Marketplace
 from stores.models import PurchaseAccount, Store
@@ -168,6 +169,10 @@ class UsUploadTests(TestCase):
         self.assertEqual((o.external_order_key, o.status), ('5000000001', OrderStatus.PAID))
         self.assertEqual(o.raw_response_json['currency'], 'USD')
         self.assertEqual(o.customer_info_json['phone'], '')
+        # Etsy's "Ship by" day is on the order for the Shipping address box.
+        order = self.c.get(f'/api/v1/stores/{store.id}/orders/').data['orders'][0]
+        self.assertEqual(order['details']['dates']['shipBy'], '2026-12-17')
+        self.assertIsNone(build_order_details({'fileFormat': 'reverb', 'shipBy': '2026-12-17'})['dates']['shipBy'])
 
     def test_reverb_upload_leaves_an_api_order_with_the_same_id_alone(self):
         store = self._store(self.reverb, 'Reverb US')

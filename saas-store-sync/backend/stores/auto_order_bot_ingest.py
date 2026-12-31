@@ -159,6 +159,10 @@ class NextJobView(_Base):
         }
         if run.kind == AutoOrderRun.Kind.FETCH_ORDERS:
             payload['upload_url'] = f'{base}/orders-file/'
+            if run.marketplace == 'etsy':   # only the new orders of the last days that are not here yet
+                from listings.order_file_import import etsy_fetch_wanted
+
+                payload.update(etsy_fetch_wanted(run.store))
         else:
             payload['files'] = {k: f'{base}/file/{k}/' for k in KIND_FILES}
         if run.marketplace_order_id:

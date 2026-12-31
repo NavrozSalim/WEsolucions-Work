@@ -1149,6 +1149,8 @@ def _order_dates(raw: dict) -> dict:
         ),
         "paidAt": _first(raw.get("paidAt"), raw.get("paid_at"), _dig(raw, "invoice.paidAt")),
         "updatedAt": _first(raw.get("updatedAt"), raw.get("updated_at")),
+        # Etsy's "Ship by" day, from the orders file. Etsy orders only.
+        "shipBy": (raw.get("shipBy") or None) if raw.get("fileFormat") == "etsy" else None,
     }
 
 
