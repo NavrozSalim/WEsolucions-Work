@@ -136,6 +136,7 @@ function money(cents, currency = 'AUD') {
 }
 
 const MYDEAL_TZ = 'Australia/Sydney';
+const US_TZ = 'America/New_York';
 
 // ---- Status filter for auto-buy stores: what the bots (or the user) did with each order ----
 
@@ -242,13 +243,16 @@ function isFileOrder(o) {
     return o?.raw_response_json?.source === 'order_file';
 }
 
+/** ``timeZone``: the store's own time (US stores and MyDeal), whatever the clock of this computer; else this computer's. */
 function formatDate(value, timeZone) {
     if (!value) return '—';
+    const us = timeZone === US_TZ;
+    const locale = us ? 'en-US' : timeZone ? 'en-AU' : undefined;
     // Order files (Kogan / BigW) give a day only: show that day, not midnight UTC in local time.
     const dayOnly = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.exec(value);
     if (dayOnly) {
         const [y, m, day] = value.split('-').map(Number);
-        return new Date(y, m - 1, day).toLocaleDateString(timeZone ? 'en-AU' : undefined, {
+        return new Date(y, m - 1, day).toLocaleDateString(locale, {
             year: 'numeric', month: 'short', day: 'numeric',
         });
     }
@@ -258,11 +262,9 @@ function formatDate(value, timeZone) {
         year: 'numeric', month: 'short', day: 'numeric',
         hour: '2-digit', minute: '2-digit',
     };
-    if (timeZone) {
-        opts.timeZone = timeZone;
-        return d.toLocaleString('en-AU', opts);
-    }
-    return d.toLocaleString(undefined, opts);
+    if (timeZone) opts.timeZone = timeZone;
+    if (us) opts.timeZoneName = 'short';
+    return d.toLocaleString(locale, opts);
 }
 
 /** Marketplace purchase time. Falls back to when the row was saved. */
@@ -2213,7 +2215,8 @@ export default function Orders() {
     // orders are cancelled or refunded in Shopify admin.
     const canCancel = marketplaceCode !== 'etsy' && marketplaceCode !== 'shopify';
     const orderIdLabel = isReverb || isBunnings ? 'Order ID' : 'Invoice';
-    const orderDateTz = isMydeal ? MYDEAL_TZ : undefined;
+    const isUsStore = selectedStoreData?.timezone === US_TZ;
+    const orderDateTz = isMydeal ? MYDEAL_TZ : isUsStore ? US_TZ : undefined;
 
     const baseFilteredOrders = useMemo(() => {
         let list = orders;
@@ -2241,8 +2244,8 @@ export default function Orders() {
     const filteredOrders = useMemo(() => {
         if (!sheetFilterOn) return baseFilteredOrders;
         return baseFilteredOrders.filter((o) => keepIds.has(o.id)
-            || colFilterKeys.every((k) => colFilters[k].includes(sheetCellValue(o, k, sheetStatus))));
-    }, [baseFilteredOrders, colFilters, keepIds, sheetFilterOn]); // eslint-disable-line react-hooks/exhaustive-deps
+            || colFilterKeys.every((k) => colFilters[k].includes(sheetCellValue(o, k, sheetStatus, isUsStore))));
+    }, [baseFilteredOrders, colFilters, keepIds, sheetFilterOn, isUsStore]); // eslint-disable-line react-hooks/exhaustive-deps
     // Desktop table: optional columns only show when an order on screen uses them.
     const showVendorPo = filteredOrders.some((o) => (o.vendor_pos || []).length > 0);
     const showTicketCol = filteredOrders.some((o) => Array.isArray(o.related_tickets) && o.related_tickets.length > 0);
@@ -2908,6 +2911,7 @@ export default function Orders() {
                                     orders={pagedOrders}
                                     onSave={saveSheet}
                                     statusText={sheetStatus}
+                                    usDates={isUsStore}
                                     rowOffset={pageStart}
                                     allOrders={baseFilteredOrders}
                                     colFilters={colFilters}

@@ -122,6 +122,24 @@ class ProfitSheetTests(TestCase):
         ws = self.export(store, date_from='2026-12-15', date_to='2026-12-15')[0].active
         self.assertEqual(self.cells(ws, 2, 'ABDE'), [1, datetime(2026, 12, 15), '3', 'S01'])
 
+    def test_the_day_of_a_us_store_is_the_day_in_new_york(self):
+        reverb, etsy = self.store('reverb'), self.store('etsy', 'Shop')
+        evening = datetime(2026, 12, 31, 3, 30, tzinfo=timezone.utc)   # 10:30 pm on the 30th in New York
+        for store, key, raw in (
+            (reverb, 'utc', {'createdAt': '2026-12-31T03:30:00Z'}),
+            (reverb, 'own time', {'createdAt': '2026-12-30T21:30:00-06:00'}),
+            (reverb, 'file', {'orderDate': '2026-12-31'}),   # a file has the day only: it stays as the marketplace wrote it
+            (etsy, 'api', {'created_timestamp': int(evening.timestamp())}),
+            (etsy, 'no date', {}),
+        ):
+            order = MarketplaceOrder.objects.create(store=store, user=self.user, external_order_key=key, invoice_number=key,
+                                                    status=OrderStatus.PAID, raw_response_json=raw)
+            MarketplaceOrder.objects.filter(pk=order.pk).update(created_at=evening)
+        day = {'date_from': '2026-12-30', 'date_to': '2026-12-30'}
+        self.assertEqual(sorted(self.days(reverb, **day)[0]['December 2026']), ['own time', 'utc'])
+        self.assertEqual(sorted(self.days(etsy, **day)[0]['December 2026']), ['api', 'no date'])
+        self.assertEqual(self.days(reverb, date_from='2026-12-31')[0], {'December 2026': ['file']})
+
     def test_chosen_days_and_status_go_together(self):
         store = self.store('reverb')
         self.add(store, REVERB_HEADER, *(reverb_row(str(n), day=f'2026-12-0{n}') for n in range(1, 5)))

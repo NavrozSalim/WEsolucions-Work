@@ -17,14 +17,20 @@ function money(cents, currency = 'AUD') {
     return `${currency === 'AUD' ? 'A$' : `${currency} `}${(Number(cents) / 100).toFixed(2)}`;
 }
 
-function day(value) {
+/** 31/12/2026; ``us`` (US stores): 12/31/2026, the day in New York. */
+function day(value, us = false) {
     if (!value) return '';
     const m = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
-    if (m && value.length === 10) return `${m[3]}/${m[2]}/${m[1]}`;
+    if (m && value.length === 10) return us ? `${m[2]}/${m[3]}/${m[1]}` : `${m[3]}/${m[2]}/${m[1]}`;
     const d = new Date(value);
     if (Number.isNaN(d.getTime())) return String(value);
-    return d.toLocaleDateString('en-AU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return d.toLocaleDateString(us ? 'en-US' : 'en-AU', {
+        day: '2-digit', month: '2-digit', year: 'numeric', timeZone: us ? 'America/New_York' : undefined,
+    });
 }
+
+const orderDay = (o, us) => day(o.details?.dates?.orderedAt || o.created_at, us);
+const usOrderDay = (o) => orderDay(o, true);
 
 const isPurchased = (o) => o.purchase_check?.purchase_status === 'purchased';
 const currentTracking = (o) => (o.tracking?.current || [])[0] || null;
@@ -40,7 +46,7 @@ function customerName(o) {
 /** Sheet columns. ``edit`` says when a cell can be typed in; read-only cells are grey. */
 export const SHEET_COLUMNS = [
     { key: 'invoice', label: 'Order', w: 130, get: (o) => o.invoice_number || o.external_order_key || '' },
-    { key: 'date', label: 'Date', w: 92, get: (o) => day(d(o).dates?.orderedAt || o.created_at) },
+    { key: 'date', label: 'Date', w: 92, get: (o) => orderDay(o) },
     { key: 'status', label: 'Status', w: 120 },
     { key: 'name', label: 'Name', w: 160, get: customerName, edit: () => true },
     { key: 'phone', label: 'Phone', w: 120, get: (o) => d(o).customer?.phone || '', edit: () => true },
@@ -185,8 +191,9 @@ function actionColumnsFor(a) {
     return ACTION_COLUMNS.filter((c) => (c.buy ? a.autoBuy : a.marketShip && (!c.refund || a.canRefund) && (!c.cancel || a.canCancel)));
 }
 
-/** A cell's text for filters (the Status column's text comes from the page). */
-export function sheetCellValue(o, key, statusText) {
+/** A cell's text for filters (the Status column's text comes from the page). ``usDates``: as the Sheet of a US store. */
+export function sheetCellValue(o, key, statusText, usDates = false) {
+    if (key === 'date') return orderDay(o, usDates);
     const col = SHEET_COLUMNS.find((c) => c.key === key);
     if (!col) return '';
     return String((key === 'status' ? statusText(o) : col.get(o)) ?? '');
@@ -308,13 +315,16 @@ function ActionButton({ spec, onRun }) {
 const defaultStatus = (o) => o.purchase_check?.purchase_status || o.purchase_check?.status || o.status || '';
 
 export default function OrdersSheet({
-    orders, onSave, statusText = defaultStatus, rowOffset = 0, allOrders = null, colFilters = {}, onColFilters = null, actions = null,
+    orders, onSave, statusText = defaultStatus, usDates = false, rowOffset = 0, allOrders = null, colFilters = {}, onColFilters = null, actions = null,
 }) {
     const actionCols = useMemo(() => actionColumnsFor(actions), [actions?.autoBuy, actions?.marketShip, actions?.canRefund, actions?.canCancel]); // eslint-disable-line react-hooks/exhaustive-deps
     const cols = useMemo(() => [
-        ...SHEET_COLUMNS.map((c) => (c.key === 'status' ? { ...c, get: statusText } : c)),
+        ...SHEET_COLUMNS.map((c) => {
+            if (c.key === 'status') return { ...c, get: statusText };
+            return c.key === 'date' && usDates ? { ...c, get: usOrderDay } : c;
+        }),
         ...actionCols,
-    ], [statusText, actionCols]);
+    ], [statusText, usDates, actionCols]);
     const [filterOpen, setFilterOpen] = useState(null); // { key, rect }
     const [markEdit, setMarkEdit] = useState(null); // { id, value }: typing a vendor order number for Mark bought
     const [active, setActive] = useState({ r: 0, c: 3 });

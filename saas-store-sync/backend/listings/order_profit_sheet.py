@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from calendar import monthrange
-from datetime import date, datetime, timezone as dt_timezone
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import Workbook
@@ -81,20 +81,14 @@ def _raw(order) -> dict:
 
 
 def order_day(order) -> date:
-    """The day in the Date column. The export's date filter goes by it too."""
-    value = _order_dates(_raw(order)).get('orderedAt')
-    if isinstance(value, datetime):
-        return value.date()
-    try:
-        return datetime.fromisoformat(str(value or '').replace('Z', '+00:00')).date()
-    except ValueError:
-        pass
-    raw = _raw(order)   # Etsy API: seconds since 1970
-    try:
-        return datetime.fromtimestamp(int(raw.get('created_timestamp') or raw.get('create_timestamp')),
-                                      tz=dt_timezone.utc).date()
-    except (TypeError, ValueError, OverflowError, OSError):
-        return order.created_at.date()
+    """The day in the Date column, in the store's own time (US stores: New York). The export's date filter goes by it too."""
+    from .auto_purchase_jobs import stamp_day
+    from .order_file_import import store_timezone
+
+    raw, tz_name = _raw(order), store_timezone(order.store)
+    return (stamp_day(_order_dates(raw).get('orderedAt'), tz_name)
+            or stamp_day(raw.get('created_timestamp') or raw.get('create_timestamp'), tz_name)   # Etsy API
+            or stamp_day(order.created_at, tz_name))
 
 
 def _qty(item) -> int:
