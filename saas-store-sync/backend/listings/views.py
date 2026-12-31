@@ -1582,6 +1582,16 @@ def _tracking_response(order, message, code=status.HTTP_200_OK):
     return Response({'message': message, 'tracking': tracking_payload(order, check)}, status=code)
 
 
+def _tracking_laptop(store) -> str:
+    return "the store's buying laptop" if store.region == 'USA' else 'the laptop (Tracking Bot)'
+
+
+def _tracking_offline(store) -> str:
+    if store.region == 'USA':
+        return ' That laptop is not online right now; it starts when the Order bot window is open there.'
+    return ' The Tracking Bot is not online right now; it runs when the Tracking Bot agent is running.'
+
+
 class StoreOrdersGetTrackingView(APIView):
     """Get tracking (whole store): the Tracking Bot reads tracking for every purchased order not yet tracked."""
     permission_classes = [IsAuthenticated, HasOrdersPermission]
@@ -1589,27 +1599,28 @@ class StoreOrdersGetTrackingView(APIView):
     def post(self, request, store_pk):
         from stores.auto_order_bot import tracking_bot_online
 
-        from .order_tracking import due_checks, selected_tracking_checks, start_tracking
+        from .order_tracking import TRACKING_FROM, due_checks, selected_tracking_checks, start_tracking
 
         store = _get_store(request, store_pk)
         selected = _selected_ids(request)
         if selected is not None:
             due = selected_tracking_checks(store, selected)
             if not due:
-                return Response({'message': 'None of the selected orders can get tracking (purchased orders with '
-                                            'an Amazon AU, Costway AU or eBay AU order number, not already being read).', 'queued': 0})
+                return Response({'message': 'None of the selected orders can get tracking (orders bought from '
+                                            f'{TRACKING_FROM.get(store.region, "")} with an order number, not already '
+                                            'being read).', 'queued': 0})
         else:
             due = due_checks(store)
         if not due:
-            return Response({'message': 'No purchased orders are waiting for tracking (orders bought in the last '
-                                        '30 days with an Amazon AU, Costway AU or eBay AU order number).', 'queued': 0})
+            return Response({'message': 'No purchased orders are waiting for tracking (orders bought in the last 30 days '
+                                        f'from {TRACKING_FROM.get(store.region, "")} with an order number).', 'queued': 0})
         runs = start_tracking(store, request.user, due)
         if not runs:
             return Response({'detail': "No purchase account for these orders' vendor on the store's Auto "
                                        'Purchasing step.'}, status=status.HTTP_400_BAD_REQUEST)
-        msg = f'Getting tracking for {len(due)} order(s) on the laptop (Tracking Bot).'
+        msg = f'Getting tracking for {len(due)} order(s) on {_tracking_laptop(store)}.'
         if not tracking_bot_online(store):
-            msg += ' The Tracking Bot is not online right now; it runs when the Tracking Bot agent is running.'
+            msg += _tracking_offline(store)
         return Response({'message': msg, 'queued': len(due)}, status=status.HTTP_202_ACCEPTED)
 
 
@@ -1631,9 +1642,9 @@ class StoreOrderGetTrackingView(APIView):
             start_order_tracking(order, request.user)
         except AutoPurchaseError as exc:
             return Response({'detail': str(exc)}, status=exc.status_code)
-        msg = f'Getting the tracking of {order.invoice_number} on the laptop (Tracking Bot).'
+        msg = f'Getting the tracking of {order.invoice_number} on {_tracking_laptop(store)}.'
         if not tracking_bot_online(store):
-            msg += ' The Tracking Bot is not online right now; it runs when the Tracking Bot agent is running.'
+            msg += _tracking_offline(store)
         return _tracking_response(order, msg, status.HTTP_202_ACCEPTED)
 
 

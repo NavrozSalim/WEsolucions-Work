@@ -1741,7 +1741,7 @@ export default function Orders() {
         const shownIds = !order && vendorFiltered ? filteredOrders.filter((o) => o.tracking?.can_get).map((o) => o.id) : null;
         if (shownIds && !shownIds.length) {
             setGettingTrackingId(null);
-            setMessage({ text: 'None of the orders shown can get tracking (bought Amazon AU, Costway AU or eBay AU orders with an order number).', variant: 'warning' });
+            setMessage({ text: `None of the orders shown can get tracking (orders bought from ${hasBuyingLaptop ? 'Amazon or eBay' : 'Amazon AU, Costway AU or eBay AU'} with an order number).`, variant: 'warning' });
             return;
         }
         (order ? getOrderTracking(store, order.id) : getStoreTracking(store, shownIds))
@@ -2132,7 +2132,7 @@ export default function Orders() {
             })
             .catch(() => {});
     }, [selectedStore, isAutoBuyStore]);
-    // Every 30 s: which bots are online and the last tracking job; when a tracking job ends, reload the
+    // Every 30 s: which bots are online and the last tracking jobs; when one of them ends, reload the
     // orders so the numbers it read show up.
     const trackingRunRef = useRef(null);
     useEffect(() => {
@@ -2147,8 +2147,7 @@ export default function Orders() {
                     const run = res.data?.tracking_run || null;
                     const before = trackingRunRef.current;
                     trackingRunRef.current = run;
-                    const ended = before && run && before.id === run.id
-                        && ['pending', 'running'].includes(before.status) && !['pending', 'running'].includes(run.status);
+                    const ended = before && run && before.id === run.id && run.left < before.left;
                     if (ended) {
                         getOrders(store).then((r) => {
                             if (isCurrentStore(store) && Array.isArray(r.data?.orders)) setOrders(r.data.orders);
@@ -2668,7 +2667,9 @@ export default function Orders() {
                                     className="w-full justify-center sm:w-auto"
                                     onClick={() => handleGetTracking(null)}
                                     disabled={gettingTrackingId === 'all'}
-                                    title="The Tracking Bot reads Amazon AU, Costway AU and eBay AU tracking for every purchased order that has none yet (also runs every 3 hours)"
+                                    title={hasBuyingLaptop
+                                        ? 'The buying laptop of this store reads the Amazon and eBay tracking of every purchased order that has none yet (also by itself, twice a day)'
+                                        : 'The Tracking Bot reads Amazon AU, Costway AU and eBay AU tracking for every purchased order that has none yet (also runs every 3 hours)'}
                                 >
                                     <Truck className={`mr-1.5 h-4 w-4 ${gettingTrackingId === 'all' ? 'animate-pulse' : ''}`} />
                                     {gettingTrackingId === 'all' ? 'Sending…' : 'Get tracking'}
@@ -2877,7 +2878,7 @@ export default function Orders() {
                             size="sm"
                             onClick={trackSelected}
                             disabled={!!bulkBusy || selectedTrackable === 0}
-                            title="The Tracking Bot reads tracking for the selected purchased orders"
+                            title="The laptop reads tracking for the selected purchased orders"
                         >
                             <Truck className={`mr-1.5 h-4 w-4 ${bulkBusy === 'tracking' ? 'animate-pulse' : ''}`} />
                             Get tracking ({selectedTrackable})

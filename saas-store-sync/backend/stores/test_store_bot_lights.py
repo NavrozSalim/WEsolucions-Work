@@ -75,7 +75,7 @@ class StoreBotLightTests(TestCase):
             marketplace='reverb', kind=AutoOrderRun.Kind.READ_PRODUCT, status=AutoOrderRun.Status.PENDING)
 
     def test_a_store_shows_only_the_bots_that_work_for_it(self):
-        self.assertEqual(self.lights(self.wms), {'order': False})
+        self.assertEqual(self.lights(self.wms), {'order': False, 'tracking': False})
         self.assertEqual(self.lights(self.kogan), {'order': False, 'tracking': False})
         self.assertEqual(self.lights(self.mydeal), {'order': False, 'tracking': False, 'inventory': False})
 
@@ -119,10 +119,10 @@ class StoreBotLightTests(TestCase):
     def test_fetch_laptop_has_its_own_light_only_on_its_stores(self):
         _, raw = fetch_laptops.create_token(self.user.id, 'WMS')
         laptop = self.laptop(raw)
-        self.assertEqual(self.lights(self.wms), {'order': False, 'fetch': False})
+        self.assertEqual(self.lights(self.wms), {'order': False, 'fetch': False, 'tracking': False})
         laptop.get(NEXT, {'kinds': 'fetch_orders', 'regions': 'us'})
-        self.assertEqual(self.lights(self.wms), {'order': False, 'fetch': True})
-        self.assertEqual(self.lights(self.zak), {'order': False})
+        self.assertEqual(self.lights(self.wms), {'order': False, 'fetch': True, 'tracking': False})
+        self.assertEqual(self.lights(self.zak), {'order': False, 'tracking': False})
         self.c.post(f'/api/v1/stores/{self.wms.id}/orders/fetch-file/')
         job = laptop.get(NEXT, {'kinds': 'fetch_orders', 'regions': 'us'}).data
         self.later(8, AutoOrderRun.objects.get(pk=job['job_id']))
@@ -132,7 +132,7 @@ class StoreBotLightTests(TestCase):
     def test_tracking_bot_is_not_the_order_bot(self):
         self.token('tracking').get(NEXT, {'kinds': TRACKING})
         self.assertEqual(self.lights(self.kogan), {'order': False, 'tracking': True})
-        self.assertEqual(self.lights(self.wms), {'order': False})
+        self.assertEqual(self.lights(self.wms), {'order': False, 'tracking': False})
 
     def test_inventory_bot_only_for_the_stores_its_laptop_runs(self):
         other = self.store('BW-TFS', 'mydeal', 'AU', 'amazon_au')

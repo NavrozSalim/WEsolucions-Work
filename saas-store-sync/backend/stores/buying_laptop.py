@@ -5,7 +5,8 @@ stores it was given; an order goes only to the laptop of its store. A laptop wit
 there could be several) buys for every US store that no other laptop was given.
 
 The app tells a laptop which stores and purchase accounts it has; the last 4 digits of each store's card are typed on
-the laptop and stay there. Laptops set up by hand (AU, and the US one before this) keep their plain ``order-bot`` token
+the laptop and stay there. It also reads the tracking of the orders it bought, in the same browser, when no order waits
+to be bought. Laptops set up by hand (AU, and the US one before this) keep their plain ``order-bot`` token
 and work as before, except that they get no order of a store that was given to a buying laptop.
 """
 from __future__ import annotations
@@ -26,7 +27,7 @@ REGION = 'USA'
 LABEL_ENDING = ' buying laptop'
 FIRST_NAME = 'US'
 SHOP_NAMES = {'amazon': 'Amazon', 'ebay': 'eBay'}     # in the name of a purchase account the setup makes
-# The jobs of an order. Tracking and Fetch jobs have their own rules.
+# The jobs of an order. Fetch jobs have their own rules, and so do the tracking jobs of AU stores (Tracking Bot).
 ORDER_KINDS = (AutoOrderRun.Kind.RUN, AutoOrderRun.Kind.PURCHASE, AutoOrderRun.Kind.LOOKUP_ORDER,
                AutoOrderRun.Kind.READ_PRODUCT)
 WORKING_MINUTES = 10      # a job the laptop reported on this recently is really in work
@@ -65,9 +66,17 @@ def given_store_ids(found) -> list:
 
 def own_jobs(runs, token):
     """Out of these jobs, the ones this laptop may take. ``token``: any order bot laptop except a fetch laptop."""
-    if is_buying_laptop(token) and laptop_stores(token):
+    if not is_buying_laptop(token):     # tracking is read where the purchase account is signed in, not by the AU Tracking Bot
+        runs = runs.exclude(kind=AutoOrderRun.Kind.TRACKING, store__region=REGION)
+    elif laptop_stores(token):
         return runs.filter(store_id__in=given_store_ids([token]))
-    return runs.exclude(kind__in=ORDER_KINDS, store_id__in=given_store_ids(tokens(token.created_by_id)))
+    return runs.exclude(kind__in=(*ORDER_KINDS, AutoOrderRun.Kind.TRACKING),
+                        store_id__in=given_store_ids(tokens(token.created_by_id)))
+
+
+def tracking_readers(store, found) -> list:
+    """The laptops among ``found`` that read the tracking of this US store: the ones that buy for it."""
+    return [t for t in buyers_for(store, found) if is_buying_laptop(t)]
 
 
 def buying_stores(owner_id) -> list:

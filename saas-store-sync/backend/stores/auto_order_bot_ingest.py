@@ -24,7 +24,7 @@ import logging
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, Q, Value, When
 from django.db.models.functions import Trim, Upper
 from django.http import FileResponse, HttpResponse
 from django.utils import timezone
@@ -127,7 +127,10 @@ class NextJobView(_Base):
             else:
                 qs = qs.exclude(laptop_fetch)  # not signed in to these shops: their own laptop fetches them
                 qs = buying_laptop.own_jobs(qs, token)  # an order goes only to the laptop of its store
-            run = qs.select_related('store').order_by('started_at').first()
+            order = ['started_at']
+            if buying_laptop.is_buying_laptop(token):   # an order that waits to be bought never waits for tracking jobs
+                order.insert(0, Case(When(kind=AutoOrderRun.Kind.TRACKING, then=Value(1)), default=Value(0)))
+            run = qs.select_related('store').order_by(*order).first()
             if run is not None:
                 run.status = AutoOrderRun.Status.RUNNING
                 run.claimed_at = run.last_seen_at = timezone.now()

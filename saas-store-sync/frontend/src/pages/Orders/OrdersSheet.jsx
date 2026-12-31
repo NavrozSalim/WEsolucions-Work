@@ -138,7 +138,7 @@ const ACTION_COLUMNS = [
             const t = o.tracking;
             if (!t) return null;
             if (t.pending || a.busy.gettingTrackingId === o.id) return { label: 'Getting…', busy: true, disabled: true, title: t.note || '' };
-            return t.can_get ? { label: 'Get tracking', icon: 'truck', title: 'The Tracking Bot reads the tracking now', run: () => a.getTracking(o) } : null;
+            return t.can_get ? { label: 'Get tracking', icon: 'truck', title: 'The laptop reads the tracking now', run: () => a.getTracking(o) } : null;
         },
     },
     {

@@ -4,8 +4,9 @@ import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import { getTrackingCouriers, getUploadTrackingPlan, saveTrackingCouriers, startUploadTracking } from '../../services/listingService';
 
-// Tracking Bot: tracking numbers read from the vendor (Amazon "Track package"), with Replace for each,
-// and the status line of the store's laptop bots (order bot, fetch laptop, Tracking Bot, inventory bot).
+// Tracking Bot: tracking numbers read from the vendor ("Track package"), with Replace for each. AU: its own laptop.
+// US: the buying laptop of the store reads them. And the status line of the store's laptop bots (order bot, fetch
+// laptop, Tracking Bot, inventory bot).
 
 function shortTime(iso) {
     if (!iso) return '';
@@ -181,7 +182,7 @@ export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploade
 const CELL_STATUS = {
     not_shipped: { label: 'Not shipped', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' },
     failed: { label: "Couldn't read", cls: 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300' },
-    cancelled: { label: 'Cancelled at Amazon', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300' },
+    cancelled: { label: 'Cancelled at the vendor', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300' },
     partly: { label: 'More packages to ship', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' },
 };
 const CELL_NOT_CHECKED = { label: 'Not checked yet', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
@@ -194,7 +195,7 @@ function TrackingActions({ order, t, purchased, hasNumber, onGet, onReplace, com
     return (
         <div className="flex flex-wrap items-center gap-1">
             {canGet && (
-                <SmallButton title="The Tracking Bot reads the tracking from Amazon now" onClick={() => onGet(order)}>
+                <SmallButton title="The laptop reads the tracking from the vendor now" onClick={() => onGet(order)}>
                     <RefreshCw className="h-3 w-3" /> <span className={compact ? '@max-[14rem]/tracking:sr-only' : ''}>Get tracking</span>
                 </SmallButton>
             )}
@@ -224,7 +225,7 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
             return (
                 <span
                     className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400"
-                    title={offline ? 'The Tracking Bot agent is not running: it starts this when it is.' : (t.note || 'Queued; the Tracking Bot starts it shortly')}
+                    title={offline ? 'The laptop that reads the tracking is off, or its bot is not running: it starts this when it is.' : (t.note || 'Queued; the Tracking Bot starts it shortly')}
                 >
                     <Clock className="h-3.5 w-3.5" />
                     Waiting for the Tracking Bot{offline ? ' · bot offline' : ''}
@@ -327,7 +328,7 @@ const DETAIL_STATUS = {
     not_shipped: 'Not shipped yet',
     partly: 'Some packages not shipped yet',
     found: 'Tracking found',
-    cancelled: 'Cancelled at Amazon',
+    cancelled: 'Cancelled at the vendor',
     failed: "Couldn't read the tracking",
 };
 

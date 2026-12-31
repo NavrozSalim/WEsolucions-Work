@@ -4,6 +4,8 @@ A ``tracking`` job (``stores.AutoOrderRun``) carries an orders file with one row
 (our order id, the vendor order number, the customer's name). The Tracking Bot on the laptop opens each
 order in the purchase account's Chrome profile, clicks Track package and reads the tracking ID and carrier.
 Its result file comes back through the order-bot ingest endpoints and is saved as ``OrderTracking`` rows.
+AU stores: the Tracking Bot's own laptop. US stores (Amazon, eBay): the buying laptop of the store, in the browser the
+order was bought in, a few orders at a time so an order that has to be bought never waits long.
 
 * Every few hours (Celery beat) and from the Get tracking buttons on the Orders page.
 * Only orders bought in the last ``TRACKING_DAYS`` days, with a real vendor order number and no tracking
@@ -35,9 +37,15 @@ from .tracking_couriers import (NOT_ON, carrier_name, is_tba, names_differ, no_c
 logger = logging.getLogger(__name__)
 
 # Purchase-account vendors the Tracking Bot can read: Amazon AU (Track package), Costway AU (shipments page) and
-# eBay AU (My eBay > Purchases > Track package).
-TRACKING_VENDORS = ('amazon_au', 'costway_au', 'ebay_au')
+# eBay AU (My eBay > Purchases > Track package). US buying laptops: Amazon and eBay.
+TRACKING_VENDORS = ('amazon_au', 'costway_au', 'ebay_au', 'amazon', 'ebay')
+TRACKING_FROM = {'AU': 'Amazon AU, Costway AU and eBay AU', 'USA': 'Amazon and eBay'}
 TRACKING_DAYS = 30
+US_ORDERS_PER_JOB = 10
+# The schedule looks at a US order twice a day at most, and at this many of a store each time (every 3 hours): every look
+# opens pages in the account that buys.
+US_CHECK_EVERY = timedelta(hours=12)
+US_ORDERS_PER_SCHEDULE = 20
 ORDER_COLUMNS = ['order_ref', 'invoice', 'vendor', 'vendor_order_number', 'customer_name', 'purchased_at']
 # Statuses the schedule checks again (found / cancelled orders are left alone).
 RECHECK_STATUSES = ('', 'not_shipped', 'partly', 'failed', 'queued')
@@ -111,8 +119,9 @@ def _bought_at(check):
     return check.purchased_at or check.purchase_requested_at or check.updated_at
 
 
-def due_checks(store, now=None):
-    """Purchased orders of ``store`` the schedule should look up (see module docstring)."""
+def due_checks(store, now=None, *, auto=False):
+    """Purchased orders of ``store`` that have no tracking yet, or not all of it (see module docstring).
+    ``auto``: only the ones the schedule should look at now."""
     from .models import OrderPurchaseCheck, OrderTracking, PurchaseStatus
 
     now = now or timezone.now()
@@ -128,7 +137,12 @@ def due_checks(store, now=None):
             continue
         if active_tracking_run(check) is not None:
             continue
+        if auto and store.region == 'USA' and (check.tracking_checked_at or _bought_at(check)) > now - US_CHECK_EVERY:
+            continue
         out.append(check)
+    if auto and store.region == 'USA':      # the ones nobody looked at for the longest time
+        out.sort(key=lambda c: c.tracking_checked_at or _bought_at(c))
+        return out[:US_ORDERS_PER_SCHEDULE]
     return out
 
 
@@ -164,15 +178,22 @@ def _store_tracking_run(store):
     return AutoOrderRun.objects.filter(store=store, kind=AutoOrderRun.Kind.TRACKING, status__in=ACTIVE).first()
 
 
+def _has_us_reader(store) -> bool:
+    from stores.buying_laptop import tokens, tracking_readers
+
+    return bool(tracking_readers(store, tokens(store.user_id)))
+
+
 def start_tracking(store, user=None, checks=None, *, auto=False) -> list:
     """Queue Tracking Bot jobs for ``checks`` (default: every due order of the store), one job per purchase
-    account. Returns the new runs. ``auto`` (the schedule) does nothing while a tracking job of the store
-    is still waiting, so jobs do not pile up while the laptop is off."""
+    account (US: per ``US_ORDERS_PER_JOB`` orders). Returns the new runs. ``auto`` (the schedule) does nothing while a
+    tracking job of the store is still waiting, so jobs do not pile up while the laptop is off."""
     from .models import TrackingStatus
 
-    if auto and _store_tracking_run(store) is not None:
+    us = store.region == 'USA'
+    if auto and (_store_tracking_run(store) is not None or (us and not _has_us_reader(store))):
         return []
-    checks = due_checks(store) if checks is None else checks
+    checks = due_checks(store, auto=auto) if checks is None else checks
     by_account = {}
     for c in checks:
         vendor = order_vendor(c, store)
@@ -181,8 +202,11 @@ def start_tracking(store, user=None, checks=None, *, auto=False) -> list:
             continue
         by_account.setdefault(account.id, (account, []))[1].append(c)
     marketplace = _bot().bot_marketplace(store) or 'tracking'
-    runs = []
+    runs, jobs = [], []
     for account, group in by_account.values():
+        size = US_ORDERS_PER_JOB if us else len(group)
+        jobs += [(account, group[i:i + size]) for i in range(0, len(group), size)]
+    for account, group in jobs:
         run = _new_run(store, user or store.user, kind='tracking', marketplace=marketplace,
                        account_name=account.name, vendor=account.vendor)
         run_dir = Path(run.run_dir)
@@ -208,11 +232,10 @@ def start_order_tracking(order, user):
 
     check = OrderPurchaseCheck.objects.select_related('order', 'order__store').filter(order=order).first()
     if check is None or not can_get_tracking(check):
-        raise AutoPurchaseError('Get tracking is for purchased Amazon AU, Costway AU and eBay AU orders that have '
-                                'a vendor order number.',
-                                409)
+        raise AutoPurchaseError(f'Get tracking is for purchased {TRACKING_FROM.get(order.store.region, "")} orders that '
+                                'have a vendor order number.', 409)
     if active_tracking_run(check) is not None:
-        raise AutoPurchaseError('The Tracking Bot is already reading this order.', 409)
+        raise AutoPurchaseError('The laptop is already reading the tracking of this order.', 409)
     runs = start_tracking(order.store, user, [check])
     if not runs:
         raise AutoPurchaseError("No purchase account for this order's vendor on the store's Auto Purchasing step.")
@@ -590,22 +613,30 @@ def replace_tracking(order, user, number: str, carrier: str = '', tracking_id=No
 
 
 def last_tracking_run(store) -> dict | None:
-    """The store's latest tracking job for the status line: status, when, orders and numbers read."""
+    """The store's latest tracking jobs for the status line: status, when, orders and numbers read. Jobs that were made
+    together (one per purchase account, US: per 10 orders) count as one; ``left`` of them still have to run."""
+    from stores.auto_order_bot import ACTIVE
     from stores.models import AutoOrderRun
 
-    run = AutoOrderRun.objects.filter(store=store, kind=AutoOrderRun.Kind.TRACKING).order_by('-started_at').first()
-    if run is None:
-        return None
-    rows = run.done_rows or []
     from .models import OrderPurchaseCheck
 
+    runs = AutoOrderRun.objects.filter(store=store, kind=AutoOrderRun.Kind.TRACKING)
+    last = runs.order_by('-started_at').first()
+    if last is None:
+        return None
+    together = list(runs.filter(started_at__gt=last.started_at - timedelta(minutes=1)).order_by('started_at'))
+    left = [r for r in together if r.status in ACTIVE]
+    run = (next((r for r in left if r.status == AutoOrderRun.Status.RUNNING), None) or next(iter(left), None)
+           or next((r for r in together if r.status != AutoOrderRun.Status.FINISHED), last))
+    rows = [row for r in together for row in r.done_rows or []]
     return {
-        'id': str(run.id),
+        'id': str(last.id),
+        'left': len(left),
         'status': run.status,
         'laptop': run.laptop or '',
         'started_at': run.started_at.isoformat() if run.started_at else None,
         'finished_at': run.finished_at.isoformat() if run.finished_at else None,
-        'orders': OrderPurchaseCheck.objects.filter(tracking_run_id=run.id).count(),
+        'orders': OrderPurchaseCheck.objects.filter(tracking_run_id__in=[r.id for r in together]).count(),
         'found': sum(1 for r in rows if r.get('status') == 'found' and r.get('tracking_number')),
         'error': (run.stdout or '').strip().splitlines()[-1][:300] if run.status in ('failed', 'rejected') and
         (run.stdout or '').strip() else '',

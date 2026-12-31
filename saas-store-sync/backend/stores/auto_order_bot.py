@@ -229,12 +229,17 @@ def agent_seen(token, agent, region=None):
     polls = {key: at for key, at in _polls(token, agent).items() if _covers(key, region)}
     if not polls:
         return None
+    from .buying_laptop import is_buying_laptop
+
     times = list(polls.values())
     runs = AutoOrderRun.objects.filter(status=AutoOrderRun.Status.RUNNING, laptop=token.label,
                                        last_seen_at__isnull=False, claimed_at__isnull=False)
     if token.created_by_id:
         runs = runs.filter(store__user_id=token.created_by_id)
-    runs = runs.filter(kind__in=TRACKING_BOT_KINDS) if agent == 'tracking' else runs.exclude(kind__in=TRACKING_BOT_KINDS)
+    if agent == 'tracking':
+        runs = runs.filter(kind__in=TRACKING_BOT_KINDS)
+    elif not is_buying_laptop(token):   # that one reads tracking itself, between orders
+        runs = runs.exclude(kind__in=TRACKING_BOT_KINDS)
     for run in runs.select_related('store'):
         # The job request that got this job came just before it was claimed.
         if any(_covers(key, run.store.region) and abs(run.claimed_at - at) <= timedelta(seconds=60)
@@ -278,6 +283,13 @@ def order_bot_online(store) -> bool:
 
 
 def tracking_bot_status(store) -> dict:
+    """AU: the Tracking Bot. US: the store's buying laptop, once its bot is new enough to read tracking."""
+    from .buying_laptop import REGION, tracking_readers
+
+    if store.region == REGION:
+        return _newest((agent_seen(t, 'order', store.region), t.label)
+                       for t in tracking_readers(store, _store_tokens(store, LAPTOP_SCOPE))
+                       if AutoOrderRun.Kind.TRACKING in ((t.last_poll or {}).get('order') or {}).get('kinds', []))
     return _newest((agent_seen(t, 'tracking', store.region), t.label) for t in _store_tokens(store, LAPTOP_SCOPE))
 
 
@@ -290,7 +302,8 @@ def bots_status(store) -> dict:
     is left out: {'order' | 'fetch' | 'tracking' | 'inventory': {online, laptop, seen_at}}.
 
     order: buys for the store's country. fetch: the store's own fetch laptop. tracking: the store buys from a vendor
-    whose tracking can be read, or its marketplace takes uploads. inventory: MyDeal stores, on a laptop that runs them.
+    whose tracking can be read (US: by its buying laptop), or its marketplace takes uploads. inventory: MyDeal stores,
+    on a laptop that runs them.
     """
     from catalog.excel_ingest_views import token_stores
     from catalog.mydeal_templates import store_is_mydeal

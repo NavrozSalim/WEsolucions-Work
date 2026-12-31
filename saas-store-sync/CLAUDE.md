@@ -143,6 +143,12 @@ Other folders next to them, so nobody is confused:
   Microsoft's Playwright Extension and its key, `core/normal_browser.py`), the bot's own Chrome, signed in once, or
   nowhere yet (nothing is bought). Stores with the same profile have one login; when a login has no account of its own in
   the app, setup has the app make it (`give_accounts` in `stores/buying_laptop.py`), so nobody makes accounts first.
+- US tracking (Amazon, eBay): the buying laptop of the store reads it, in the browser it buys with (`run_tracking.py` in the
+  Order bot, job kind `tracking`, 10 orders per job, always after the orders that wait to be bought). Started by Get
+  tracking and by the schedule, which looks at a US order twice a day at most, 20 orders of a store at a time
+  (`listings/order_tracking.py`, `own_jobs` in `stores/buying_laptop.py`). TBA numbers are shown and never uploaded.
+  Uploading to Reverb and Etsy is not built yet: it will run on the fetch laptops, only on a click. AU stays with the
+  Tracking Bot on its own laptop.
 - US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for
   that store and says so (`purchase_account_for` in `listings/auto_purchase_jobs.py`). AU still takes the first one. This
   and "is the laptop of the store online" run in the order check too, so a change there needs Main **and** 144.
