@@ -1,6 +1,7 @@
 """Export Excel of Reverb and Etsy stores: the monthly sales and purchase sheet. The customers are made up."""
 import io
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
@@ -14,7 +15,7 @@ from listings.models import MarketplaceOrder, OrderPurchaseCheck, OrderShipment,
 from listings.order_file_import import import_order_file
 from listings.test_us_order_files import ETSY_HEADER, REVERB_HEADER, csv_bytes, etsy_row, reverb_row
 from marketplace.models import Marketplace
-from stores.models import Store
+from stores.models import AutoOrderRun, Store
 
 HEADERS = ['S.no', 'Date', 'Portal', 'Order', 'Sales Order', 'Customer', 'Payment Method', 'Sell TID', 'Product', 'Qty',
            'Sale Price per unit', 'Total Shipping', 'Total Sales Tax', 'Total sale', 'Store Fee', 'PayPal / Stripe Fee',
@@ -169,13 +170,42 @@ class ProfitSheetTests(TestCase):
         self.assertEqual(self.statuses(store), {'90000001': (
             'Shipping complete · Purchased · tracking 9400TEST1 (USPS), on Reverb · tracking 1ZTEST2 (UPS), on Reverb')})
 
+    def test_payment_method_of_orders_from_before_the_bot_sent_it(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row())
+        order, number = MarketplaceOrder.objects.get(), '111-1111111-1111111'
+        bought = [{'status': 'purchased', 'vendor_order_number': f'{number}, 111-3'}]
+        amazon = '      review page now pays with the card ending in 1234 (store Alpha6)'
+        ebay = 'store Alpha6, pays with its card ending in 1234\n      pay with the card ending in 1234'
+        paid = '2026-12-20 10:00:00,000     place order (prev 3.1s, total 60s)'
+        by_hand = {'purchased_manually': True}
+        for rows, log, fields, want in (
+            (bought, amazon, {}, 'Card-1234'),
+            (bought, ebay, {}, 'Card-1234'),
+            ([{**bought[0], 'paid_with': 'PayPal'}], '', {}, 'PayPal'),
+            (bought, "      store Alpha6 has no card: Amazon's selected card pays", {}, None),
+            (bought, amazon + '\n      pay with the card ending in 9999', {}, None),      # two cards: not sure
+            ([], f'{amazon}\n{paid}', {}, 'Card-1234'),                                    # found by Recheck order ID
+            ([], amazon, {}, None),                                                       # the job never got to pay
+            (bought, amazon, by_hand, 'Card-1234'),                                       # the result came late
+            (bought, amazon, {**by_hand, 'vendor_order_number': '111-9'}, None),          # bought by hand elsewhere
+            ([], f'{amazon}\n{paid}', by_hand, None),
+            (bought, amazon, {'purchase_status': 'failed'}, None),
+        ):
+            with self.subTest(log=log, fields=fields, rows=rows):
+                run = AutoOrderRun.objects.create(store=store, kind='purchase', marketplace='reverb', status='finished',
+                                                  account_name='a', vendor='amazon', stdout=log, done_rows=rows)
+                self.bought(order, {'sku': 'ARSL-TEST1-U'}, **{'number': fields.get('vendor_order_number', number),
+                            'purchase_run_id': run.id, **{k: v for k, v in fields.items() if k != 'vendor_order_number'}})
+                self.assertEqual(self.export(store)[0].active['W2'].value, want)
+
     def test_a_big_export_does_not_ask_the_database_per_order(self):
         store = self.store('reverb')
 
         def queries(count):
             self.add(store, REVERB_HEADER, *(reverb_row(str(n)) for n in range(count)))
             for order in MarketplaceOrder.objects.all():
-                self.bought(order, {'sku': 'ARSL-TEST1-U'})
+                self.bought(order, {'sku': 'ARSL-TEST1-U'}, purchase_run_id=uuid4())
             with CaptureQueriesContext(connection) as seen:
                 self.export(store)
             return len(seen)

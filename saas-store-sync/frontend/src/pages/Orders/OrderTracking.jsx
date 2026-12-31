@@ -246,11 +246,13 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
         }
         const state = CELL_STATUS[t.status] || CELL_NOT_CHECKED;
         const tip = [t.note, checked ? `Checked ${checked}` : ''].filter(Boolean).join(' · ');
+        const why = t.status === 'failed' ? (t.note || '').replace(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}: /, '') : '';
         return (
             <div className="flex flex-col items-start gap-1">
                 <span className={`inline-block max-w-full truncate rounded-full px-2 py-0.5 text-xs font-medium ${state.cls}`} title={`${state.label} ${tip}`}>
                     {state.label}
                 </span>
+                {why && <p className="line-clamp-2 max-w-full text-xs text-slate-500 wrap-anywhere dark:text-slate-400" title={why}>{why}</p>}
                 <TrackingActions order={order} t={t} purchased={purchased} hasNumber={false} compact={compact} onGet={onGet} onReplace={onReplace} />
             </div>
         );

@@ -11,6 +11,7 @@ the money columns stay right.
 """
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
 
@@ -150,8 +151,46 @@ def _store_name(line: dict) -> str:
     return line.get('vendor_name') or ''
 
 
-def purchase_cells(check, index: int, item: dict, count: int) -> dict:
-    """Purchase columns of one item. ``price`` is per piece. For an order the bot bought, price, shipping and tax add up
+# The bot's own log: "pay with the card ending in 1234", "review page pays with the card ending in 1234", "store X, pays
+# with its card ending in 1234".
+_JOB_CARD = re.compile(r'\bpays? with (?:the|its) card ending in (\d{4})\b')
+
+
+def _paid_in_job(check, run) -> str:
+    """What the laptop paid this order with, from its saved job: 'Card-1234', '' when the job does not say it for sure.
+    For orders bought before the bot sent the card with its result, and orders that were marked Purchased meanwhile."""
+    from .auto_purchase_jobs import _may_have_paid, split_order_numbers
+
+    rows = [r for r in (run.done_rows or []) + (run.remaining_rows or []) if r.get('status') == 'purchased']
+    if check.purchased_manually:    # the person may have bought it elsewhere: only when it is the laptop's own order
+        mine = set(split_order_numbers(check.vendor_order_number))
+        rows = [r for r in rows if mine & set(split_order_numbers(r.get('vendor_order_number')))]
+        if not rows:
+            return ''
+    elif not rows and not _may_have_paid(run, []):  # found by Recheck order ID: the job stopped after it had paid
+        return ''
+    sent = next((str(r['paid_with']).strip()[:40] for r in rows if str(r.get('paid_with') or '').strip()), '')
+    cards = set(_JOB_CARD.findall(f'{run.stdout}\n{run.log_text}'))
+    return sent or (f'Card-{cards.pop()}' if len(cards) == 1 else '')
+
+
+def paid_in_jobs(orders) -> dict:
+    """{order id: what it was paid with} for the bought orders that do not say it themselves."""
+    from stores.models import AutoOrderRun
+
+    checks = {}
+    for order in orders:
+        check = _check(order)
+        if (check is not None and check.purchase_status == PurchaseStatus.PURCHASED and check.purchase_run_id
+                and not all(ln.get('paid_with') for ln in check.lines_json or [{}] if isinstance(ln, dict))):
+            checks[check.purchase_run_id] = check
+    runs = AutoOrderRun.objects.filter(id__in=list(checks), kind=AutoOrderRun.Kind.PURCHASE).only(
+        'id', 'stdout', 'log_text', 'done_rows', 'remaining_rows', 'exit_code') if checks else []
+    return {checks[run.id].order_id: _paid_in_job(checks[run.id], run) for run in runs}
+
+
+def purchase_cells(check, index: int, item: dict, count: int, paid: str = '') -> dict:
+    """Purchase columns of one item. ``paid``: what the laptop's job says, for a line without it. ``price`` is per piece. For an order the bot bought, price, shipping and tax add up
     to the vendor's checkout total: what is left of it after the item price and the delivery is the tax.
     ``bought``: this item is bought; ``line``: what the check knows about it."""
     out = {'price': 0, 'shipping': None, 'tax': 0, 'method': '', 'tid': '', 'store': '', 'item': '',
@@ -175,7 +214,7 @@ def purchase_cells(check, index: int, item: dict, count: int) -> dict:
         return out   # only the other items of this order were bought
     out['bought'] = True
     out['tid'] = own if count > 1 and own and own in numbers else numbers
-    out['method'] = str(line.get('paid_with') or '')
+    out['method'] = str(line.get('paid_with') or '') or paid
     qty, unit = _qty(item), line.get('vendor_price_cents')
     fee = line.get('delivery_fee_cents')
     fee = line.get('shipping_cents') if fee is None else fee
@@ -338,7 +377,7 @@ def _month(day: date) -> str:
 def build_profit_sheet(orders, store) -> tuple[bytes, str]:
     """(the .xlsx, its file name) for these orders."""
     portal = MARKETPLACES.get(marketplace_code(store), '')
-    months = {}
+    paid, months = paid_in_jobs(orders), {}
     for order in orders:
         details = apply_order_edits(
             build_order_details(order.raw_response_json, customer_info=order.customer_info_json,
@@ -361,7 +400,7 @@ def build_profit_sheet(orders, store) -> tuple[bytes, str]:
             if not sale:
                 shipping = tax = None
             for i, item in enumerate(items):
-                bought = purchase_cells(check, i, item, len(items))
+                bought = purchase_cells(check, i, item, len(items), paid.get(order.id, ''))
                 _write_row(ws, r, {
                     'B': day, 'C': portal, 'D': str(order.invoice_number or order.external_order_key or ''),
                     'F': customer, 'I': str(item.get('title') or item.get('name') or ''), 'J': _qty(item),
