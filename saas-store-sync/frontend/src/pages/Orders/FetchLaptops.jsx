@@ -88,7 +88,7 @@ export default function FetchLaptops({ open, storeName, onClose, onChanged }) {
             <div className="space-y-4">
                 <p className="text-sm text-slate-600 dark:text-slate-400">
                     This laptop downloads the {row?.account || storeName} orders when you click Fetch, and puts tracking numbers
-                    on Reverb when you click Upload. It never buys.
+                    on Reverb and Etsy when you click Upload. It never buys.
                     One laptop can fetch for several accounts: run the setup file of each account on it. Each account
                     keeps its own Chrome profile and SoftEther connection (IP), and they fetch one at a time.
                 </p>

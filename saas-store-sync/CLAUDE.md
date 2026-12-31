@@ -122,8 +122,8 @@ Other folders next to them, so nobody is confused:
   `"vpn_account": ""`.
 - Fetch laptops (US Reverb and Etsy): each account (WMS, ZAK, INHA, AMH, ...) has its own setup file, and one laptop can
   hold one account or several (run the files one after the other; each has its own Chrome profile and SoftEther IP, they
-  fetch one at a time). They download the orders file when the user clicks Fetch and put tracking numbers on Reverb when the
-  user clicks Upload; they never buy, and a buying laptop never gets a Reverb fetch or upload. Set up with Orders, Fetch laptops,
+  fetch one at a time). They download the orders file when the user clicks Fetch and put tracking numbers on Reverb and Etsy
+  when the user clicks Upload; they never buy, and a buying laptop never gets a Reverb or Etsy fetch or upload. Set up with Orders, Fetch laptops,
   Download setup (`stores/fetch_laptops.py`, Order bot README "One-click fetch laptops"). These laptops update
   themselves from the Order bot's `main` through the app, so a push there reaches them without `git pull`, in about
   2 minutes and only between orders. The order's first line in the bot window says which bot version it ran with.
@@ -153,12 +153,13 @@ Other folders next to them, so nobody is confused:
   `listings/tracking_arrival.py` works out the date in the store's time. An order with all its numbers is looked at again
   only when somebody clicks Get tracking for it, so its day can be old.
   AU stays with the Tracking Bot on its own laptop.
-- Upload tracking to Reverb (US stores): Upload next to a number, or Upload tracking at the top of Orders, only on a click.
-  The store's fetch laptop opens the order on Reverb, fills in Add Tracking Info, reads it back, clicks Add Tracking once
-  and opens the order again to check (`core/reverb_tracking.py` in the Order bot; `by_fetch_laptop` in
-  `listings/order_tracking.py`). Reverb emails the buyer, so it cannot be taken back; TBA numbers are never uploaded.
-  Carrier names: USPS, UPS, FedEx, DHL; another name for one is saved in Upload tracking, Couriers. The form comes from
-  Reverb's help page, the first real try is open. Etsy upload is not built yet.
+- Upload tracking to Reverb and Etsy (US stores): Upload next to a number, or Upload tracking at the top of Orders, only on a
+  click. The store's fetch laptop opens the order, fills in the shop's form (Reverb: Add Tracking Info; Etsy: Complete
+  order), reads it back, saves once and opens the order again to check (`core/upload_tracking.py`, `reverb_tracking.py` and
+  `etsy_tracking.py` in the Order bot; `by_fetch_laptop` in `listings/order_tracking.py`). The shop emails the buyer, so it
+  cannot be taken back; TBA numbers are never uploaded. Carrier names: USPS, UPS, FedEx, DHL; another name for one is saved
+  in Upload tracking, Couriers. The forms come from the shops' help pages, the first real tries are open. Etsy does not use
+  the orders extension for it, so nobody has to click a reload arrow.
 - US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for
   that store and says so (`purchase_account_for` in `listings/auto_purchase_jobs.py`). AU still takes the first one. This
   and "is the laptop of the store online" run in the order check too, so a change there needs Main **and** 144.

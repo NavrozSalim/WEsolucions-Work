@@ -1,5 +1,5 @@
 """Fetch laptops: one laptop per account (WMS, ZAK, ...) that downloads that account's orders file and, on a click, puts
-tracking numbers on its Reverb orders. Both need the shop's sign-in, which is only there.
+tracking numbers on its Reverb and Etsy orders. Both need the shop's sign-in, which is only there.
 
 A fetch laptop is an ``IngestToken`` with the scopes ``order-bot`` and ``order-fetch``. Its ``stores`` lists the
 store names it fetches for: the account's Reverb store (WMS) and its Etsy store (WMS-ETSY). Names, not ids, so a

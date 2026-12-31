@@ -387,7 +387,7 @@ class FetchLaptopTests(TestCase):
             book.active.append(row)
         book.save(out)
         return laptop.post(job['complete_url'] if 'exit_code' in data else job['progress_url'],
-                           {'done': SimpleUploadedFile('reverb-done.xlsx', out.getvalue()), **data}, format='multipart')
+                           {'done': SimpleUploadedFile(f"{job['marketplace']}-done.xlsx", out.getvalue()), **data}, format='multipart')
 
     BOTH = 'fetch_orders,upload_tracking'
 
@@ -440,10 +440,42 @@ class FetchLaptopTests(TestCase):
         order, t = self.tracked('10000002', 'TBA317439766000', 'Amazon')
         res = self.send_number(order, t)
         self.assertEqual((res.status_code, 'TBA' in res.data['detail']), (409, True))
-        etsy = self.store('WMS-ETSY', self.etsy)
-        order, t = self.tracked('10000003', store=etsy)
-        self.assertEqual(self.send_number(order, t).status_code, 409)     # Etsy is not built yet
         self.assertFalse(AutoOrderRun.objects.exists())
+
+    def test_tracking_goes_to_etsy_on_the_accounts_laptop(self):
+        wms, _, _ = self.set_up()
+        zak, _, _ = self.set_up('ZAK')
+        etsy = self.store('WMS-ETSY', self.etsy)
+        order, t = self.tracked('4200000001', '9400111899223344556677', 'USPS', store=etsy)
+        self.tracked('4200000002', 'TBA317439766000', 'Amazon', store=etsy)
+        plan = self.c.get(self.orders_url('upload-tracking/', etsy)).data
+        self.assertEqual((plan['label'], [r['courier'] for r in plan['ready']], [r['kind'] for r in plan['skipped']]),
+                         ('Etsy', ['USPS'], ['tba']))
+        table = self.c.get(self.orders_url('tracking-couriers/', etsy)).data
+        self.assertEqual((table['marketplace'], [r['carrier'] for r in table['rows']]),
+                         ('etsy', ['USPS', 'UPS', 'FedEx', 'DHL']))
+        res = self.c.post(self.orders_url('upload-tracking/', etsy), {}, format='json')
+        self.assertEqual((res.status_code, res.data['queued']), (202, 1), res.data)
+        self.assertIn('to Etsy on the laptop (fetch laptop).', res.data['message'])
+        self.assertIsNone(self.ask(zak, kinds=self.BOTH)['job_id'])
+        self.assertIsNone(self.ask(self.buying_laptop(), kinds='run,tracking,upload_tracking')['job_id'])
+        job = self.ask(wms, kinds=self.BOTH)
+        self.assertEqual((job['kind'], job['marketplace'], job['store_name'], list(job['files'])),
+                         ('upload_tracking', 'etsy', 'WMS-ETSY', ['orders']))
+        done = [[str(order.id), '4200000001', t.tracking_number, 'verified', 'Etsy shows it']]
+        self.assertEqual(self.report(wms, job, done, exit_code=0, stdout='1 tracking number(s) on Etsy.').status_code, 200)
+        t.refresh_from_db()
+        self.assertEqual((t.upload_status, t.upload_note), ('verified', 'Etsy shows it'))
+        payload = self.c.get(self.orders_url('', etsy)).data['orders']
+        self.assertEqual({o['tracking']['upload_to'] for o in payload}, {'Etsy'})
+
+    def test_only_us_reverb_and_etsy_stores_upload_on_the_fetch_laptop(self):
+        self.set_up()
+        for marketplace in (self.reverb, self.etsy):
+            Store.objects.filter(name='WMS AU').delete()
+            order, t = self.tracked('1', store=self.store('WMS AU', marketplace, region='AU', auto_buy_vendor='amazon_au'))
+            res = self.send_number(order, t)
+            self.assertEqual((res.status_code, 'US Reverb and Etsy' in res.data['detail']), (409, True))
 
     def test_reverb_plan_and_carriers(self):
         self.set_up()

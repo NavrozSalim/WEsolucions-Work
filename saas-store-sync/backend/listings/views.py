@@ -1740,7 +1740,7 @@ class StoreOrderItemLinksView(APIView):
 
 class StoreOrderUploadTrackingView(APIView):
     """Upload button: the laptop uploads one tracking number (``tracking_id``) to the marketplace order and opens the
-    order again to check it. Kogan / Big W: the Tracking Bot. Reverb: the store's fetch laptop."""
+    order again to check it. Kogan / Big W: the Tracking Bot. Reverb / Etsy: the store's fetch laptop."""
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
@@ -1771,7 +1771,7 @@ class StoreOrderUploadTrackingView(APIView):
 class StoreOrdersUploadTrackingView(APIView):
     """Upload tracking (top of the Orders page).
 
-    GET: what is ready to upload to Kogan / Big W / Reverb and what is not (TBA, courier not saved, other name), with why.
+    GET: what is ready to upload to the marketplace and what is not (TBA, courier not saved, other name), with why.
     POST ``tracking_ids`` (the ready ones the user saw): one laptop job uploads them all and checks each.
     """
     permission_classes = [IsAuthenticated, HasOrdersPermission]
@@ -1801,7 +1801,7 @@ class StoreOrdersUploadTrackingView(APIView):
 
 
 class StoreTrackingCouriersView(APIView):
-    """Couriers for Upload tracking: the Kogan / Big W / Reverb courier to pick for each carrier Amazon shows.
+    """Couriers for Upload tracking: the marketplace's courier to pick for each carrier Amazon shows.
 
     GET: every known carrier (and any seen on this store's orders) with the saved courier and a suggestion.
     POST ``rows`` [{carrier, courier}]: save them; a blank courier removes the carrier.

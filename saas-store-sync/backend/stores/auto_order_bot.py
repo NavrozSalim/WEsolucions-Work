@@ -349,10 +349,10 @@ def clear_stuck_tracking_jobs(now=None) -> int:
             continue
         run.status = AutoOrderRun.Status.FAILED
         run.finished_at = now
-        reverb = run.kind == AutoOrderRun.Kind.UPLOAD_TRACKING and run.marketplace == 'reverb'
-        run.stdout = ((run.stdout or '') + f"\nThe {'fetch laptop' if reverb else 'Tracking Bot'} stopped reporting on this job "
+        by_fetch_laptop = run.kind == AutoOrderRun.Kind.UPLOAD_TRACKING and run.marketplace in ('reverb', 'etsy')
+        run.stdout = ((run.stdout or '') + f"\nThe {'fetch laptop' if by_fetch_laptop else 'Tracking Bot'} stopped reporting on this job "
                       f"(last seen {timezone.localtime(last):%d/%m %H:%M}); it was ended so "
-                      f"{'Upload can be clicked again' if reverb else 'the orders are checked again'}.")
+                      f"{'Upload can be clicked again' if by_fetch_laptop else 'the orders are checked again'}.")
         run.save(update_fields=['status', 'finished_at', 'stdout'])
         if run.kind == AutoOrderRun.Kind.TRACKING:
             from listings.order_tracking import mark_stale_tracking

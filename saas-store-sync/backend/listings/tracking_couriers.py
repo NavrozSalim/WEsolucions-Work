@@ -1,4 +1,4 @@
-"""Couriers for Upload tracking: which courier to pick on Kogan / Big W / Reverb for the carrier the vendor shows.
+"""Couriers for Upload tracking: which courier to pick on Kogan / Big W / Reverb / Etsy for the carrier the vendor shows.
 
 The carrier text the Tracking Bot reads ("Delivery By Amazon", "Shipped with Australia Post") is turned into one
 carrier name (``carrier_name``). ``MAPPED`` is the courier mapping file (Tracking Name -> marketplace courier);
@@ -38,8 +38,8 @@ CARRIER_ALIASES = (
 _ALIAS_RES = tuple((name, tuple(re.compile(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])') for w in words))
                    for name, words in CARRIER_ALIASES)
 CARRIERS = [name for name, _ in CARRIER_ALIASES if name not in ('Amazon', 'USPS')]
-# Reverb (US stores). Any other carrier is known by the name that was typed for it.
-US_MARKETPLACES = ('reverb',)
+# Reverb and Etsy (US stores). Any other carrier is known by the name that was typed for it.
+US_MARKETPLACES = ('reverb', 'etsy')
 US_CARRIERS = ['USPS', 'UPS', 'FedEx', 'DHL']
 
 # The courier mapping file: carrier -> what to pick in the marketplace's courier list. Used unless the user saved
@@ -59,6 +59,7 @@ MAPPED = {
               'CODExpress': 'CODExpress', 'Australia Post': 'Australia Post', 'Aramex': 'Aramex',
               'Allied Express': 'Allied Express', '4PX': '4PX'},
     'reverb': {name: name for name in US_CARRIERS},
+    'etsy': {name: name for name in US_CARRIERS},
 }
 # Carriers the marketplace has no courier for ("Not Found" in the mapping file): not uploaded.
 NOT_ON = {'kogan': {'ECMS Express', 'DPD'}, 'bigw': set()}

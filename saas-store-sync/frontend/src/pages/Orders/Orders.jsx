@@ -2223,8 +2223,8 @@ export default function Orders() {
     const canCancel = marketplaceCode !== 'etsy' && marketplaceCode !== 'shopify';
     const orderIdLabel = isReverb || isBunnings ? 'Order ID' : 'Invoice';
     const isUsStore = selectedStoreData?.timezone === US_TZ;
-    // The store's fetch laptop puts the tracking on Reverb, only on a click.
-    const uploadsToReverb = isUsStore && (selectedStoreData?.marketplace_code || '').toLowerCase() === 'reverb';
+    // The store's fetch laptop puts the tracking on Reverb or Etsy, only on a click.
+    const uploadsByFetchLaptop = isUsStore && ['reverb', 'etsy'].includes((selectedStoreData?.marketplace_code || '').toLowerCase());
     const orderDateTz = isMydeal ? MYDEAL_TZ : isUsStore ? US_TZ : undefined;
 
     const baseFilteredOrders = useMemo(() => {
@@ -2663,13 +2663,13 @@ export default function Orders() {
                                     <Truck className={`mr-1.5 h-4 w-4 ${gettingTrackingId === 'all' ? 'animate-pulse' : ''}`} />
                                     {gettingTrackingId === 'all' ? 'Sending…' : 'Get tracking'}
                                 </Button>
-                                {(['kogan', 'mydeal'].includes((selectedStoreData?.marketplace_code || '').toLowerCase()) || uploadsToReverb) && (
+                                {(['kogan', 'mydeal'].includes((selectedStoreData?.marketplace_code || '').toLowerCase()) || uploadsByFetchLaptop) && (
                                     <Button
                                         variant="secondary"
                                         size="sm"
                                         className="w-full justify-center sm:w-auto"
                                         onClick={() => setUploadAllOpen(true)}
-                                        title={`Check the tracking that is ready, then the ${uploadsToReverb ? 'fetch laptop' : 'Tracking Bot'} uploads it to the marketplace (TBA numbers are never uploaded)`}
+                                        title={`Check the tracking that is ready, then the ${uploadsByFetchLaptop ? 'fetch laptop' : 'Tracking Bot'} uploads it to the marketplace (TBA numbers are never uploaded)`}
                                     >
                                         <UploadCloud className="mr-1.5 h-4 w-4" />
                                         Upload tracking
@@ -3384,8 +3384,8 @@ export default function Orders() {
                 open={uploadAllOpen}
                 storeId={selectedStore}
                 orderIds={vendorFiltered ? filteredOrders.map((o) => o.id) : null}
-                worker={uploadsToReverb ? 'fetch laptop' : 'Tracking Bot'}
-                trackingOnline={uploadsToReverb ? (bots?.fetch ? !!bots.fetch.online : null) : bots?.tracking ? !!bots.tracking.online : null}
+                worker={uploadsByFetchLaptop ? 'fetch laptop' : 'Tracking Bot'}
+                trackingOnline={uploadsByFetchLaptop ? (bots?.fetch ? !!bots.fetch.online : null) : bots?.tracking ? !!bots.tracking.online : null}
                 onClose={() => setUploadAllOpen(false)}
                 onQueued={(msg) => {
                     setUploadAllOpen(false);

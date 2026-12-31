@@ -13,13 +13,13 @@ order was bought in, a few orders at a time so an order that has to be bought ne
   the user entered; an order whose packages all have tracking is not checked again by the schedule.
 * A number the user typed (Replace) is never changed by the bot.
 
-Upload to the marketplace (Kogan, Big W / MyDeal and Reverb stores) happens only when the user asks: **Upload tracking** at
+Upload to the marketplace (Kogan, Big W / MyDeal, Reverb and Etsy stores) happens only when the user asks: **Upload tracking** at
 the top of the Orders page shows what is ready (and what is not, and why), then queues one ``upload_tracking`` job
 for all of them; the **Upload** button next to a number does the same for that number alone. Tracking jobs only
 read. The courier comes from the courier mapping file, or the one the user saved for the carrier
 (tracking_couriers); a carrier with no courier is not uploaded. Amazon's own TBA numbers are never uploaded. The outcome is kept on the ``OrderTracking`` row
 (``upload_status``); the bot uploads the number and searches the order again to check it.
-Kogan and Big W: the Tracking Bot. Reverb: the store's own fetch laptop, which is signed in to the shop.
+Kogan and Big W: the Tracking Bot. Reverb and Etsy (US): the store's own fetch laptop, which is signed in to the shop.
 """
 from __future__ import annotations
 
@@ -53,8 +53,8 @@ ORDER_COLUMNS = ['order_ref', 'invoice', 'vendor', 'vendor_order_number', 'custo
 # Statuses the schedule checks again (found / cancelled orders are left alone).
 RECHECK_STATUSES = ('', 'not_shipped', 'partly', 'failed', 'queued')
 # Marketplaces a laptop uploads tracking to (bot marketplace code -> name shown).
-UPLOAD_MARKETPLACES = {'kogan': 'Kogan', 'bigw': 'Big W', 'reverb': 'Reverb'}
-NO_UPLOAD = 'Upload to the marketplace is for Kogan, Big W and Reverb stores.'
+UPLOAD_MARKETPLACES = {'kogan': 'Kogan', 'bigw': 'Big W', 'reverb': 'Reverb', 'etsy': 'Etsy'}
+NO_UPLOAD = 'Upload to the marketplace is for Kogan, Big W, and US Reverb and Etsy stores.'
 UPLOAD_COLUMNS = ORDER_COLUMNS + ['tracking_number', 'carrier', 'tracking_id', 'courier']
 UPLOAD_DONE = ('verified', 'already', 'manual')
 
@@ -374,9 +374,13 @@ def mark_stale_tracking(run) -> None:
 # ---- Upload button: send one tracking number to the marketplace ------------------------------------------
 
 def upload_marketplace(store) -> str:
-    """'kogan' / 'bigw' / 'reverb' when a laptop can upload tracking to this store's marketplace, else ''."""
+    """'kogan' / 'bigw' / 'reverb' / 'etsy' when a laptop can upload tracking to this store's marketplace, else ''."""
+    from stores.fetch_laptops import marketplace_code
+
     if store is None:
         return ''
+    if by_fetch_laptop(marketplace_code(store)):
+        return marketplace_code(store) if store.region == 'USA' else ''
     mp = _bot().bot_marketplace(store) or ''
     return mp if mp in UPLOAD_MARKETPLACES else ''
 
@@ -600,7 +604,7 @@ def apply_upload_result(run) -> None:
         row = next((r for r in rows.get(str(t.order_id), [])
                     if _number(r.get('tracking_number')) == _number(t.tracking_number)), None)
         if row is None:
-            # Reverb: the click can have been the last thing before it stopped. Upload again is safe: the bot looks first.
+            # Reverb, Etsy: the click can have been the last thing before it stopped. Upload again is safe: the bot looks first.
             row = {'upload_status': 'failed',
                    'upload_note': f'the laptop job {run.status}' + (f' ({tail})' if tail else '')
                    + (' before it reported this number' if by_fetch_laptop(run.marketplace) else ' before uploading')}
