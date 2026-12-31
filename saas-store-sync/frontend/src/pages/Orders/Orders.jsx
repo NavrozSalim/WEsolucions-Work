@@ -2919,6 +2919,7 @@ export default function Orders() {
                                     onSave={saveSheet}
                                     statusText={sheetStatus}
                                     usDates={isUsStore}
+                                    etsy={marketplaceCode === 'etsy'}
                                     rowOffset={pageStart}
                                     allOrders={baseFilteredOrders}
                                     colFilters={colFilters}
@@ -2929,6 +2930,9 @@ export default function Orders() {
                                         canRefund: canPartialRefund,
                                         canCancel,
                                         isFile: isFileOrder,
+                                        canItemId: storeVendors.some((v) => ['amazon', 'ebay'].includes(v)),
+                                        itemLines: (o) => itemIdLines(o, storeVendors),
+                                        itemId: openItemIds,
                                         recheck: handleRecheck,
                                         process: askProcess,
                                         force: askForce,

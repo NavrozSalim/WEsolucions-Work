@@ -188,7 +188,8 @@ Other folders next to them, so nobody is confused:
 ## Where things stand (snapshot, 2026-12-15; check `git log` for newer)
 - UI overhaul done and pushed: new look, themed dropdowns and scrollbars, drag-and-drop uploads, new Scraping
   page (collapsible Rules/Columns) and Orders page (paging, 50 rows by default, source links with vendor names).
-- **Orders Sheet** (Table | Sheet switch on Orders): spreadsheet view, editable cells including customer and
+- **Orders Sheet** (Table | Sheet switch on Orders; a value that is added to the orders table or details also gets a
+  column in `SHEET_COLUMNS` of `OrdersSheet.jsx`): spreadsheet view, editable cells including customer and
   address (saved per order in `MarketplaceOrder.edits_json`, survives Fetch), copy/paste/fill/undo, column
   filters, and the processing buttons after Notes. Needs `migrate listings` on first deploy.
 - Auto Purchasing: check on `heavy-au`, retries on proxy and refused pages, one job per store, laptops declare

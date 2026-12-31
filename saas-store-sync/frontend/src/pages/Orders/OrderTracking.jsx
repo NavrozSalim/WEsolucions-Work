@@ -216,6 +216,25 @@ const CELL_STATUS = {
 };
 const CELL_NOT_CHECKED = { label: 'Not checked yet', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
 
+const withoutDate = (note) => (note || '').replace(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}: /, '');
+
+/** The tracking state in words for the Sheet, as ``TrackingCell`` shows it. The first number has its own column there. */
+export function trackingText(order) {
+    const t = order?.tracking;
+    if (!t) return '';
+    if (t.pending) return t.run_state === 'waiting' ? 'Waiting for the Tracking Bot' : 'Getting tracking…';
+    const current = t.current || [];
+    if (!current.length) {
+        if (order.purchase_check?.purchase_status !== 'purchased' && !order.is_history) return 'Not bought yet';
+        const { label } = CELL_STATUS[t.status] || CELL_NOT_CHECKED;
+        const why = t.status === 'failed' ? withoutDate(t.note) : '';
+        return why ? `${label}: ${why}` : label;
+    }
+    const others = current.slice(1).map((r) => `${r.tracking_number}${r.carrier ? ` (${r.carrier})` : ''}`);
+    return ['Has tracking', others.length ? `also ${others.join(', ')}` : '', t.status === 'partly' ? CELL_STATUS.partly.label : '']
+        .filter(Boolean).join(' · ');
+}
+
 /** Get tracking / Enter tracking, always visible under the state (no hidden menu). */
 function TrackingActions({ order, t, purchased, hasNumber, onGet, onReplace, compact }) {
     const canGet = t.can_get && onGet;
@@ -275,7 +294,7 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
         }
         const state = CELL_STATUS[t.status] || CELL_NOT_CHECKED;
         const tip = [t.note, checked ? `Checked ${checked}` : ''].filter(Boolean).join(' · ');
-        const why = t.status === 'failed' ? (t.note || '').replace(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}: /, '') : '';
+        const why = t.status === 'failed' ? withoutDate(t.note) : '';
         return (
             <div className="flex flex-col items-start gap-1">
                 <span className={`inline-block max-w-full truncate rounded-full px-2 py-0.5 text-xs font-medium ${state.cls}`} title={`${state.label} ${tip}`}>
@@ -374,7 +393,7 @@ export function TrackingDetails({ tracking, formatDate, onReplace, onUpload, upl
     const replaced = t.replaced || [];
     const warning = nameWarning(t.note);
     const status = t.pending ? DETAIL_STATUS.queued : DETAIL_STATUS[t.status] || 'Not checked yet';
-    const note = (t.note || '').replace(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}: /, '');
+    const note = withoutDate(t.note);
     return (
         <div className="mb-3">
             <p className="mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">Vendor tracking (Tracking Bot)</p>

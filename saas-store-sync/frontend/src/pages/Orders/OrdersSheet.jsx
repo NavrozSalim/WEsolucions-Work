@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-    AlertCircle, AlertTriangle, BadgePercent, Ban, CheckCircle2, Filter, Loader2, Redo2, RefreshCw, RotateCcw,
+    AlertCircle, AlertTriangle, BadgePercent, Ban, CheckCircle2, ExternalLink, Filter, Link2, Loader2, Redo2, RefreshCw, RotateCcw,
     ShoppingCart, Square, Truck, Undo2, UploadCloud, X,
 } from 'lucide-react';
-import { trackingArrival } from './OrderTracking';
+import { trackingArrival, trackingText } from './OrderTracking';
 import { forceText } from './PurchaseCheck';
 
 // Orders Sheet: the orders on this page as a spreadsheet. Type, paste (from Excel or Google
 // Sheets), clear, undo; every change saves at once. Customer, address and notes edits are kept
-// over the marketplace data (Fetch does not undo them); grey cells come from the marketplace only.
+// over the marketplace data (Fetch does not undo them); grey cells are read-only.
+// What the orders table or an order's details show belongs in SHEET_COLUMNS too.
 
 const WIDTHS_KEY = 'ordersSheetWidths';
 
@@ -31,13 +32,17 @@ function day(value, us = false) {
 }
 
 const orderDay = (o, us) => day(o.details?.dates?.orderedAt || o.created_at, us);
+const shipByDay = (o, us) => day(o.details?.dates?.shipBy, us);
+/** A shown day (or the first of two) as 2027-01-04, to sort by; other text stays as it is. */
+const sortDay = (text, us) => text.replace(/^.*?(\d{2})\/(\d{2})\/(\d{4}).*$/, us ? '$3-$1-$2' : '$3-$2-$1');
 
 const isPurchased = (o) => o.purchase_check?.purchase_status === 'purchased';
 const currentTracking = (o) => (o.tracking?.current || [])[0] || null;
-/** 01/04/2027, 01/05/2027 – 01/08/2027 or "Delivered 12/30/2026", as the vendor's page said (US stores: the AU bot does not read it). */
+/** 01/04/2027, 01/05/2027 – 01/08/2027 or "Delivered 12/30/2026", as the vendor's page said; before that the day of the
+ *  checkout (US stores: the AU bot does not read it). */
 const arrivalDay = (o, us) => {
     const a = trackingArrival(o);
-    if (!a) return '';
+    if (!a) return isPurchased(o) ? day(o.purchase_check.delivery?.date, us) : '';
     if (a.delivered) return `Delivered ${day(a.first, us)}`;
     return a.last && a.last !== a.first ? `${day(a.first, us)} – ${day(a.last, us)}` : day(a.first, us);
 };
@@ -50,10 +55,37 @@ function customerName(o) {
     return c.name || [c.firstName, c.lastName].filter(Boolean).join(' ') || '';
 }
 
-/** Sheet columns. ``edit`` says when a cell can be typed in; read-only cells are grey. */
+/** The vendor items of the order, as the check found them: [{ text: 'Amazon B0ABCDEFGH', url }]. */
+function sources(o) {
+    const found = new Map();
+    (o.purchase_check?.lines || []).forEach((ln) => {
+        const url = (ln?.vendor_url || '').trim();
+        if (url && !found.has(url)) found.set(url, [ln.vendor_name || ln.vendor_code || 'Source', ln.vendor_id].filter(Boolean).join(' '));
+    });
+    if (!found.size) (d(o).sourceLinks || []).filter(Boolean).forEach((url) => found.set(url, url));
+    return [...found].map(([url, text]) => ({ url, text }));
+}
+
+/** Why the order cannot be bought, why buying failed, or what the laptop waits for. */
+function problem(o) {
+    const pc = o.purchase_check;
+    if (!pc || ['cancelled', 'refunded'].includes(o.status)) return '';
+    let text = '';
+    if (['queued', 'purchasing'].includes(pc.purchase_status)) text = pc.attention;
+    else if (pc.purchase_status === 'purchased') text = pc.purchase_error;
+    else if (pc.purchase_status === 'failed') text = [pc.may_be_paid ? 'May be paid, check the vendor.' : '', pc.purchase_error].filter(Boolean).join(' ');
+    else if (pc.status && !['checking', 'buyable', 'not_checked'].includes(pc.status)) text = (pc.reasons || []).join(' · ') || 'Blocked';
+    return (text || '').replace(/\s+/g, ' ').trim();
+}
+
+const FROM_CHECK = 'From the purchase check and the vendor (read-only)';
+
+/** Sheet columns. ``edit`` says when a cell can be typed in; read-only cells are grey. ``day``: a date column, shown the
+ *  US way in a US store. ``links``: pages that a cell opens. */
 export const SHEET_COLUMNS = [
     { key: 'invoice', label: 'Order', w: 130, get: (o) => o.invoice_number || o.external_order_key || '' },
     { key: 'date', label: 'Date', w: 92, get: (o) => orderDay(o), day: orderDay },
+    { key: 'ship_by', label: 'Ship by', w: 108, etsyOnly: true, get: (o) => shipByDay(o), day: shipByDay },
     { key: 'status', label: 'Status', w: 120 },
     { key: 'name', label: 'Name', w: 160, get: customerName, edit: () => true },
     { key: 'phone', label: 'Phone', w: 120, get: (o) => d(o).customer?.phone || '', edit: () => true },
@@ -70,6 +102,12 @@ export const SHEET_COLUMNS = [
         get: (o) => (d(o).lineItems || []).map((it) => `${it?.sku || it?.title || '?'} ×${it?.quantity ?? 1}`).join(', '),
     },
     { key: 'total', label: 'Total', w: 90, align: 'right', get: (o) => money(d(o).totals?.totalCents ?? o.total_amount_cents, d(o).totals?.currency || 'AUD') },
+    { key: 'source', label: 'Source', w: 180, usOnly: true, why: FROM_CHECK, get: (o) => sources(o).map((s) => s.text).join(', '), links: sources },
+    {
+        key: 'profit', label: 'Profit', w: 104, usOnly: true, align: 'right', why: FROM_CHECK,
+        get: (o) => money(o.purchase_check?.earning_cents, d(o).totals?.currency || 'USD'),
+    },
+    { key: 'problem', label: 'Problem', w: 200, usOnly: true, why: FROM_CHECK, get: problem },
     {
         key: 'vendor_po', label: 'Vendor PO', w: 150, get: (o) => o.purchase_check?.vendor_order_number || '',
         edit: isPurchased, why: 'Only a purchased order has a vendor order number.',
@@ -82,12 +120,13 @@ export const SHEET_COLUMNS = [
         key: 'carrier', label: 'Carrier', w: 110, get: (o) => currentTracking(o)?.carrier || '',
         edit: (o) => !!currentTracking(o), why: 'Add a tracking number first.',
     },
-    { key: 'arrives', label: 'Arrives', w: 175, usOnly: true, get: (o) => arrivalDay(o), day: arrivalDay },
+    { key: 'tracking_state', label: 'Tracking status', w: 170, usOnly: true, why: FROM_CHECK, get: trackingText },
+    { key: 'arrives', label: 'Arrives', w: 175, usOnly: true, why: FROM_CHECK, get: (o) => arrivalDay(o), day: arrivalDay },
     { key: 'notes', label: 'Notes', w: 220, get: (o) => d(o).notes || '', edit: () => true },
 ];
 
 // ---- Processing columns (after Notes): the same buttons as the Table view, one column each ----
-const ICONS = { refresh: RefreshCw, cart: ShoppingCart, stop: Square, alert: AlertTriangle, check: CheckCircle2, truck: Truck, upload: UploadCloud, refund: BadgePercent, ban: Ban };
+const ICONS = { refresh: RefreshCw, cart: ShoppingCart, stop: Square, alert: AlertTriangle, check: CheckCircle2, truck: Truck, upload: UploadCloud, refund: BadgePercent, ban: Ban, link: Link2 };
 const TONES = {
     primary: 'bg-emerald-600 text-white hover:bg-emerald-700',
     warn: 'bg-amber-500 text-white hover:bg-amber-600',
@@ -103,6 +142,18 @@ const noop = () => '';
 
 /** ``spec(o, a)`` says what the button looks like for one order (or null: nothing to press). */
 const ACTION_COLUMNS = [
+    {
+        key: 'a_item', label: 'Item ID', w: 122, buy: true, item: true,
+        spec: (o, a) => {
+            const lines = a.itemLines(o);
+            if (!lines.length) return null;
+            const missing = lines.some((ln) => ln.result === 'not_mapped');
+            return {
+                label: missing ? 'Add item ID' : 'Change', icon: 'link', run: () => a.itemId(o),
+                title: `${missing ? 'Type' : 'Change'} the Amazon ASIN or eBay item number of this product`,
+            };
+        },
+    },
     {
         key: 'a_recheck', label: 'Recheck', w: 96, buy: true,
         spec: (o, a) => {
@@ -196,7 +247,7 @@ const ACTION_COLUMNS = [
 /** Which processing columns this store / page uses. */
 function actionColumnsFor(a) {
     if (!a) return [];
-    return ACTION_COLUMNS.filter((c) => (c.buy ? a.autoBuy : a.marketShip && (!c.refund || a.canRefund) && (!c.cancel || a.canCancel)));
+    return ACTION_COLUMNS.filter((c) => (c.buy ? a.autoBuy && (!c.item || a.canItemId) : a.marketShip && (!c.refund || a.canRefund) && (!c.cancel || a.canCancel)));
 }
 
 /** A cell's text for filters (the Status column's text comes from the page). ``usDates``: as the Sheet of a US store. */
@@ -322,19 +373,19 @@ function ActionButton({ spec, onRun }) {
 const defaultStatus = (o) => o.purchase_check?.purchase_status || o.purchase_check?.status || o.status || '';
 
 export default function OrdersSheet({
-    orders, onSave, statusText = defaultStatus, usDates = false, rowOffset = 0, allOrders = null, colFilters = {}, onColFilters = null, actions = null,
+    orders, onSave, statusText = defaultStatus, usDates = false, etsy = false, rowOffset = 0, allOrders = null, colFilters = {}, onColFilters = null, actions = null,
 }) {
-    const actionCols = useMemo(() => actionColumnsFor(actions), [actions?.autoBuy, actions?.marketShip, actions?.canRefund, actions?.canCancel]); // eslint-disable-line react-hooks/exhaustive-deps
+    const actionCols = useMemo(() => actionColumnsFor(actions), [actions?.autoBuy, actions?.canItemId, actions?.marketShip, actions?.canRefund, actions?.canCancel]); // eslint-disable-line react-hooks/exhaustive-deps
     const cols = useMemo(() => [
-        ...SHEET_COLUMNS.filter((c) => usDates || !c.usOnly).map((c) => {
+        ...SHEET_COLUMNS.filter((c) => (usDates || !c.usOnly) && (etsy || !c.etsyOnly)).map((c) => {
             if (c.key === 'status') return { ...c, get: statusText };
             return c.day && usDates ? { ...c, get: (o) => c.day(o, true) } : c;
         }),
         ...actionCols,
-    ], [statusText, usDates, actionCols]);
+    ], [statusText, usDates, etsy, actionCols]);
     const [filterOpen, setFilterOpen] = useState(null); // { key, rect }
     const [markEdit, setMarkEdit] = useState(null); // { id, value }: typing a vendor order number for Mark bought
-    const [active, setActive] = useState({ r: 0, c: 3 });
+    const [active, setActive] = useState(() => ({ r: 0, c: cols.findIndex((c) => c.key === 'name') }));
     const [anchor, setAnchor] = useState(null); // other corner of the selected range
     const [editing, setEditing] = useState(null); // { value }
     const [drafts, setDrafts] = useState({}); // "id:field" -> value shown while it saves
@@ -625,8 +676,10 @@ export default function OrdersSheet({
             counts.set(v, (counts.get(v) || 0) + 1);
         });
         const list = [...counts].map(([value, count]) => ({ value, count }));
-        // Dates keep newest first; everything else sorts naturally, blanks last.
-        if (key !== 'date') list.sort((a, b) => (!a.value) - (!b.value) || a.value.localeCompare(b.value, undefined, { numeric: true, sensitivity: 'base' }));
+        // The order date keeps newest first; other days go by the calendar, everything else sorts naturally, blanks last.
+        const isDay = !!cols.find((c) => c.key === key)?.day;
+        const by = (v) => (isDay ? sortDay(v, usDates) : v);
+        if (key !== 'date') list.sort((a, b) => (!a.value) - (!b.value) || by(a.value).localeCompare(by(b.value), undefined, { numeric: true, sensitivity: 'base' }));
         return list;
     };
     const setFilter = (key, next) => {
@@ -724,7 +777,7 @@ export default function OrdersSheet({
                                     <span className="flex items-center gap-1">
                                         <span className="min-w-0 flex-1 truncate">
                                             {c.label}
-                                            {!c.edit && !c.action && <span className="ml-1 text-[10px] font-normal text-slate-400" title="From the marketplace (read-only)">🔒</span>}
+                                            {!c.edit && !c.action && <span className="ml-1 text-[10px] font-normal text-slate-400" title={c.why || 'From the marketplace (read-only)'}>🔒</span>}
                                         </span>
                                         {!c.action && onColFilters && (
                                             <button
@@ -868,6 +921,25 @@ export default function OrdersSheet({
                                                         }
                                                         return <ActionButton spec={spec} onRun={() => runAction(o, col)} />;
                                                     })()
+                                                ) : col.links && v ? (
+                                                    <span className="flex items-center gap-1">
+                                                        <span className="min-w-0 flex-1 truncate">{v}</span>
+                                                        {col.links(o).slice(0, 3).map((s) => (
+                                                            <a
+                                                                key={s.url}
+                                                                href={s.url}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                                tabIndex={-1}
+                                                                title={`Open ${s.text}`}
+                                                                aria-label={`Open ${s.text}`}
+                                                                onMouseDown={(e) => e.stopPropagation()}
+                                                                className="shrink-0 text-accent-600 dark:text-accent-400"
+                                                            >
+                                                                <ExternalLink className="h-3.5 w-3.5" />
+                                                            </a>
+                                                        ))}
+                                                    </span>
                                                 ) : (
                                                     <span className="block truncate">{v}</span>
                                                 )}
@@ -901,7 +973,7 @@ export default function OrdersSheet({
             )}
             <p className="border-t border-slate-100 px-3 py-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 Double-click or start typing to edit · Enter or Tab saves · Ctrl+C / Ctrl+V copy and paste with Excel or Google Sheets · Delete clears · Ctrl+Z undo · funnel on a heading filters its column · buttons after Notes run the order actions ·
-                <span className="mx-1 inline-block h-0 w-0 border-t-[6px] border-l-[6px] border-t-amber-500 border-l-transparent align-top" />changed by you (kept when orders are fetched again) · grey cells come from the marketplace
+                <span className="mx-1 inline-block h-0 w-0 border-t-[6px] border-l-[6px] border-t-amber-500 border-l-transparent align-top" />changed by you (kept when orders are fetched again) · grey cells are read-only
                 {activeKey && errors[activeKey] && <span className="ml-2 text-rose-600 dark:text-rose-400">· {errors[activeKey]}</span>}
             </p>
         </div>
