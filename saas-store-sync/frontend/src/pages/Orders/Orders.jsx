@@ -3406,6 +3406,7 @@ export default function Orders() {
                 order={trackingEdit?.order}
                 tracking={trackingEdit?.tracking}
                 loading={savingTracking}
+                usCarriers={isUsStore}
                 onClose={() => setTrackingEdit(null)}
                 onSubmit={submitTracking}
             />

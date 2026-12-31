@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Clock, Copy, History, Loader2, Pencil, RefreshCw, UploadCloud, X } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
+import Select from '../../components/ui/Select';
 import { getTrackingCouriers, getUploadTrackingPlan, saveTrackingCouriers, startUploadTracking } from '../../services/listingService';
 
 // Tracking Bot: tracking numbers read from the vendor ("Track package"), with Replace for each. AU: its own laptop.
@@ -532,27 +533,47 @@ export function BotStatusLine({ bots, fetchText, trackingRun, fetchFailed = fals
     );
 }
 
-export function ReplaceTrackingModal({ open, order, tracking, loading, onClose, onSubmit }) {
+// The carriers of the US stores, named as the bot and the marketplaces name them. "Others": the user writes the name.
+const US_CARRIERS = ['USPS', 'UPS', 'FedEx'];
+const OTHER_CARRIER = 'other';
+const usCarrier = (name) => US_CARRIERS.find((c) => c.toLowerCase() === (name || '').replace(/\s+/g, '').toLowerCase());
+
+/** ``usCarriers`` (US stores): the carrier is chosen from a list; else it is typed. */
+export function ReplaceTrackingModal({ open, order, tracking, loading, usCarriers = false, onClose, onSubmit }) {
     const [number, setNumber] = useState('');
-    const [carrier, setCarrier] = useState('');
+    const [carrier, setCarrier] = useState(''); // what is typed
+    const [choice, setChoice] = useState(''); // what is chosen in the list
+    const [justChose, setJustChose] = useState(false);
     const [error, setError] = useState('');
 
     useEffect(() => {
+        setJustChose(false);
         if (!open) return;
         setNumber('');
-        setCarrier(tracking?.carrier || '');
+        const known = usCarrier(tracking?.carrier);
+        setChoice(known || (tracking?.carrier ? OTHER_CARRIER : ''));
+        setCarrier(usCarriers && known ? '' : tracking?.carrier || '');
         setError('');
-    }, [open, tracking]);
+    }, [open, tracking, usCarriers]);
 
     if (!open) return null;
 
+    const typed = !usCarriers || choice === OTHER_CARRIER;
     const submit = (e) => {
         e.preventDefault();
         if (!number.trim()) {
             setError('Enter the tracking number.');
             return;
         }
-        onSubmit({ tracking_number: number.trim(), carrier: carrier.trim(), tracking_id: tracking?.id || '' });
+        if (usCarriers && !choice) {
+            setError('Choose the carrier.');
+            return;
+        }
+        if (usCarriers && typed && !carrier.trim()) {
+            setError('Write the carrier name.');
+            return;
+        }
+        onSubmit({ tracking_number: number.trim(), carrier: typed ? carrier.trim() : choice, tracking_id: tracking?.id || '' });
     };
 
     return (
@@ -580,7 +601,28 @@ export function ReplaceTrackingModal({ open, order, tracking, loading, onClose, 
                         </p>
                     )}
                     <Input label="Tracking number" value={number} onChange={(e) => setNumber(e.target.value)} autoFocus required />
-                    <Input label="Carrier" value={carrier} onChange={(e) => setCarrier(e.target.value)} placeholder="e.g. Australia Post" />
+                    {usCarriers && (
+                        <Select
+                            label="Carrier"
+                            aria-label="Carrier"
+                            value={choice}
+                            onChange={(e) => { setChoice(e.target.value); setJustChose(true); setError(''); }}
+                            options={[
+                                { value: '', label: 'Select carrier' },
+                                ...US_CARRIERS.map((c) => ({ value: c, label: c })),
+                                { value: OTHER_CARRIER, label: 'Others' },
+                            ]}
+                        />
+                    )}
+                    {typed && (
+                        <Input
+                            label={usCarriers ? 'Carrier name' : 'Carrier'}
+                            value={carrier}
+                            onChange={(e) => setCarrier(e.target.value)}
+                            placeholder={usCarriers ? 'Write the carrier name' : 'e.g. Australia Post'}
+                            autoFocus={usCarriers && justChose}
+                        />
+                    )}
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                         The Tracking Bot does not change a number you entered.
                     </p>
