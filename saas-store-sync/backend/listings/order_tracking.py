@@ -13,12 +13,13 @@ order was bought in, a few orders at a time so an order that has to be bought ne
   the user entered; an order whose packages all have tracking is not checked again by the schedule.
 * A number the user typed (Replace) is never changed by the bot.
 
-Upload to the marketplace (Kogan, Big W / MyDeal stores) happens only when the user asks: **Upload tracking** at
+Upload to the marketplace (Kogan, Big W / MyDeal and Reverb stores) happens only when the user asks: **Upload tracking** at
 the top of the Orders page shows what is ready (and what is not, and why), then queues one ``upload_tracking`` job
 for all of them; the **Upload** button next to a number does the same for that number alone. Tracking jobs only
 read. The courier comes from the courier mapping file, or the one the user saved for the carrier
 (tracking_couriers); a carrier with no courier is not uploaded. Amazon's own TBA numbers are never uploaded. The outcome is kept on the ``OrderTracking`` row
 (``upload_status``); the bot uploads the number and searches the order again to check it.
+Kogan and Big W: the Tracking Bot. Reverb: the store's own fetch laptop, which is signed in to the shop.
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ from django.utils import timezone
 
 from .auto_purchase_jobs import AutoPurchaseError, _bot, _new_run, purchase_account_for
 from .tracking_arrival import arrival_payload, read_arrival
-from .tracking_couriers import (NOT_ON, carrier_name, is_tba, names_differ, no_courier_reason,
+from .tracking_couriers import (NOT_ON, carrier_on, is_tba, names_differ, no_courier_reason,
                                upload_couriers)
 
 logger = logging.getLogger(__name__)
@@ -51,8 +52,9 @@ US_ORDERS_PER_SCHEDULE = 20
 ORDER_COLUMNS = ['order_ref', 'invoice', 'vendor', 'vendor_order_number', 'customer_name', 'purchased_at']
 # Statuses the schedule checks again (found / cancelled orders are left alone).
 RECHECK_STATUSES = ('', 'not_shipped', 'partly', 'failed', 'queued')
-# Marketplaces the Tracking Bot uploads tracking to (bot marketplace code -> name shown).
-UPLOAD_MARKETPLACES = {'kogan': 'Kogan', 'bigw': 'Big W'}
+# Marketplaces a laptop uploads tracking to (bot marketplace code -> name shown).
+UPLOAD_MARKETPLACES = {'kogan': 'Kogan', 'bigw': 'Big W', 'reverb': 'Reverb'}
+NO_UPLOAD = 'Upload to the marketplace is for Kogan, Big W and Reverb stores.'
 UPLOAD_COLUMNS = ORDER_COLUMNS + ['tracking_number', 'carrier', 'tracking_id', 'courier']
 UPLOAD_DONE = ('verified', 'already', 'manual')
 
@@ -372,11 +374,36 @@ def mark_stale_tracking(run) -> None:
 # ---- Upload button: send one tracking number to the marketplace ------------------------------------------
 
 def upload_marketplace(store) -> str:
-    """'kogan' / 'bigw' when the Tracking Bot can upload tracking to this store's marketplace, else ''."""
+    """'kogan' / 'bigw' / 'reverb' when a laptop can upload tracking to this store's marketplace, else ''."""
     if store is None:
         return ''
     mp = _bot().bot_marketplace(store) or ''
     return mp if mp in UPLOAD_MARKETPLACES else ''
+
+
+def by_fetch_laptop(marketplace) -> bool:
+    """Uploaded by the store's own fetch laptop, which is signed in to the shop, not by the Tracking Bot."""
+    from stores.fetch_laptops import FETCH_LAPTOP_MARKETPLACES
+
+    return marketplace in FETCH_LAPTOP_MARKETPLACES
+
+
+def upload_worker(store) -> tuple[str, bool]:
+    """(which bot uploads for this store, whether it is on now)."""
+    from stores import auto_order_bot, fetch_laptops
+
+    if by_fetch_laptop(upload_marketplace(store)):
+        return 'fetch laptop', bool((fetch_laptops.status_for(store) or {}).get('online'))
+    return 'Tracking Bot', auto_order_bot.tracking_bot_online(store)
+
+
+def check_upload_laptop(store, marketplace) -> None:
+    from stores.fetch_laptops import laptop_for
+
+    if by_fetch_laptop(marketplace) and laptop_for(store) is None:
+        label = UPLOAD_MARKETPLACES[marketplace]
+        raise AutoPurchaseError(f'No fetch laptop is set up for {store.name}. Click Fetch laptops to set one up, or put the '
+                                f'number on {label} yourself and switch on Uploaded.', 409)
 
 
 def is_vendor_own_number(number) -> bool:
@@ -391,14 +418,19 @@ def can_upload(order, tracking) -> bool:
                 and not is_vendor_own_number(tracking.tracking_number))
 
 
-def upload_pending(tracking) -> bool:
+def upload_run(tracking):
+    """The upload job this number is in now, or None."""
     from stores.auto_order_bot import ACTIVE
     from stores.models import AutoOrderRun
 
     if tracking.upload_status != 'queued' or not tracking.upload_run_id:
-        return False
+        return None
     return AutoOrderRun.objects.filter(id=tracking.upload_run_id, kind=AutoOrderRun.Kind.UPLOAD_TRACKING,
-                                       status__in=ACTIVE).exists()
+                                       status__in=ACTIVE).only('id', 'status', 'attention').first()
+
+
+def upload_pending(tracking) -> bool:
+    return upload_run(tracking) is not None
 
 
 def write_upload_file(items, path: Path) -> None:
@@ -420,7 +452,7 @@ def write_upload_file(items, path: Path) -> None:
 
 def upload_courier(order, tracking, marketplace) -> tuple[str, str]:
     """(carrier name, courier to pick for it on this marketplace); courier '' when there is none."""
-    name = carrier_name(tracking.carrier, tracking.tracking_number)
+    name = carrier_on(marketplace, tracking.carrier, tracking.tracking_number)
     courier = upload_couriers(order.store.user, marketplace).get(name, '') if name else ''
     return name, courier
 
@@ -454,7 +486,7 @@ def upload_plan(store) -> dict:
         picked = None
         customer = _customer_name(order)
         for t in rows:
-            name = carrier_name(t.carrier, t.tracking_number)
+            name = carrier_on(mp, t.carrier, t.tracking_number)
             item = {'order_id': str(order.id), 'invoice': order.invoice_number, 'customer': customer,
                     'tracking_id': str(t.id), 'tracking_number': t.tracking_number, 'carrier': t.carrier or '',
                     'carrier_name': name, 'courier': couriers.get(name, '') if name else '',
@@ -482,7 +514,8 @@ def _queue_upload(store, user, items, mp, message):
                    vendor=(store.auto_buy_vendor or 'marketplace')[:30])
     run_dir = Path(run.run_dir)
     write_upload_file(items, run_dir / 'orders.xlsx')
-    _bot().write_accounts_file(store.user, run_dir / 'accounts.json')
+    if not by_fetch_laptop(mp):     # a fetch laptop does not get the purchase accounts
+        _bot().write_accounts_file(store.user, run_dir / 'accounts.json')
     run.message = message
     run.save(update_fields=['message'])
     stamp = timezone.localtime().strftime('%d/%m/%Y %H:%M')
@@ -501,7 +534,8 @@ def start_store_upload(store, user, tracking_ids=None):
 
     mp = upload_marketplace(store)
     if not mp:
-        raise AutoPurchaseError('Upload to the marketplace is for Kogan and Big W stores.', 409)
+        raise AutoPurchaseError(NO_UPLOAD, 409)
+    check_upload_laptop(store, mp)
     plan = upload_plan(store)
     ready = plan['ready']
     if tracking_ids is not None:
@@ -528,7 +562,7 @@ def start_upload(order, user, tracking_id):
         raise AutoPurchaseError('That tracking number was replaced or removed. Reload the page.', 409)
     mp = upload_marketplace(store)
     if not mp:
-        raise AutoPurchaseError('Upload to the marketplace is for Kogan and Big W stores.', 409)
+        raise AutoPurchaseError(NO_UPLOAD, 409)
     if is_vendor_own_number(tracking.tracking_number):
         raise AutoPurchaseError("Amazon's own TBA numbers are not uploaded to the marketplace.", 409)
     if not (order.invoice_number or '').strip():
@@ -538,7 +572,8 @@ def start_upload(order, user, tracking_id):
     if tracking.upload_status == 'manual':
         raise AutoPurchaseError('This number is already marked as uploaded on the marketplace.', 409)
     if upload_pending(tracking):
-        raise AutoPurchaseError('The Tracking Bot is already uploading this number.', 409)
+        raise AutoPurchaseError(f'The {upload_worker(store)[0]} is already uploading this number.', 409)
+    check_upload_laptop(store, mp)
     label = UPLOAD_MARKETPLACES[mp]
     name, courier = upload_courier(order, tracking, mp)
     if not courier:
@@ -565,13 +600,17 @@ def apply_upload_result(run) -> None:
         row = next((r for r in rows.get(str(t.order_id), [])
                     if _number(r.get('tracking_number')) == _number(t.tracking_number)), None)
         if row is None:
+            # Reverb: the click can have been the last thing before it stopped. Upload again is safe: the bot looks first.
             row = {'upload_status': 'failed',
                    'upload_note': f'the laptop job {run.status}' + (f' ({tail})' if tail else '')
-                   + ' before uploading'}
+                   + (' before it reported this number' if by_fetch_laptop(run.marketplace) else ' before uploading')}
         _set_upload(t, row)
 
 
 def mark_stale_upload(run) -> None:
+    if by_fetch_laptop(run.marketplace) and not run.done_rows:     # what it uploaded before it stopped
+        run.done_rows = _bot().read_workbook(_bot().output_paths(run)['done'])
+        run.save(update_fields=['done_rows'])
     apply_upload_result(run)
 
 
@@ -588,7 +627,7 @@ def mark_uploaded(order, user, tracking_id, uploaded: bool = True):
         raise AutoPurchaseError('That tracking number was replaced or removed. Reload the page.', 409)
     if uploaded:
         if upload_pending(tracking):
-            raise AutoPurchaseError('The Tracking Bot is uploading this number right now.', 409)
+            raise AutoPurchaseError(f'The {upload_worker(order.store)[0]} is uploading this number right now.', 409)
         who = (getattr(user, 'get_full_name', lambda: '')() or getattr(user, 'username', '') or 'you').strip()
         tracking.upload_status = 'manual'
         tracking.upload_note = f"marked uploaded by {who} {timezone.localtime().strftime('%d/%m/%Y %H:%M')}"
@@ -675,6 +714,7 @@ def tracking_payload(order, check=None) -> dict:
     mp = upload_marketplace(order.store)
 
     def one(t):
+        uploading = upload_run(t)
         return {'id': str(t.id), 'tracking_number': t.tracking_number, 'carrier': t.carrier,
                 'arrival': arrival_payload(t.arrival, order.store),
                 'ship_name': t.ship_name, 'source': t.source, 'vendor_order_number': t.vendor_order_number,
@@ -683,8 +723,11 @@ def tracking_payload(order, check=None) -> dict:
                 'replaces': str(t.replaces_id) if t.replaces_id else None,
                 'upload_status': t.upload_status, 'upload_note': t.upload_note,
                 'upload_checked_at': t.upload_checked_at.isoformat() if t.upload_checked_at else None,
-                'upload_pending': upload_pending(t), 'can_upload': bool(mp) and can_upload(order, t),
-                'can_mark_uploaded': t.replaced_at is None and not upload_pending(t),
+                'upload_pending': uploading is not None,
+                # The laptop waits for a person (a sign-in or "are you human" page).
+                'upload_attention': uploading.attention if uploading and uploading.status == 'running' else '',
+                'can_upload': bool(mp) and can_upload(order, t),
+                'can_mark_uploaded': t.replaced_at is None and uploading is None,
                 'vendor_own_number': is_vendor_own_number(t.tracking_number)}
 
     return {

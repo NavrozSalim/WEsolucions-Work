@@ -136,7 +136,7 @@ function UploadedTick({ row, onMarkUploaded, marking, compact }) {
     );
 }
 
-/** Upload to the marketplace: what the Tracking Bot did with this number, the Upload button (Kogan / Big W),
+/** Upload to the marketplace: what the laptop did with this number, the Upload button (Kogan / Big W / Reverb),
  *  and the "Uploaded on marketplace" tickbox (every marketplace). */
 export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploaded, marking, compact = false }) {
     const note = row.upload_note || '';
@@ -162,6 +162,14 @@ export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploade
                 </span>
                 {tick}
             </div>
+        );
+    }
+    if (botCan && row.upload_pending && row.upload_attention) {
+        return (
+            <p className="flex items-center gap-1 pl-0.5 text-xs font-medium text-amber-600 dark:text-amber-400" title={row.upload_attention}>
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                {compact ? 'Needs you' : `Needs you on the laptop: ${row.upload_attention}`}
+            </p>
         );
     }
     if (botCan && (uploading || row.upload_pending)) {
@@ -197,7 +205,9 @@ export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploade
                 <button
                     type="button"
                     onClick={onUpload}
-                    title={`The Tracking Bot uploads this number to the ${uploadTo} order and checks it there`}
+                    title={uploadTo === 'Reverb'
+                        ? 'The fetch laptop puts this number on the Reverb order and checks it there. Reverb then tells the buyer.'
+                        : `The Tracking Bot uploads this number to the ${uploadTo} order and checks it there`}
                     className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-accent-600 hover:bg-slate-100 dark:text-accent-400 dark:hover:bg-slate-800"
                 >
                     <UploadCloud className="h-3 w-3" />
@@ -641,7 +651,7 @@ export function ReplaceTrackingModal({ open, order, tracking, loading, usCarrier
 }
 
 
-/** Couriers for Upload tracking: what to pick on Kogan / Big W for each carrier Amazon shows. */
+/** Couriers for Upload tracking: what to pick on Kogan / Big W / Reverb for each carrier the vendor shows. */
 export function CouriersModal({ open, storeId, onClose, onSaved }) {
     const [data, setData] = useState(null);
     const [values, setValues] = useState({});
@@ -682,16 +692,21 @@ export function CouriersModal({ open, storeId, onClose, onSaved }) {
                 </div>
                 <div className="space-y-3 overflow-y-auto px-6 py-4">
                     <p className="text-sm text-slate-600 dark:text-slate-400">
-                        Grey names come from the courier mapping file and are used as they are. Type a courier only to use
-                        another one, exactly as it is in the {data?.label || 'marketplace'} courier list; clear it to go back to
-                        the mapping file. &quot;Other: name&quot; picks Other and types the name in the Others box (Big W).
+                        {data?.marketplace === 'reverb' ? (
+                            <>Grey names are used as they are. Type a name only for a carrier that Reverb calls something else,
+                                exactly as it is in Reverb&apos;s Shipping Provider list.</>
+                        ) : (
+                            <>Grey names come from the courier mapping file and are used as they are. Type a courier only to use
+                                another one, exactly as it is in the {data?.label || 'marketplace'} courier list; clear it to go back to
+                                the mapping file. &quot;Other: name&quot; picks Other and types the name in the Others box (Big W).</>
+                        )}
                     </p>
                     {error && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-800 dark:bg-rose-900/20 dark:text-rose-300">{error}</p>}
                     {!data && !error && <p className="text-sm text-slate-500">Loading…</p>}
                     {rows.length > 0 && (
                         <table className="w-full text-sm">
                             <thead className="text-left text-xs uppercase text-slate-500 dark:text-slate-400">
-                                <tr><th className="pb-2 font-medium">Carrier on Amazon</th><th className="pb-2 font-medium">{data.label} courier</th></tr>
+                                <tr><th className="pb-2 font-medium">{data.marketplace === 'reverb' ? 'Carrier' : 'Carrier on Amazon'}</th><th className="pb-2 font-medium">{data.label} courier</th></tr>
                             </thead>
                             <tbody>
                                 {rows.map((r) => (
@@ -734,8 +749,9 @@ export function CouriersModal({ open, storeId, onClose, onSaved }) {
 
 const SKIP_LABEL = { tba: 'TBA number', courier: 'No courier', name: 'Name differs', extra: 'Second number' };
 
-/** Upload tracking: check what goes to Kogan / Big W, then one job uploads all the ready numbers. */
-export function UploadTrackingModal({ open, storeId, orderIds = null, trackingOnline = null, onClose, onQueued }) {
+/** Upload tracking: check what goes to Kogan / Big W / Reverb, then one job uploads all the ready numbers.
+ *  ``worker``: the bot that uploads for this store. */
+export function UploadTrackingModal({ open, storeId, orderIds = null, trackingOnline = null, worker = 'Tracking Bot', onClose, onQueued }) {
     const [plan, setPlan] = useState(null);
     const [error, setError] = useState('');
     const [sending, setSending] = useState(false);
@@ -787,6 +803,12 @@ export function UploadTrackingModal({ open, storeId, orderIds = null, trackingOn
                     {!plan && !error && <p className="text-slate-500">Loading…</p>}
                     {plan && (
                         <>
+                            {plan.marketplace === 'reverb' && ready.length > 0 && (
+                                <p className="text-slate-600 dark:text-slate-300">
+                                    The fetch laptop puts each number on its Reverb order. Reverb then marks the order as shipped and
+                                    emails the buyer, so check the list first: this cannot be taken back.
+                                </p>
+                            )}
                             <div>
                                 <p className={section}>Ready to upload ({ready.length})</p>
                                 {ready.length ? (
@@ -832,7 +854,7 @@ export function UploadTrackingModal({ open, storeId, orderIds = null, trackingOn
                                 </p>
                             )}
                             {trackingOnline === false && (
-                                <p className="text-xs text-amber-600 dark:text-amber-400">The Tracking Bot is offline: the upload starts when its agent runs.</p>
+                                <p className="text-xs text-amber-600 dark:text-amber-400">The {worker} is offline: the upload starts when its {worker === 'Tracking Bot' ? 'agent' : 'bot'} runs.</p>
                             )}
                         </>
                     )}

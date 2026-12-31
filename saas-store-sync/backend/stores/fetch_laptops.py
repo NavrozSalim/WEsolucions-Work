@@ -1,11 +1,12 @@
-"""Fetch laptops: one laptop per account (WMS, ZAK, ...) that only downloads that account's orders file.
+"""Fetch laptops: one laptop per account (WMS, ZAK, ...) that downloads that account's orders file and, on a click, puts
+tracking numbers on its Reverb orders. Both need the shop's sign-in, which is only there.
 
 A fetch laptop is an ``IngestToken`` with the scopes ``order-bot`` and ``order-fetch``. Its ``stores`` lists the
 store names it fetches for: the account's Reverb store (WMS) and its Etsy store (WMS-ETSY). Names, not ids, so a
 store added later under the agreed name works without setting the laptop up again.
 
-* A fetch laptop only gets Fetch jobs of its own stores. It never buys and never sees a purchase file.
-* The other order bot laptops never get a Fetch of these marketplaces: they are not signed in to those shops.
+* A fetch laptop only gets the jobs in ``JOB_KINDS`` of its own stores. It never buys and never sees a purchase file.
+* The other order bot laptops never get these jobs of these marketplaces: they are not signed in to those shops.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ FETCH_LAPTOP_MARKETPLACES = ('reverb', 'etsy')
 # Stores that belong to one account: the Reverb store and the Etsy store with this ending.
 ACCOUNT_MARKETPLACES = ('reverb', 'etsy')
 ETSY_ENDING = '-ETSY'
+JOB_KINDS = ('fetch_orders', 'upload_tracking')
 
 
 def norm_name(name) -> str:
@@ -118,13 +120,13 @@ def create_token(owner_id, account):
 
 
 def end_lost_fetches(token) -> int:
-    """The bot does one job at a time, so when this laptop asks for a new job, a fetch it still has 'running' was
-    cut off (laptop restarted, window closed). End it, so Fetch can be clicked again."""
+    """The bot does one job at a time, so when this laptop asks for a new job, one it still has 'running' was
+    cut off (laptop restarted, window closed). End it, so Fetch or Upload can be clicked again."""
     from .models import AutoOrderRun
 
     lost = [
         run for run in AutoOrderRun.objects.select_related('store').filter(
-            kind=AutoOrderRun.Kind.FETCH_ORDERS, status=AutoOrderRun.Status.RUNNING, laptop=token.label,
+            kind__in=JOB_KINDS, status=AutoOrderRun.Status.RUNNING, laptop=token.label,
             store__user_id=token.created_by_id)
         if fetches_for(token, run.store)
     ]
@@ -132,6 +134,12 @@ def end_lost_fetches(token) -> int:
         run.status = AutoOrderRun.Status.FAILED
         run.finished_at = timezone.now()
         run.attention = ''
-        run.stdout = (run.stdout or '') + '\nThe laptop restarted during this fetch. Click Fetch again.'
+        fetch = run.kind == AutoOrderRun.Kind.FETCH_ORDERS
+        run.stdout = (run.stdout or '') + ('\nThe laptop restarted during this fetch. Click Fetch again.' if fetch else
+                                           '\nThe laptop restarted during this upload. Click Upload again.')
         run.save(update_fields=['status', 'finished_at', 'attention', 'stdout'])
+        if not fetch:
+            from listings.order_tracking import mark_stale_upload
+
+            mark_stale_upload(run)
     return len(lost)

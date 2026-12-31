@@ -216,6 +216,7 @@ const ACTION_COLUMNS = [
         spec: (o, a) => {
             const row = currentTracking(o);
             if (!row || uploadDone(row)) return null;
+            if (row.upload_pending && row.upload_attention) return { label: 'Needs you', title: `Needs you on the laptop: ${row.upload_attention}`, disabled: true };
             if (row.upload_pending || a.busy.uploadingTrackingId === row.id) return { label: 'Uploading…', busy: true, disabled: true };
             return row.can_upload ? { label: 'Upload', icon: 'upload', title: `Upload this number to ${o.tracking.upload_to}`, run: () => a.uploadTracking(o, row) } : null;
         },

@@ -230,6 +230,7 @@ def agent_seen(token, agent, region=None):
     if not polls:
         return None
     from .buying_laptop import is_buying_laptop
+    from .fetch_laptops import is_fetch_laptop
 
     times = list(polls.values())
     runs = AutoOrderRun.objects.filter(status=AutoOrderRun.Status.RUNNING, laptop=token.label,
@@ -238,7 +239,7 @@ def agent_seen(token, agent, region=None):
         runs = runs.filter(store__user_id=token.created_by_id)
     if agent == 'tracking':
         runs = runs.filter(kind__in=TRACKING_BOT_KINDS)
-    elif not is_buying_laptop(token):   # that one reads tracking itself, between orders
+    elif not (is_buying_laptop(token) or is_fetch_laptop(token)):   # these read or upload tracking themselves
         runs = runs.exclude(kind__in=TRACKING_BOT_KINDS)
     for run in runs.select_related('store'):
         # The job request that got this job came just before it was claimed.
@@ -348,8 +349,10 @@ def clear_stuck_tracking_jobs(now=None) -> int:
             continue
         run.status = AutoOrderRun.Status.FAILED
         run.finished_at = now
-        run.stdout = ((run.stdout or '') + f"\nThe Tracking Bot stopped reporting on this job (last seen "
-                      f"{timezone.localtime(last):%d/%m %H:%M}); it was ended so the orders are checked again.")
+        reverb = run.kind == AutoOrderRun.Kind.UPLOAD_TRACKING and run.marketplace == 'reverb'
+        run.stdout = ((run.stdout or '') + f"\nThe {'fetch laptop' if reverb else 'Tracking Bot'} stopped reporting on this job "
+                      f"(last seen {timezone.localtime(last):%d/%m %H:%M}); it was ended so "
+                      f"{'Upload can be clicked again' if reverb else 'the orders are checked again'}.")
         run.save(update_fields=['status', 'finished_at', 'stdout'])
         if run.kind == AutoOrderRun.Kind.TRACKING:
             from listings.order_tracking import mark_stale_tracking

@@ -59,8 +59,8 @@ class _Base(APIView):
         if run is None or (token.created_by_id and run.store.user_id != token.created_by_id):
             return None
         if fetch_laptops.is_fetch_laptop(token) and not (
-                run.kind == AutoOrderRun.Kind.FETCH_ORDERS and fetch_laptops.fetches_for(token, run.store)):
-            return None  # a fetch laptop only reaches its own stores' fetches
+                run.kind in fetch_laptops.JOB_KINDS and fetch_laptops.fetches_for(token, run.store)):
+            return None  # a fetch laptop only reaches its own stores' fetches and uploads
         if buying_laptop.is_buying_laptop(token) and run.laptop != token.label:
             return None  # a buying laptop only reaches the jobs it was given
         return run
@@ -104,7 +104,7 @@ class NextJobView(_Base):
             bot.record_poll(token, kinds, regions, version=str(request.query_params.get('version') or '')[:80],
                             cards=str(request.query_params.get('cards') or '')[:2000])
         elif fetch_only:
-            kinds = [k for k in kinds if k == AutoOrderRun.Kind.FETCH_ORDERS]
+            kinds = [k for k in kinds if k in fetch_laptops.JOB_KINDS]
             extra = {k: str(request.query_params.get(k) or '').strip()[:80] for k in ('version', 'shop', 'profile')}
             bot.record_poll(token, kinds, regions, **extra)
             fetch_laptops.end_lost_fetches(token)
@@ -118,14 +118,14 @@ class NextJobView(_Base):
                 qs = qs.filter(store__user_id=token.created_by_id)
             if regions:
                 qs = qs.filter(store__region__in=regions)
-            laptop_fetch = Q(kind=AutoOrderRun.Kind.FETCH_ORDERS,
+            laptop_fetch = Q(kind__in=fetch_laptops.JOB_KINDS,
                              marketplace__in=fetch_laptops.FETCH_LAPTOP_MARKETPLACES)
             if fetch_only:
                 qs = qs.annotate(store_name_key=Upper(Trim('store__name'))).filter(
                     laptop_fetch, store__user_id=token.created_by_id,
                     store_name_key__in=fetch_laptops.laptop_stores(token))
             else:
-                qs = qs.exclude(laptop_fetch)  # not signed in to these shops: their own laptop fetches them
+                qs = qs.exclude(laptop_fetch)  # not signed in to these shops: their own laptop does it
                 qs = buying_laptop.own_jobs(qs, token)  # an order goes only to the laptop of its store
             order = ['started_at']
             if buying_laptop.is_buying_laptop(token):   # an order that waits to be bought never waits for tracking jobs
@@ -164,7 +164,7 @@ class NextJobView(_Base):
 
                 payload.update(etsy_fetch_wanted(run.store))
         else:
-            payload['files'] = {k: f'{base}/file/{k}/' for k in KIND_FILES}
+            payload['files'] = {k: f'{base}/file/{k}/' for k in KIND_FILES if not fetch_only or k == 'orders'}
         if run.marketplace_order_id:
             payload['order_id'] = str(run.marketplace_order_id)
         return Response(payload)
@@ -181,9 +181,12 @@ class JobStatusView(_Base):
 
 class JobFileView(_Base):
     def get(self, request, run_id, kind):
-        run = self.owned_run(run_id, self.token(request))
+        token = self.token(request)
+        run = self.owned_run(run_id, token)
         if run is None or kind not in KIND_FILES:
             return _not_found()
+        if kind != 'orders' and fetch_laptops.is_fetch_laptop(token):
+            return _not_found()  # it never sees the purchase accounts or the mapping
         name = KIND_FILES[kind]
         if run.kind == AutoOrderRun.Kind.READ_PRODUCT and run.run_dir:
             from listings.auto_purchase_jobs import ensure_read_files

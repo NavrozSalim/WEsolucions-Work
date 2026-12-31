@@ -36,7 +36,7 @@ def _laptop(token) -> dict | None:
         return None
     poll, seen = fl.last_poll(token), fl.last_seen(token)
     running = AutoOrderRun.objects.filter(
-        kind=AutoOrderRun.Kind.FETCH_ORDERS, status=AutoOrderRun.Status.RUNNING, laptop=token.label,
+        kind__in=fl.JOB_KINDS, status=AutoOrderRun.Status.RUNNING, laptop=token.label,
         store__user_id=token.created_by_id).select_related('store').first()
     return {
         'id': str(token.id), 'label': token.label, 'online': fl.is_online(token),

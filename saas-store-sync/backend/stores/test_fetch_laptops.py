@@ -3,8 +3,10 @@ import io
 import re
 import zipfile
 from datetime import timedelta
+from pathlib import Path
 from unittest import mock
 
+import openpyxl
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -16,7 +18,7 @@ from rest_framework.test import APIClient
 from catalog.models import IngestToken
 from listings.auto_purchase_check import mark_checking
 from listings.auto_purchase_jobs import AutoPurchaseError, process_all, start_fetch, start_purchase
-from listings.models import MarketplaceOrder, OrderPurchaseCheck
+from listings.models import MarketplaceOrder, OrderPurchaseCheck, OrderTracking
 from listings.order_file_import import store_today
 from marketplace.models import Marketplace
 from stores import order_bot_package
@@ -362,6 +364,120 @@ class FetchLaptopTests(TestCase):
         self.assertEqual(run.status, 'failed')
         self.assertIn('restarted during this fetch', run.stdout)
         self.assertEqual(self.c.post(self.fetch_url()).status_code, 202)
+
+    # ---------------------------------------------------------------- upload tracking to Reverb
+
+    def tracked(self, key, number='1Z999AA10123456784', carrier='UPS', store=None):
+        order = MarketplaceOrder.objects.create(
+            user=self.user, store=store or self.wms, external_order_key=key, invoice_number=key, environment='production',
+            status='paid', customer_info_json={'name': 'Ann Lee'}, line_items_json=[{'sku': 'GTR-1', 'quantity': 1}])
+        return order, OrderTracking.objects.create(order=order, tracking_number=number, carrier=carrier)
+
+    def orders_url(self, path, store=None):
+        return f'/api/v1/stores/{(store or self.wms).id}/orders/{path}'
+
+    def send_number(self, order, tracking):
+        return self.c.post(self.orders_url(f'{order.id}/upload-tracking/', order.store),
+                           {'tracking_id': str(tracking.id)}, format='json')
+
+    def report(self, laptop, job, rows, **data):
+        book, out = openpyxl.Workbook(), io.BytesIO()
+        book.active.append(['order_ref', 'invoice', 'tracking_number', 'upload_status', 'upload_note'])
+        for row in rows:
+            book.active.append(row)
+        book.save(out)
+        return laptop.post(job['complete_url'] if 'exit_code' in data else job['progress_url'],
+                           {'done': SimpleUploadedFile('reverb-done.xlsx', out.getvalue()), **data}, format='multipart')
+
+    BOTH = 'fetch_orders,upload_tracking'
+
+    def test_tracking_goes_to_reverb_on_the_stores_own_laptop(self):
+        wms, _, _ = self.set_up()
+        zak, _, _ = self.set_up('ZAK')
+        order, t = self.tracked('10000001', carrier='Fed ex')
+        res = self.send_number(order, t)
+        self.assertEqual(res.status_code, 202, res.data)
+        self.assertIn('to Reverb on the laptop (fetch laptop).', res.data['message'])
+        self.assertIn('fetch laptop is not online', res.data['message'])
+        self.assertEqual((res.data['tracking']['upload_to'], res.data['tracking']['current'][0]['upload_pending']),
+                         ('Reverb', True))
+        again = self.send_number(order, t)
+        self.assertEqual((again.status_code, 'fetch laptop is already uploading' in again.data['detail']), (409, True))
+        everything = 'run,fetch_orders,purchase,tracking,upload_tracking'
+        self.assertIsNone(self.ask(zak, kinds=self.BOTH)['job_id'])
+        self.assertIsNone(self.ask(self.buying_laptop(), kinds=everything)['job_id'])
+        self.assertIsNone(self.ask(wms, kinds='fetch_orders')['job_id'])     # an older bot on the laptop
+        job = self.ask(wms, kinds=everything)
+        self.assertEqual((job['kind'], job['marketplace'], job['store_name'], list(job['files'])),
+                         ('upload_tracking', 'reverb', 'WMS', ['orders']))
+        for kind in ('accounts', 'mapping'):
+            self.assertEqual(wms.get(job['files']['orders'].replace('orders', kind)).status_code, 404)
+        run = AutoOrderRun.objects.get(pk=job['job_id'])
+        self.assertFalse((Path(run.run_dir) / 'accounts.json').exists())
+        self.assertEqual(zak.get(job['files']['orders']).status_code, 404)
+        rows = list(openpyxl.load_workbook(io.BytesIO(b''.join(
+            wms.get(job['files']['orders']).streaming_content))).worksheets[0].iter_rows(values_only=True))
+        got = dict(zip(rows[0], rows[1]))
+        self.assertEqual((got['order_ref'], got['invoice'], got['tracking_number'], got['courier']),
+                         (str(order.id), '10000001', '1Z999AA10123456784', 'FedEx'))
+
+        wms.post(job['progress_url'], {'attention': 'Reverb is signed out'}, format='multipart')
+        row = self.c.get(self.orders_url('')).data['orders'][0]['tracking']['current'][0]
+        self.assertEqual(row['upload_attention'], 'Reverb is signed out')
+        self.assertEqual(self.report(wms, job, [[str(order.id), '10000001', t.tracking_number, 'verified', 'Reverb shows it']],
+                                     exit_code=0, stdout='1 tracking number(s) on Reverb.').status_code, 200)
+        t.refresh_from_db()
+        self.assertEqual((t.upload_status, t.upload_note), ('verified', 'Reverb shows it'))
+        plan = self.c.get(self.orders_url('upload-tracking/')).data
+        self.assertEqual((plan['ready'], plan['already']), ([], 1))     # done: not offered again
+
+    def test_reverb_upload_needs_a_laptop_and_never_takes_tba(self):
+        order, t = self.tracked('10000001')
+        res = self.send_number(order, t)
+        self.assertEqual((res.status_code, 'No fetch laptop is set up for WMS' in res.data['detail']), (409, True))
+        self.assertEqual(self.c.post(self.orders_url('upload-tracking/'), {}, format='json').status_code, 409)
+        self.set_up()
+        order, t = self.tracked('10000002', 'TBA317439766000', 'Amazon')
+        res = self.send_number(order, t)
+        self.assertEqual((res.status_code, 'TBA' in res.data['detail']), (409, True))
+        etsy = self.store('WMS-ETSY', self.etsy)
+        order, t = self.tracked('10000003', store=etsy)
+        self.assertEqual(self.send_number(order, t).status_code, 409)     # Etsy is not built yet
+        self.assertFalse(AutoOrderRun.objects.exists())
+
+    def test_reverb_plan_and_carriers(self):
+        self.set_up()
+        for i, carrier in enumerate(('USPS', 'Shipped with UPS', 'OnTrac', 'Amazon', 'FedEx')):
+            self.tracked(f'1000000{i}', 'TBA317439766000' if carrier == 'Amazon' else f'94001000000000000{i}', carrier)
+        plan = self.c.get(self.orders_url('upload-tracking/')).data
+        self.assertEqual(sorted(r['courier'] for r in plan['ready']), ['FedEx', 'UPS', 'USPS'])
+        self.assertEqual({r['invoice']: r['kind'] for r in plan['skipped']}, {'10000002': 'courier', '10000003': 'tba'})
+        table = self.c.get(self.orders_url('tracking-couriers/')).data
+        self.assertEqual((table['marketplace'], [r['carrier'] for r in table['rows']]),
+                         ('reverb', ['USPS', 'UPS', 'FedEx', 'DHL', 'OnTrac']))
+        self.c.post(self.orders_url('tracking-couriers/'), {'rows': [{'carrier': 'OnTrac', 'courier': 'OnTrac'}]}, format='json')
+        plan = self.c.get(self.orders_url('upload-tracking/')).data
+        self.assertEqual(sorted(r['courier'] for r in plan['ready']), ['FedEx', 'OnTrac', 'UPS', 'USPS'])
+
+    def test_upload_cut_off_by_a_restart_keeps_what_was_done(self):
+        wms, _, _ = self.set_up()
+        first, second = self.tracked('10000001'), self.tracked('10000002', '1Z999AA10123456785')
+        self.assertEqual(self.c.post(self.orders_url('upload-tracking/'), {}, format='json').data['queued'], 2)
+        job = self.ask(wms, kinds=self.BOTH)
+        self.report(wms, job, [[str(first[0].id), '10000001', first[1].tracking_number, 'verified', 'ok']])
+        self.assertIsNone(self.ask(wms, kinds=self.BOTH)['job_id'])
+        for _, t in (first, second):
+            t.refresh_from_db()
+        self.assertEqual((first[1].upload_status, second[1].upload_status), ('verified', 'failed'))
+        self.assertIn('before it reported this number', second[1].upload_note)
+        self.assertEqual(self.send_number(*second).status_code, 202)
+
+    def test_a_fetch_laptop_that_uploads_is_not_the_tracking_bot_or_the_order_bot(self):
+        wms, _, _ = self.set_up()
+        self.ask(wms, kinds=self.BOTH)
+        bots = self.c.get(self.fetch_url()).data['bots']
+        self.assertEqual((bots['order']['online'], bots['fetch']['online'], bool((bots['tracking'] or {}).get('online'))),
+                         (False, True, False))
 
     # ---------------------------------------------------------------- the bot's files
 

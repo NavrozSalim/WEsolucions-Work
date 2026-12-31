@@ -1,4 +1,4 @@
-"""Couriers for Upload tracking: which courier to pick on Kogan / Big W for the carrier the vendor shows.
+"""Couriers for Upload tracking: which courier to pick on Kogan / Big W / Reverb for the carrier the vendor shows.
 
 The carrier text the Tracking Bot reads ("Delivery By Amazon", "Shipped with Australia Post") is turned into one
 carrier name (``carrier_name``). ``MAPPED`` is the courier mapping file (Tracking Name -> marketplace courier);
@@ -32,11 +32,15 @@ CARRIER_ALIASES = (
     ('DPD', ('dpd',)),
     ('CODExpress', ('codexpress', 'cod express')),
     ('4PX', ('4px',)),
+    ('USPS', ('usps', 'us postal service', 'u.s. postal service', 'united states postal service')),
     ('Amazon', ('amazon',)),
 )
 _ALIAS_RES = tuple((name, tuple(re.compile(r'(?<![a-z0-9])' + re.escape(w) + r'(?![a-z0-9])') for w in words))
                    for name, words in CARRIER_ALIASES)
-CARRIERS = [name for name, _ in CARRIER_ALIASES if name != 'Amazon']
+CARRIERS = [name for name, _ in CARRIER_ALIASES if name not in ('Amazon', 'USPS')]
+# Reverb (US stores). Any other carrier is known by the name that was typed for it.
+US_MARKETPLACES = ('reverb',)
+US_CARRIERS = ['USPS', 'UPS', 'FedEx', 'DHL']
 
 # The courier mapping file: carrier -> what to pick in the marketplace's courier list. Used unless the user saved
 # another courier for the carrier.
@@ -54,6 +58,7 @@ MAPPED = {
               'Direct Freight Express': 'Direct Freight Express', 'CouriersPlease': 'Couriers Please',
               'CODExpress': 'CODExpress', 'Australia Post': 'Australia Post', 'Aramex': 'Aramex',
               'Allied Express': 'Allied Express', '4PX': '4PX'},
+    'reverb': {name: name for name in US_CARRIERS},
 }
 # Carriers the marketplace has no courier for ("Not Found" in the mapping file): not uploaded.
 NOT_ON = {'kogan': {'ECMS Express', 'DPD'}, 'bigw': set()}
@@ -90,6 +95,12 @@ def carrier_name(raw, number='') -> str:
     return name
 
 
+def carrier_on(marketplace, raw, number='') -> str:
+    """``carrier_name`` for an upload to this marketplace. US: a carrier without a known name keeps the typed one."""
+    name = carrier_name(raw, number)
+    return name or (' '.join(str(raw or '').split())[:100] if marketplace in US_MARKETPLACES else '')
+
+
 def saved_couriers(user, marketplace) -> dict:
     """{carrier name: courier} the user saved for this marketplace."""
     from .models import TrackingCourier
@@ -117,7 +128,8 @@ def courier_table(user, marketplace, seen=()) -> list[dict]:
     """Rows for the Couriers window: every known carrier plus any seen on orders, with the saved courier, the
     mapping file's courier (``default``, used when nothing is saved) and a suggestion for unmapped carriers."""
     saved = saved_couriers(user, marketplace)
-    names = list(dict.fromkeys([*CARRIERS, *[s for s in seen if s and s != 'Amazon'], *saved]))
+    known = US_CARRIERS if marketplace in US_MARKETPLACES else CARRIERS
+    names = list(dict.fromkeys([*known, *[s for s in seen if s and s != 'Amazon'], *saved]))
     mapped = MAPPED.get(marketplace, {})
     sugg = SUGGESTED.get(marketplace, {})
     not_on = NOT_ON.get(marketplace, set())

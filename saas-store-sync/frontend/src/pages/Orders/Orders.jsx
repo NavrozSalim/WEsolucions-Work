@@ -2223,6 +2223,8 @@ export default function Orders() {
     const canCancel = marketplaceCode !== 'etsy' && marketplaceCode !== 'shopify';
     const orderIdLabel = isReverb || isBunnings ? 'Order ID' : 'Invoice';
     const isUsStore = selectedStoreData?.timezone === US_TZ;
+    // The store's fetch laptop puts the tracking on Reverb, only on a click.
+    const uploadsToReverb = isUsStore && (selectedStoreData?.marketplace_code || '').toLowerCase() === 'reverb';
     const orderDateTz = isMydeal ? MYDEAL_TZ : isUsStore ? US_TZ : undefined;
 
     const baseFilteredOrders = useMemo(() => {
@@ -2661,13 +2663,13 @@ export default function Orders() {
                                     <Truck className={`mr-1.5 h-4 w-4 ${gettingTrackingId === 'all' ? 'animate-pulse' : ''}`} />
                                     {gettingTrackingId === 'all' ? 'Sending…' : 'Get tracking'}
                                 </Button>
-                                {['kogan', 'mydeal'].includes((selectedStoreData?.marketplace_code || '').toLowerCase()) && (
+                                {(['kogan', 'mydeal'].includes((selectedStoreData?.marketplace_code || '').toLowerCase()) || uploadsToReverb) && (
                                     <Button
                                         variant="secondary"
                                         size="sm"
                                         className="w-full justify-center sm:w-auto"
                                         onClick={() => setUploadAllOpen(true)}
-                                        title="Check the tracking that is ready, then the Tracking Bot uploads it to the marketplace (TBA numbers are never uploaded)"
+                                        title={`Check the tracking that is ready, then the ${uploadsToReverb ? 'fetch laptop' : 'Tracking Bot'} uploads it to the marketplace (TBA numbers are never uploaded)`}
                                     >
                                         <UploadCloud className="mr-1.5 h-4 w-4" />
                                         Upload tracking
@@ -3382,7 +3384,8 @@ export default function Orders() {
                 open={uploadAllOpen}
                 storeId={selectedStore}
                 orderIds={vendorFiltered ? filteredOrders.map((o) => o.id) : null}
-                trackingOnline={bots?.tracking ? !!bots.tracking.online : null}
+                worker={uploadsToReverb ? 'fetch laptop' : 'Tracking Bot'}
+                trackingOnline={uploadsToReverb ? (bots?.fetch ? !!bots.fetch.online : null) : bots?.tracking ? !!bots.tracking.online : null}
                 onClose={() => setUploadAllOpen(false)}
                 onQueued={(msg) => {
                     setUploadAllOpen(false);

@@ -232,7 +232,7 @@ class UsTrackingTests(TrackingTestBase):
         AutoOrderRun.objects.filter(pk=run.pk).update(claimed_at=timezone.now() - back, last_seen_at=timezone.now())
         self.assertEqual([self.lights(self.amh)[k]['online'] for k in ('order', 'tracking')], [True, True])
 
-    def test_texts_name_the_us_shops_and_there_is_no_upload(self):
+    def test_texts_name_the_us_shops_and_reverb_can_be_uploaded_to(self):
         res = self.button(self.amh)
         self.assertIn('Amazon and eBay', res.data['message'])
         self.assertNotIn('AU', res.data['message'])
@@ -243,4 +243,4 @@ class UsTrackingTests(TrackingTestBase):
         res = self.button(self.amh, f'{order.id}/get-tracking/')
         self.assertEqual(res.status_code, 409)
         tracking = self.c.get(self.url()).data['orders'][0]['tracking']
-        self.assertEqual((tracking['upload_to'], tracking['run_state']), ('', 'waiting'))
+        self.assertEqual((tracking['upload_to'], tracking['run_state']), ('Reverb', 'waiting'))
