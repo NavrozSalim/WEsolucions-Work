@@ -32,9 +32,14 @@ function day(value, us = false) {
 }
 
 const orderDay = (o, us) => day(o.details?.dates?.orderedAt || o.created_at, us);
-const shipByDay = (o, us) => day(o.details?.dates?.shipBy, us);
-/** A shown day (or the first of two) as 2027-01-04, to sort by; other text stays as it is. */
-const sortDay = (text, us) => text.replace(/^.*?(\d{2})\/(\d{2})\/(\d{4}).*$/, us ? '$3-$1-$2' : '$3-$2-$1');
+/** Etsy's ship day in Etsy's own words: "Jan 4, 2027", and "Ship today" on that day (New York) while the order is open. */
+export function shipByText(o) {
+    const iso = o.details?.dates?.shipBy;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return iso || '';
+    const open = !o.is_history && !['cancelled', 'refunded', 'shipping_complete'].includes(o.status);
+    if (open && iso === new Date().toLocaleDateString('sv-SE', { timeZone: 'America/New_York' })) return 'Ship today';
+    return new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
 
 const isPurchased = (o) => o.purchase_check?.purchase_status === 'purchased';
 const currentTracking = (o) => (o.tracking?.current || [])[0] || null;
@@ -81,11 +86,11 @@ function problem(o) {
 const FROM_CHECK = 'From the purchase check and the vendor (read-only)';
 
 /** Sheet columns. ``edit`` says when a cell can be typed in; read-only cells are grey. ``day``: a date column, shown the
- *  US way in a US store. ``links``: pages that a cell opens. */
+ *  US way in a US store. ``sort``: what its filter list is sorted by, else the text. ``links``: pages that a cell opens. */
 export const SHEET_COLUMNS = [
     { key: 'invoice', label: 'Order', w: 130, get: (o) => o.invoice_number || o.external_order_key || '' },
     { key: 'date', label: 'Date', w: 92, get: (o) => orderDay(o), day: orderDay },
-    { key: 'ship_by', label: 'Ship by', w: 108, etsyOnly: true, get: (o) => shipByDay(o), day: shipByDay },
+    { key: 'ship_by', label: 'Ship by', w: 108, etsyOnly: true, get: shipByText, sort: (o) => o.details?.dates?.shipBy },
     { key: 'status', label: 'Status', w: 120 },
     { key: 'name', label: 'Name', w: 160, get: customerName, edit: () => true },
     { key: 'phone', label: 'Phone', w: 120, get: (o) => d(o).customer?.phone || '', edit: () => true },
@@ -121,7 +126,7 @@ export const SHEET_COLUMNS = [
         edit: (o) => !!currentTracking(o), why: 'Add a tracking number first.',
     },
     { key: 'tracking_state', label: 'Tracking status', w: 170, usOnly: true, why: FROM_CHECK, get: trackingText },
-    { key: 'arrives', label: 'Arrives', w: 175, usOnly: true, why: FROM_CHECK, get: (o) => arrivalDay(o), day: arrivalDay },
+    { key: 'arrives', label: 'Arrives', w: 175, usOnly: true, why: FROM_CHECK, get: (o) => arrivalDay(o), day: arrivalDay, sort: (o) => trackingArrival(o)?.first || o.purchase_check?.delivery?.date },
     { key: 'notes', label: 'Notes', w: 220, get: (o) => d(o).notes || '', edit: () => true },
 ];
 
@@ -670,16 +675,17 @@ export default function OrdersSheet({
     const getters = useMemo(() => Object.fromEntries(cols.map((c) => [c.key, c.get])), [cols]);
     const filterOptions = (key) => {
         const counts = new Map();
+        const place = new Map(); // text -> what it is sorted by
+        const sort = cols.find((c) => c.key === key)?.sort;
         (allOrders || orders).forEach((o) => {
             if (!filterKeys.every((k) => k === key || colFilters[k].includes(String(getters[k](o) ?? '')))) return;
             const v = String(getters[key](o) ?? '');
             counts.set(v, (counts.get(v) || 0) + 1);
+            if (!place.has(v)) place.set(v, (sort && sort(o)) || v);
         });
         const list = [...counts].map(([value, count]) => ({ value, count }));
         // The order date keeps newest first; other days go by the calendar, everything else sorts naturally, blanks last.
-        const isDay = !!cols.find((c) => c.key === key)?.day;
-        const by = (v) => (isDay ? sortDay(v, usDates) : v);
-        if (key !== 'date') list.sort((a, b) => (!a.value) - (!b.value) || by(a.value).localeCompare(by(b.value), undefined, { numeric: true, sensitivity: 'base' }));
+        if (key !== 'date') list.sort((a, b) => (!a.value) - (!b.value) || place.get(a.value).localeCompare(place.get(b.value), undefined, { numeric: true, sensitivity: 'base' }));
         return list;
     };
     const setFilter = (key, next) => {

@@ -68,7 +68,7 @@ import { AttentionNote, forceText, PurchaseCheckBadge, PurchaseCheckPanel, Purch
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal, trackingArrival } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
-import OrdersSheet, { sheetCellValue } from './OrdersSheet';
+import OrdersSheet, { sheetCellValue, shipByText } from './OrdersSheet';
 import { ItemIdButton, itemIdLines, ItemIdModal } from './ItemIdModal';
 import ExportModal from './ExportModal';
 import FetchLaptops from './FetchLaptops';
@@ -1074,8 +1074,8 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                     {dates.shipBy && (
                         <p className="mt-2.5 flex items-center gap-1.5">
                             <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                            <span className="text-slate-500 dark:text-slate-400">Ship by</span>
-                            <span className="font-medium text-slate-900 dark:text-slate-100">{formatDate(dates.shipBy, dateTimeZone)}</span>
+                            {shipByText(order) !== 'Ship today' && <span className="text-slate-500 dark:text-slate-400">Ship by</span>}
+                            <span className="font-medium text-slate-900 dark:text-slate-100">{shipByText(order)}</span>
                         </p>
                     )}
                 </InfoCard>
