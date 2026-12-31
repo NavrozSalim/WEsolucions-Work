@@ -70,7 +70,8 @@ export function purchaseLocked(check) {
     return ['queued', 'purchasing', 'purchased'].includes(check?.purchase_status);
 }
 
-export function PurchaseCheckBadge({ check }) {
+/** ``newerDay``: the Tracking column shows the arrival day of the vendor's page, so the day of the checkout is left out. */
+export function PurchaseCheckBadge({ check, newerDay = false }) {
     if (!check) return null;
     if (check.purchase_status === 'queued' || check.purchase_status === 'purchasing') {
         return (
@@ -80,7 +81,7 @@ export function PurchaseCheckBadge({ check }) {
         );
     }
     if (check.purchase_status === 'purchased') {
-        const delivery = check.delivery?.date ? check.delivery : null;
+        const delivery = check.delivery?.date && !newerDay ? check.delivery : null;
         return (
             <>
                 <span
@@ -145,7 +146,7 @@ const PILL_TONE = {
 
 /** Orders table: one pill for where the order is (ready, purchased, failed…) and one plain line with the
  *  marketplace status and the detail (vendor order number, earning, delivery day). */
-export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey', extra = null, action = null }) {
+export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey', extra = null, action = null, newerDay = false }) {
     const closed = statusTone === 'red';
     let pill;
     let tone = 'grey';
@@ -164,7 +165,7 @@ export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey',
         title = check.purchase_error || undefined;
         if (check.vendor_order_number) detail.push(check.vendor_order_number);
         if (check.purchased_manually) detail.push('by you');
-        if (check.delivery?.date) {
+        if (check.delivery?.date && !newerDay) {
             detail.push(`Arrives ${deliveryDay(check.delivery.date)}`);
             late = !!check.delivery.late;
         }

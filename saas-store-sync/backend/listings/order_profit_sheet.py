@@ -250,8 +250,19 @@ def _day_text(value) -> str:
     return f'{day.day} {day:%b %Y}'
 
 
+def _arrival(saved) -> str:
+    """'arriving 4 Jan 2027', 'arriving 5 Jan 2027 to 8 Jan 2027' or 'delivered 30 Dec 2026': what the vendor's page said."""
+    first, last = (_day_text((saved or {}).get(k)) for k in ('first', 'last'))
+    if not first:
+        return ''
+    if saved.get('delivered'):
+        return f'delivered {first}'
+    return f'arriving {first}' + (f' to {last}' if last and last != first else '')
+
+
 def _trackings(order, bought: dict) -> list[str]:
-    """'tracking 9400 1 (USPS), on Reverb' for each number of this item: the vendor's, then the ones only sent."""
+    """'tracking 9400 1 (USPS), arriving 4 Jan 2027, on Reverb' for each number of this item: the vendor's, then the ones
+    only sent."""
     portal = MARKETPLACES.get(marketplace_code(order.store), 'the marketplace')
     sent = {s.tracking_number.casefold(): s for s in order.shipments.all() if s.tracking_number and s.status != 'failed'}
     out = []
@@ -262,14 +273,15 @@ def _trackings(order, bought: dict) -> list[str]:
         if bought['tid'] and t.vendor_order_number and t.vendor_order_number not in bought['tid']:
             continue   # the package of another item
         done = shipment is not None or t.upload_status in ('manual', 'verified', 'already')
-        out.append((t.tracking_number, t.carrier, done))
-    out += [(s.tracking_number, s.carrier, True) for s in sent.values()]
-    return [f'tracking {number}' + (f' ({carrier})' if carrier else '') + (f', on {portal}' if done else '')
-            for number, carrier, done in out]
+        out.append((t.tracking_number, t.carrier, _arrival(t.arrival), done))
+    out += [(s.tracking_number, s.carrier, '', True) for s in sent.values()]
+    return [f'tracking {number}' + (f' ({carrier})' if carrier else '') + (f', {arrives}' if arrives else '')
+            + (f', on {portal}' if done else '') for number, carrier, arrives, done in out]
 
 
-def _buying(order, check, bought: dict, is_open: bool) -> list[str]:
-    """What the bot, or the user, did to buy this item."""
+def _buying(order, check, bought: dict, is_open: bool, newer_day: bool = False) -> list[str]:
+    """What the bot, or the user, did to buy this item. ``newer_day``: the vendor's page gave the arrival day since then,
+    so the day of the checkout is left out."""
     from .auto_purchase_check import DELIVERY_PREFERRED_DAYS
     from .auto_purchase_jobs import may_be_paid
     from .order_file_import import store_today
@@ -283,7 +295,7 @@ def _buying(order, check, bought: dict, is_open: bool) -> list[str]:
             return ['This item is not bought, only the others of the order', *note]
         when = _day_text(store_today(order.store, check.purchased_at)) if check.purchased_at else ''
         out = ['Purchased' + (' by you' if check.purchased_manually else '') + (f' on {when}' if when else '')]
-        arrives = '' if check.purchased_manually else _day_text(line.get('delivery_date'))
+        arrives = '' if check.purchased_manually or newer_day else _day_text(line.get('delivery_date'))
         if arrives:
             days = line.get('delivery_days')
             late = isinstance(days, int) and days > DELIVERY_PREFERRED_DAYS
@@ -312,18 +324,23 @@ def order_status(order, check, bought: dict, total_cents: int | None) -> str:
         parts.append(f'order total ${total_cents / 100:,.2f}')
     if order.refunded_amount_cents and order.status != OrderStatus.REFUNDED:
         parts.append(f'partly refunded ${order.refunded_amount_cents / 100:,.2f}')
-    buying = _buying(order, check, bought, is_open=not word)
+    trackings = _trackings(order, bought)
+    waits = (check.tracking_arrival or {}) if bought['bought'] else {}      # not shipped yet
+    if bought['bought'] and bought['tid'] and waits.get('vendor_order_number', '') not in bought['tid']:
+        waits = {}      # the package of another item
+    arrives = _arrival(waits)
+    newer_day = bool(arrives) or any(', arriving ' in t or ', delivered ' in t for t in trackings)
+    buying = _buying(order, check, bought, is_open=not word, newer_day=newer_day)
     if not word:   # an open order: what is done to buy it comes first
         parts = (buying or ['Paid, not checked yet' if order.status == OrderStatus.PAID else 'New, not checked yet']) + parts
     else:
         parts += buying
-    trackings = _trackings(order, bought)
     parts += trackings
     if bought['bought']:
         if check.tracking_status == TrackingStatus.PARTLY:
-            parts.append('more packages to ship')
+            parts.append('more packages to ship' + (f', {arrives}' if arrives else ''))
         elif not trackings and (not word or check.tracking_status == TrackingStatus.CANCELLED):
-            parts.append(_NO_TRACKING_WORDS.get(check.tracking_status, 'no tracking yet'))
+            parts.append(_NO_TRACKING_WORDS.get(check.tracking_status, 'no tracking yet') + (f', {arrives}' if arrives else ''))
     return ' · '.join(parts)
 
 

@@ -65,7 +65,7 @@ import {
 } from '../../services/listingService';
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import { AttentionNote, forceText, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSummary, purchaseLocked } from './PurchaseCheck';
-import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal } from './OrderTracking';
+import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal, trackingArrival } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
 import OrdersSheet, { sheetCellValue } from './OrdersSheet';
@@ -3004,7 +3004,7 @@ export default function Orders() {
                                             {/* The purchase badge can be long, so it gets its own full-width row. */}
                                             {o.purchase_check && (
                                                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                                    <PurchaseCheckBadge check={o.purchase_check} />
+                                                    <PurchaseCheckBadge check={o.purchase_check} newerDay={!!trackingArrival(o)} />
                                                     {itemIdButton(o, { missingOnly: true })}
                                                 </div>
                                             )}
@@ -3183,6 +3183,7 @@ export default function Orders() {
                                                         </td>
                                                         <td className="px-1 py-1.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                             <PurchaseStatusSummary
+                                                                newerDay={!!trackingArrival(o)}
                                                                 check={o.purchase_check}
                                                                 statusLabel={STATUS_LABELS[o.status] || o.status}
                                                                 statusTone={['cancelled', 'refunded'].includes(o.status) ? 'red' : o.status === 'shipping_complete' ? 'green' : 'grey'}

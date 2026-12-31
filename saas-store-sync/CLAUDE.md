@@ -147,6 +147,9 @@ Other folders next to them, so nobody is confused:
   Order bot, job kind `tracking`, 10 orders per job, always after the orders that wait to be bought). Started by Get
   tracking and by the schedule, which looks at a US order twice a day at most, 20 orders of a store at a time
   (`listings/order_tracking.py`, `own_jobs` in `stores/buying_laptop.py`). TBA numbers are shown and never uploaded.
+  The arrival day comes with it ("Arriving Monday", also before the order ships): the bot sends the shop's own words and
+  `listings/tracking_arrival.py` works out the date in the store's time. An order with all its numbers is looked at again
+  only when somebody clicks Get tracking for it, so its day can be old.
   Uploading to Reverb and Etsy is not built yet: it will run on the fetch laptops, only on a click. AU stays with the
   Tracking Bot on its own laptop.
 - US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for

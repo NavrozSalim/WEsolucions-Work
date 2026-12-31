@@ -236,6 +236,23 @@ class ProfitSheetTests(TestCase):
         self.assertEqual(self.statuses(store), {'90000001': (
             'Shipping complete · Purchased · tracking 9400TEST1 (USPS), on Reverb · tracking 1ZTEST2 (UPS), on Reverb')})
 
+    def test_status_has_the_arrival_day_of_the_vendors_page(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row())
+        order, line = MarketplaceOrder.objects.get(), {'sku': 'ARSL-TEST1-U', 'delivery_date': '2027-01-06', 'delivery_days': 6}
+        monday = {'text': 'Arriving Monday', 'first': '2027-01-04', 'last': '2027-01-04', 'delivered': False}
+        self.bought(order, line, tracking_status='not_shipped', tracking_arrival=monday)
+        self.assertEqual(self.statuses(store), {'90000001': 'Purchased · not shipped by the vendor yet, arriving 4 Jan 2027'})
+        self.bought(order, line, tracking_status='found')
+        tracking = OrderTracking.objects.create(order=order, tracking_number='94001', carrier='USPS')
+        for arrival, want in (
+            (None, 'Purchased · expected delivery 6 Jan 2027 · tracking 94001 (USPS)'),
+            ({**monday, 'last': '2027-01-08'}, 'Purchased · tracking 94001 (USPS), arriving 4 Jan 2027 to 8 Jan 2027'),
+            ({**monday, 'delivered': True}, 'Purchased · tracking 94001 (USPS), delivered 4 Jan 2027'),
+        ):
+            OrderTracking.objects.filter(pk=tracking.pk).update(arrival=arrival)
+            self.assertEqual(self.statuses(store), {'90000001': want})
+
     def test_payment_method_of_orders_from_before_the_bot_sent_it(self):
         store = self.store('reverb')
         self.add(store, REVERB_HEADER, reverb_row())

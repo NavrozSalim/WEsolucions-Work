@@ -3,7 +3,8 @@
 A ``tracking`` job (``stores.AutoOrderRun``) carries an orders file with one row per purchased order
 (our order id, the vendor order number, the customer's name). The Tracking Bot on the laptop opens each
 order in the purchase account's Chrome profile, clicks Track package and reads the tracking ID and carrier.
-Its result file comes back through the order-bot ingest endpoints and is saved as ``OrderTracking`` rows.
+Its result file comes back through the order-bot ingest endpoints and is saved as ``OrderTracking`` rows. US: with the day
+the package arrives or was delivered (tracking_arrival.py), also for an order that has not shipped yet.
 AU stores: the Tracking Bot's own laptop. US stores (Amazon, eBay): the buying laptop of the store, in the browser the
 order was bought in, a few orders at a time so an order that has to be bought never waits long.
 
@@ -31,6 +32,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from .auto_purchase_jobs import AutoPurchaseError, _bot, _new_run, purchase_account_for
+from .tracking_arrival import arrival_payload, read_arrival
 from .tracking_couriers import (NOT_ON, carrier_name, is_tba, names_differ, no_courier_reason,
                                upload_couriers)
 
@@ -271,6 +273,26 @@ def _add_tracking(order, row, user=None) -> bool:
     return True
 
 
+def _save_arrivals(order, rows, check) -> None:
+    """The arrival day of each number on the page. The day of what has no number yet is kept on the order (``check``,
+    saved by the caller) until its number is there. A page that does not show a day leaves the last one."""
+    waiting = None
+    for r in rows:
+        arrival = read_arrival(order.store, r)
+        if arrival is None:
+            continue
+        number = _number(r.get('tracking_number'))
+        if not number:
+            waiting = waiting or arrival
+            continue
+        for t in current_trackings(order):
+            if _number(t.tracking_number) == number:
+                t.arrival = arrival
+                t.save(update_fields=['arrival'])
+    if waiting is not None:
+        check.tracking_arrival = waiting
+
+
 def _number(value) -> str:
     return ''.join(str(value or '').split()).upper()
 
@@ -308,6 +330,7 @@ def apply_tracking_result(run) -> None:
                     added = sum(_add_tracking(order, r) for r in found)
                     if added:
                         notes.append(f'{added} tracking number(s) read')
+                _save_arrivals(order, mine, check)
                 # The bot uploaded the numbers it read to the marketplace: keep the outcome on each number.
                 for r in found:
                     if not str(r.get('upload_status') or '').strip():
@@ -326,6 +349,8 @@ def apply_tracking_result(run) -> None:
                     status = TrackingStatus.CANCELLED
                 else:
                     status = TrackingStatus.FAILED
+                if status in (TrackingStatus.FOUND, TrackingStatus.CANCELLED):
+                    check.tracking_arrival = None       # each number has its own now
                 for r in mine:
                     if str(r.get('name_ok') or '').lower() == 'no':
                         notes.append(f"the name on the vendor's tracking page ({r.get('ship_name')}) is not "
@@ -336,7 +361,7 @@ def apply_tracking_result(run) -> None:
             check.tracking_status = status
             check.tracking_checked_at = timezone.now()
             check.tracking_note = f'{now}: ' + ('; '.join(dict.fromkeys(notes)) or check.get_tracking_status_display())
-            check.save(update_fields=['tracking_status', 'tracking_checked_at', 'tracking_note', 'updated_at'])
+            check.save(update_fields=['tracking_status', 'tracking_checked_at', 'tracking_note', 'tracking_arrival', 'updated_at'])
 
 
 def mark_stale_tracking(run) -> None:
@@ -651,6 +676,7 @@ def tracking_payload(order, check=None) -> dict:
 
     def one(t):
         return {'id': str(t.id), 'tracking_number': t.tracking_number, 'carrier': t.carrier,
+                'arrival': arrival_payload(t.arrival, order.store),
                 'ship_name': t.ship_name, 'source': t.source, 'vendor_order_number': t.vendor_order_number,
                 'created_at': t.created_at.isoformat() if t.created_at else None,
                 'replaced_at': t.replaced_at.isoformat() if t.replaced_at else None,
@@ -668,6 +694,7 @@ def tracking_payload(order, check=None) -> dict:
         'status': (check.tracking_status if check else '') or '',
         'note': (check.tracking_note if check else '') or '',
         'checked_at': check.tracking_checked_at.isoformat() if check and check.tracking_checked_at else None,
+        'arrival': arrival_payload(check.tracking_arrival, order.store) if check else None,     # of what has no number yet
         'can_get': bool(check and can_get_tracking(check)),
         'pending': run is not None,
         # 'waiting': queued, the Tracking Bot has not started it; 'running': the bot is reading it now.

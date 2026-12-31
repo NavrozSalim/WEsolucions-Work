@@ -17,6 +17,35 @@ function shortTime(iso) {
     return sameDay ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
 }
 
+/** The day an order arrives, as the vendor's page said: of its first tracking number that has one, or of what has not shipped. */
+export function trackingArrival(order) {
+    const t = order?.tracking;
+    return (t?.current || []).find((r) => r.arrival?.first)?.arrival || (t?.arrival?.first ? t.arrival : null);
+}
+
+/** "Arriving Mon, Jan 4", "Arriving Jan 5 – Jan 8", "Delivered Wed, Dec 30", or "Was due Mon, Dec 28" once that day is over. */
+function arrivalText(a) {
+    const show = (iso, opts) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...opts });
+    const range = a.last && a.last !== a.first;
+    const day = range ? `${show(a.first)} – ${show(a.last)}` : show(a.first, { weekday: 'short' });
+    return `${a.delivered ? 'Delivered' : a.passed ? 'Was due' : 'Arriving'} ${day}`;
+}
+
+function Arrival({ arrival, className = '' }) {
+    if (!arrival?.first) return null;
+    const tone = arrival.delivered ? 'text-emerald-600 dark:text-emerald-400'
+        : arrival.passed ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-300';
+    const read = shortTime(arrival.read_at);
+    return (
+        <span
+            title={`The vendor's page says: "${arrival.text}"${read ? ` · read ${read}` : ''}${arrival.passed ? ' · Get tracking reads it again' : ''}`}
+            className={`text-xs font-medium ${tone} ${className}`}
+        >
+            {arrivalText(arrival)}
+        </span>
+    );
+}
+
 function nameWarning(note) {
     const m = /name on the vendor's tracking page \(([^)]*)\) is not the customer \(([^)]*)\)/i.exec(note || '');
     return m ? `Name on Amazon's tracking page (${m[1]}) is not the customer (${m[2]})` : '';
@@ -252,6 +281,7 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
                 <span className={`inline-block max-w-full truncate rounded-full px-2 py-0.5 text-xs font-medium ${state.cls}`} title={`${state.label} ${tip}`}>
                     {state.label}
                 </span>
+                <Arrival arrival={t.arrival} className="pl-0.5" />
                 {why && <p className="line-clamp-2 max-w-full text-xs text-slate-500 wrap-anywhere dark:text-slate-400" title={why}>{why}</p>}
                 <TrackingActions order={order} t={t} purchased={purchased} hasNumber={false} compact={compact} onGet={onGet} onReplace={onReplace} />
             </div>
@@ -311,6 +341,7 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
                         marking={markingUploadedId === row.id}
                     />
                     </div>
+                    <Arrival arrival={row.arrival} className="mt-0.5 block truncate pl-0.5" />
                 </div>
             ))}
             {!compact && t.status === 'partly' && (
@@ -318,6 +349,7 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
                     <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${CELL_STATUS.partly.cls}`} title={t.note || ''}>
                         {CELL_STATUS.partly.label}
                     </span>
+                    <Arrival arrival={t.arrival} className="pl-0.5" />
                     <TrackingActions order={order} t={t} purchased={purchased} hasNumber onGet={onGet} onReplace={onReplace} />
                 </div>
             )}
@@ -352,6 +384,7 @@ export function TrackingDetails({ tracking, formatDate, onReplace, onUpload, upl
                         <li key={row.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-slate-50 px-2.5 py-1.5 dark:bg-slate-800/60">
                             <CopyChip value={row.tracking_number} />
                             <span className="text-slate-700 dark:text-slate-300">{row.carrier || 'Carrier not shown'}</span>
+                            <Arrival arrival={row.arrival} />
                             <span className="text-xs text-slate-500 dark:text-slate-400">
                                 {row.source === 'user' ? 'entered by you' : 'read by the Tracking Bot'}
                                 {row.vendor_order_number ? ` · order ${row.vendor_order_number}` : ''}
@@ -408,6 +441,7 @@ export function TrackingDetails({ tracking, formatDate, onReplace, onUpload, upl
             )}
             <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                 {status}
+                {t.arrival?.first && <> · <Arrival arrival={t.arrival} /></>}
                 {t.checked_at ? ` · last checked ${formatDate(t.checked_at)}` : ''}
                 {note && !warning && t.status !== 'found' ? ` · ${note}` : ''}
             </p>

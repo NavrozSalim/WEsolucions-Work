@@ -31,9 +31,10 @@ COLS = ['order_ref', 'vendor_order_number', 'status', 'tracking_number', 'carrie
 
 def done_xlsx(rows):
     wb = openpyxl.Workbook()
-    wb.active.append(COLS)
+    cols = COLS + [c for c in ('arrival', 'read_at') if any(c in r for r in rows)]     # the US buying laptops send these too
+    wb.active.append(cols)
     for r in rows:
-        wb.active.append([str(r.get(c, '')) for c in COLS])
+        wb.active.append([str(r.get(c, '')) for c in cols])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

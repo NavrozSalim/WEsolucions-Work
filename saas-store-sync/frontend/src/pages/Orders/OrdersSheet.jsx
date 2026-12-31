@@ -4,6 +4,7 @@ import {
     AlertCircle, AlertTriangle, BadgePercent, Ban, CheckCircle2, Filter, Loader2, Redo2, RefreshCw, RotateCcw,
     ShoppingCart, Square, Truck, Undo2, UploadCloud, X,
 } from 'lucide-react';
+import { trackingArrival } from './OrderTracking';
 import { forceText } from './PurchaseCheck';
 
 // Orders Sheet: the orders on this page as a spreadsheet. Type, paste (from Excel or Google
@@ -30,10 +31,16 @@ function day(value, us = false) {
 }
 
 const orderDay = (o, us) => day(o.details?.dates?.orderedAt || o.created_at, us);
-const usOrderDay = (o) => orderDay(o, true);
 
 const isPurchased = (o) => o.purchase_check?.purchase_status === 'purchased';
 const currentTracking = (o) => (o.tracking?.current || [])[0] || null;
+/** 01/04/2027, 01/05/2027 – 01/08/2027 or "Delivered 12/30/2026", as the vendor's page said (US stores: the AU bot does not read it). */
+const arrivalDay = (o, us) => {
+    const a = trackingArrival(o);
+    if (!a) return '';
+    if (a.delivered) return `Delivered ${day(a.first, us)}`;
+    return a.last && a.last !== a.first ? `${day(a.first, us)} – ${day(a.last, us)}` : day(a.first, us);
+};
 const d = (o) => o.details || {};
 const ship = (o) => d(o).shippingAddress || {};
 
@@ -46,7 +53,7 @@ function customerName(o) {
 /** Sheet columns. ``edit`` says when a cell can be typed in; read-only cells are grey. */
 export const SHEET_COLUMNS = [
     { key: 'invoice', label: 'Order', w: 130, get: (o) => o.invoice_number || o.external_order_key || '' },
-    { key: 'date', label: 'Date', w: 92, get: (o) => orderDay(o) },
+    { key: 'date', label: 'Date', w: 92, get: (o) => orderDay(o), day: orderDay },
     { key: 'status', label: 'Status', w: 120 },
     { key: 'name', label: 'Name', w: 160, get: customerName, edit: () => true },
     { key: 'phone', label: 'Phone', w: 120, get: (o) => d(o).customer?.phone || '', edit: () => true },
@@ -75,6 +82,7 @@ export const SHEET_COLUMNS = [
         key: 'carrier', label: 'Carrier', w: 110, get: (o) => currentTracking(o)?.carrier || '',
         edit: (o) => !!currentTracking(o), why: 'Add a tracking number first.',
     },
+    { key: 'arrives', label: 'Arrives', w: 175, usOnly: true, get: (o) => arrivalDay(o), day: arrivalDay },
     { key: 'notes', label: 'Notes', w: 220, get: (o) => d(o).notes || '', edit: () => true },
 ];
 
@@ -193,10 +201,9 @@ function actionColumnsFor(a) {
 
 /** A cell's text for filters (the Status column's text comes from the page). ``usDates``: as the Sheet of a US store. */
 export function sheetCellValue(o, key, statusText, usDates = false) {
-    if (key === 'date') return orderDay(o, usDates);
     const col = SHEET_COLUMNS.find((c) => c.key === key);
     if (!col) return '';
-    return String((key === 'status' ? statusText(o) : col.get(o)) ?? '');
+    return String((key === 'status' ? statusText(o) : usDates && col.day ? col.day(o, true) : col.get(o)) ?? '');
 }
 
 // Cells that cannot be emptied (the server keeps a number once it has one).
@@ -319,9 +326,9 @@ export default function OrdersSheet({
 }) {
     const actionCols = useMemo(() => actionColumnsFor(actions), [actions?.autoBuy, actions?.marketShip, actions?.canRefund, actions?.canCancel]); // eslint-disable-line react-hooks/exhaustive-deps
     const cols = useMemo(() => [
-        ...SHEET_COLUMNS.map((c) => {
+        ...SHEET_COLUMNS.filter((c) => usDates || !c.usOnly).map((c) => {
             if (c.key === 'status') return { ...c, get: statusText };
-            return c.key === 'date' && usDates ? { ...c, get: usOrderDay } : c;
+            return c.day && usDates ? { ...c, get: (o) => c.day(o, true) } : c;
         }),
         ...actionCols,
     ], [statusText, usDates, actionCols]);

@@ -1,13 +1,15 @@
 """Get tracking for US stores: the buying laptop reads it (Amazon US, eBay US), after the orders that wait to be bought."""
 import hashlib
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
+from unittest.mock import patch
 
 import openpyxl
 from django.utils import timezone
 
 from catalog.models import IngestToken
-from listings.models import OrderPurchaseCheck
-from listings.order_tracking import US_ORDERS_PER_JOB, US_ORDERS_PER_SCHEDULE, due_checks, start_tracking
+from listings.models import MarketplaceOrder, OrderPurchaseCheck, OrderTracking
+from listings.order_tracking import US_ORDERS_PER_JOB, US_ORDERS_PER_SCHEDULE, due_checks, start_tracking, tracking_payload
 from listings.tasks import queue_order_tracking
 from marketplace.models import Marketplace
 from rest_framework.test import APIClient
@@ -18,6 +20,10 @@ from .test_order_tracking import NEXT, TRACKING, TrackingTestBase
 BUYER = {'kinds': 'run,fetch_orders,purchase,lookup_order,read_product,tracking', 'regions': 'us'}
 OLD_BUYER = {'kinds': 'run,fetch_orders,purchase,lookup_order,read_product', 'regions': 'us'}
 A1, E1 = '111-2272946-3274202', '25-12345-67890'
+
+
+def at_time(*when):
+    return patch('django.utils.timezone.now', return_value=datetime(*when, tzinfo=dt_timezone.utc))
 
 
 class UsTrackingTests(TrackingTestBase):
@@ -75,6 +81,49 @@ class UsTrackingTests(TrackingTestBase):
         tracking = order.trackings.get()
         self.assertEqual((tracking.tracking_number, tracking.carrier), ('1Z999AA10123456784', 'UPS'))
         self.assertEqual(self.check(order).tracking_status, 'found')
+
+    def read(self, order, *rows, at='2026-12-31T14:00:00+00:00'):
+        """Get tracking on one order; ``rows``: what the laptop sends back. Returns the tracking part of the page."""
+        self.assertEqual(self.button(self.amh, f'{order.id}/get-tracking/').status_code, 202)
+        job = self.laptop.get(NEXT, BUYER).data
+        self.complete(job, [{'order_ref': order.id, 'vendor_order_number': A1, 'read_at': at, **r} for r in rows])
+        return tracking_payload(MarketplaceOrder.objects.get(id=order.id), self.check(order))
+
+    def test_the_arrival_day_is_saved_with_the_number(self):
+        self.laptop = self.buying_laptop(stores=['AMH'])
+        order = self.of(self.amh, 'R1', A1)
+        with at_time(2026, 12, 31, 14, 5):      # a Thursday
+            page = self.read(order, {'status': 'not_shipped', 'arrival': 'Arriving Monday'})
+            self.assertEqual((page['status'], page['current']), ('not_shipped', []))
+            self.assertEqual({k: page['arrival'][k] for k in ('text', 'first', 'last', 'delivered', 'passed')}, {
+                'text': 'Arriving Monday', 'first': '2027-01-04', 'last': '2027-01-04', 'delivered': False, 'passed': False})
+            ups = {'status': 'found', 'tracking_number': '1Z999AA10123456784', 'carrier': 'UPS'}
+            page = self.read(order, {**ups, 'arrival': 'Arrives by Mon, Jan 4 8:00pm'})
+            self.assertIsNone(page['arrival'])      # it has its number now
+            self.assertEqual(page['current'][0]['arrival']['first'], '2027-01-04')
+            self.assertEqual(self.read(order, ups)['current'][0]['arrival']['first'], '2027-01-04')     # no day on the page
+        with at_time(2027, 1, 5, 15, 0):
+            self.assertTrue(tracking_payload(order, self.check(order))['current'][0]['arrival']['passed'])
+            page = self.read(order, {**ups, 'arrival': 'Delivered yesterday'}, at='2027-01-05T14:59:00+00:00')
+            arrival = page['current'][0]['arrival']
+            self.assertEqual((arrival['first'], arrival['delivered'], arrival['passed']), ('2027-01-04', True, False))
+        self.assertEqual(order.trackings.count(), 1)
+
+    def test_the_arrival_day_goes_to_the_number_the_user_entered_when_it_is_the_same(self):
+        self.laptop = self.buying_laptop(stores=['AMH'])
+        order = self.of(self.amh, 'R1', A1)
+        OrderTracking.objects.create(order=order, tracking_number='1z999aa10123456784', source=OrderTracking.Source.USER)
+        OrderTracking.objects.create(order=order, tracking_number='MINE', source=OrderTracking.Source.USER)
+        with at_time(2026, 12, 31, 14, 5):
+            page = self.read(order, {'status': 'found', 'tracking_number': '1Z999AA10123456784', 'arrival': 'Arriving tomorrow'},
+                             {'status': 'not_shipped', 'arrival': 'Arriving Jan 5 - 8'})
+        self.assertEqual([(t['arrival'] or {}).get('first') for t in page['current']], ['2027-01-01', None])
+        self.assertEqual((page['status'], page['arrival']['first'], page['arrival']['last']), ('partly', '2027-01-05', '2027-01-08'))
+
+    def test_a_laptop_that_sends_no_arrival_day_works_as_before(self):
+        self.laptop = self.buying_laptop(stores=['AMH'])
+        page = self.read(self.of(self.amh, 'R1', A1), {'status': 'found', 'tracking_number': 'N1'}, at='')
+        self.assertEqual((page['current'][0]['tracking_number'], page['current'][0]['arrival'], page['arrival']), ('N1', None, None))
 
     def test_the_first_laptop_reads_the_stores_no_other_laptop_has(self):
         first = self.buying_laptop('US buying laptop')

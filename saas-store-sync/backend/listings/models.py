@@ -374,6 +374,8 @@ class OrderPurchaseCheck(models.Model):
     tracking_run_id = models.UUIDField(null=True, blank=True, help_text='stores.AutoOrderRun that reads the tracking.')
     tracking_checked_at = models.DateTimeField(null=True, blank=True)
     tracking_note = models.TextField(blank=True, default='')
+    # The day the vendor gives while the order, or the rest of it, has no tracking number yet (tracking_arrival.py).
+    tracking_arrival = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = 'listings_orderpurchasecheck'
@@ -444,6 +446,7 @@ class OrderTracking(models.Model):
     tracking_number = models.CharField(max_length=255)
     carrier = models.CharField(max_length=255, blank=True, default='')
     ship_name = models.CharField(max_length=255, blank=True, default='', help_text="Name on the vendor's tracking page.")
+    arrival = models.JSONField(null=True, blank=True, help_text='When it arrives or was delivered, see tracking_arrival.py.')
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.BOT)
     replaces = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     created_by = models.ForeignKey(
