@@ -183,12 +183,13 @@ class ReverbAdapter(BaseStoreAdapter):
     def iter_orders_selling_all(
         self,
         *,
+        endpoint: str = "all",
         updated_start_date: str | None = None,
         updated_end_date: str | None = None,
         max_pages: int = 100,
     ):
         """
-        Yield every order from selling/all across pages.
+        Yield every order from selling/all (or another ``endpoint``) across pages.
 
         Prefers HAL ``_links.next.href`` when present; otherwise increments
         ``page`` until ``current_page >= total_pages`` or a page returns no orders.
@@ -200,7 +201,7 @@ class ReverbAdapter(BaseStoreAdapter):
                 data = self._request("GET", next_url)
             else:
                 data = self.get_orders_selling(
-                    endpoint="all",
+                    endpoint=endpoint,
                     updated_start_date=updated_start_date,
                     updated_end_date=updated_end_date,
                     page=page,

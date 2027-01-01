@@ -21,6 +21,13 @@ def has_us_statuses(store) -> bool:
     return bool(store is not None and store.region == 'USA' and store.auto_buy_vendor)
 
 
+def takes_only_open_orders(store) -> bool:
+    """A US store that buys by itself gets only the orders that wait for shipment, and every one of them whatever its date
+    (the owner's rule, 2027-01-01). Here for the stores that are connected to Reverb or Etsy directly; the orders file of a
+    fetch laptop has only these orders anyway."""
+    return has_us_statuses(store)
+
+
 def us_status(order, check) -> str:
     """One of the four, or ''. Reads ``order.trackings``: prefetch it for a list."""
     from .order_file_import import is_waiting_for_payment

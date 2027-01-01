@@ -692,13 +692,16 @@ class EtsyAdapter(BaseStoreAdapter):
         offset: int = 0,
         min_created: int | None = None,
         was_paid: bool | None = True,
+        was_shipped: bool | None = None,
+        was_canceled: bool | None = None,
     ) -> dict:
         shop_id = self.resolve_shop_id()
         params: dict = {"limit": int(limit), "offset": int(offset)}
         if min_created is not None:
             params["min_created"] = int(min_created)
-        if was_paid is not None:
-            params["was_paid"] = "true" if was_paid else "false"
+        for name, value in (("was_paid", was_paid), ("was_shipped", was_shipped), ("was_canceled", was_canceled)):
+            if value is not None:
+                params[name] = "true" if value else "false"
         data = self._request(
             "GET",
             f"/application/shops/{quote(str(shop_id))}/receipts",

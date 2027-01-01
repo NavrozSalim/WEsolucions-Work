@@ -6,6 +6,9 @@ at once, can be linked back from the store wizard's Auto Purchasing step for som
 Of the orders that were bought, or may be paid, only the numbers stay (``RemovedBoughtOrder``). Such an order can still be
 open on the marketplace, and a Fetch brings it back as a new one. It then carries a warning: Process all and the schedule
 leave it out, and only its own Process button buys it again.
+
+``--not-open`` takes out only the orders that do not wait for shipment and that nobody worked on here
+(``not_open_orders``): a store that is connected to Reverb directly got its shipped and refunded orders of 90 days too.
 """
 from __future__ import annotations
 
@@ -86,6 +89,46 @@ def remove_orders(stores) -> dict:
             MarketplaceOrder.objects.filter(store=store).update(store=None)
             done[store.id] = (n, len(keys))
     return done
+
+
+def not_open_orders(store) -> dict:
+    """{order id: its status in words} of the orders that do not wait for shipment: shipped, cancelled, refunded, not paid.
+
+    Only Reverb and Etsy, whose Fetch does not bring them back. An order that was bought, sent to buy, tracked or shipped with
+    this app stays, and so does an old order that was uploaded for the record."""
+    from stores.credentials import marketplace_kind
+
+    from .models import PURCHASE_LOCKED, MarketplaceOrder, OrderShipment, OrderStatus, OrderTracking
+    from .order_file_import import is_waiting_for_payment
+
+    if marketplace_kind(store.marketplace) not in ('reverb', 'etsy'):
+        return {}
+    words = {OrderStatus.SENT: 'shipped', OrderStatus.SHIPPING_COMPLETE: 'shipped', OrderStatus.CANCELLED: 'cancelled',
+             OrderStatus.REFUNDED: 'refunded', OrderStatus.NEW: 'not paid'}
+    orders = (MarketplaceOrder.objects.filter(store=store, is_history=False, status__in=list(words), vendor_pos__isnull=True)
+              .exclude(Exists(OrderShipment.objects.filter(order=OuterRef('pk'))))
+              .select_related('purchase_check').annotate(tracked=Exists(OrderTracking.objects.filter(order=OuterRef('pk')))))
+    return {
+        o.id: words[o.status] for o in orders.iterator(chunk_size=500)
+        if not was_bought(o) and not is_waiting_for_payment(o)
+        and getattr(getattr(o, 'purchase_check', None), 'purchase_status', '') not in PURCHASE_LOCKED
+    }
+
+
+def remove_not_open(found: dict) -> int:
+    """Remove these orders (``{store: not_open_orders(store)}``), all of them or none. They can be linked back for some days."""
+    from .models import MarketplaceOrder, OrderPurchaseCheck
+    from .order_retention import detach_store_orders
+
+    n = 0
+    with transaction.atomic():
+        for store, ids in found.items():
+            ids = list(ids)
+            MarketplaceOrder.objects.filter(store=store, id__in=ids).update(user_id=store.user_id)
+            n += detach_store_orders(store, f'{store.name[:180]} (not open, removed {timezone.now():%d/%m/%Y})', ids)
+            OrderPurchaseCheck.objects.filter(order_id__in=ids).update(store=None)
+            MarketplaceOrder.objects.filter(store=store, id__in=ids).update(store=None)
+    return n
 
 
 BOUGHT_BEFORE = 'Bought before the orders were removed.'

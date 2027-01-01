@@ -13,6 +13,7 @@ from store_adapters.etsy_adapter import EtsyAPIError
 from ..errors import MarketplaceError
 from ..models import Environment, MarketplaceOrder, OrderStatus
 from ..order_upsert import persist_marketplace_order
+from ..us_order_status import takes_only_open_orders
 
 logger = logging.getLogger("listings.etsy")
 
@@ -143,13 +144,16 @@ def normalize_line_items(raw: dict) -> list:
     return out
 
 
+def _receipt_key(raw: dict) -> str:
+    return str(raw.get("receipt_id") or raw.get("receiptId") or "").strip()
+
+
 def upsert_order(user, store, raw: dict) -> MarketplaceOrder | None:
     if not isinstance(raw, dict):
         return None
-    receipt_id = raw.get("receipt_id") or raw.get("receiptId")
-    if receipt_id is None:
+    external_key = _receipt_key(raw)
+    if not external_key:
         return None
-    external_key = str(receipt_id).strip()
     environment = Environment.PRODUCTION
     status = map_order_status(raw)
     shipping_status = map_shipping_status(raw)
@@ -186,8 +190,18 @@ def upsert_order(user, store, raw: dict) -> MarketplaceOrder | None:
 
 
 def fetch(user, store) -> dict:
-    """Pull shop receipts and upsert MarketplaceOrder rows."""
+    """Pull shop receipts and upsert MarketplaceOrder rows.
+
+    A US store that buys by itself: every paid order that is not shipped or canceled, whatever its date. Other orders are
+    not added; the recent ones only bring the orders that are here up to date.
+    """
     adapter = get_adapter(store)
+    open_only = takes_only_open_orders(store)
+    here = set(
+        MarketplaceOrder.objects.filter(store=store, environment=Environment.PRODUCTION)
+        .values_list("external_order_key", flat=True)
+    ) if open_only else set()
+    waiting: set[str] = set()
     last = getattr(store, "etsy_last_order_sync_at", None)
     if last:
         min_created = int((last - SYNC_OVERLAP).timestamp())
@@ -198,6 +212,16 @@ def fetch(user, store) -> dict:
     offset = 0
     newest_ts = last
     try:
+        while open_only:
+            data = adapter.get_shop_receipts(limit=100, offset=offset, was_paid=True, was_shipped=False, was_canceled=False)
+            results = data.get("results") if isinstance(data, dict) else None
+            for raw in results or []:
+                if isinstance(raw, dict) and map_order_status(raw) == OrderStatus.PAID and upsert_order(user, store, raw):
+                    waiting.add(_receipt_key(raw))
+            offset += 100
+            if len(results or []) < 100 or offset > 2000:
+                offset = 0
+                break
         while True:
             data = adapter.get_shop_receipts(limit=100, offset=offset, min_created=min_created, was_paid=True)
             results = data.get("results") if isinstance(data, dict) else None
@@ -206,8 +230,9 @@ def fetch(user, store) -> dict:
             for raw in results:
                 if not isinstance(raw, dict):
                     continue
-                upsert_order(user, store, raw)
-                saved += 1
+                if not open_only or _receipt_key(raw) in here - waiting:
+                    upsert_order(user, store, raw)
+                    saved += 1
                 created = raw.get("created_timestamp") or raw.get("create_timestamp")
                 try:
                     created_i = int(created) if created is not None else None
@@ -233,6 +258,13 @@ def fetch(user, store) -> dict:
         except Exception:  # noqa: BLE001
             logger.warning("Could not persist etsy_last_order_sync_at for store=%s", store.id)
 
+    if open_only:
+        new = len(waiting - here)
+        return {
+            "ok": True,
+            "message": f"Etsy: {len(waiting)} order(s) awaiting shipment. {new} new, {len(waiting) - new} already here.",
+            "fetched": len(waiting) + saved,
+        }
     return {
         "ok": True,
         "message": f"Retrieved {saved} order(s) from Etsy.",

@@ -25,12 +25,14 @@ def retention_days() -> int:
         return 7
 
 
-def detach_store_orders(store, name: str = '') -> int:
+def detach_store_orders(store, name: str = '', ids=None) -> int:
     """Call before deleting ``store``: mark its orders so they survive the delete. ``name``: what to call them in the list
-    of orders that can be linked back (the store's name)."""
+    of orders that can be linked back (the store's name). ``ids``: only these orders."""
     from .models import MarketplaceOrder
 
     qs = MarketplaceOrder.objects.filter(store=store)
+    if ids is not None:
+        qs = qs.filter(id__in=ids)
     if store.user_id:
         qs.filter(user__isnull=True).update(user_id=store.user_id)
     n = qs.update(

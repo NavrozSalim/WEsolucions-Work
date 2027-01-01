@@ -141,6 +141,13 @@ Other folders next to them, so nobody is confused:
   New York day of Etsy's own order time when the page has it, else the day that the page shows. Asked
   about setting the laptops to US time, the owner chose the date of the file, so the bot leaves the clock alone. After a
   change to the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy laptop.
+- US stores that are connected to Reverb or Etsy directly (`full_store`, as MMS; no fetch laptop) get their orders from the
+  marketplace's API: by Fetch on the page (Main) and every hour by the **US orders server** (`celery_worker_orders_us`, queue
+  `orders-us`). Since 2027-01-01 a US store that buys by itself takes only the orders that wait for shipment, all of them
+  whatever their date; shipped, refunded and unpaid ones are not added, they only update orders that are here
+  (`takes_only_open_orders` in `listings/us_order_status.py`, `fetch` in `listings/reverb/orders.py` and `etsy/orders.py`). A
+  change there needs Main **and** the US orders server. `manage.py remove_us_orders --not-open` takes out the ones that came
+  in before. AU stores still get every order.
 - Remove all orders of the US stores (a fresh start): `manage.py remove_us_orders` shows the numbers per store and asks for
   the word REMOVE (`listings/remove_orders.py`). The orders leave every page, can be linked back for 7 days from the store
   wizard's Auto Purchasing step, and are then deleted for good. Only the numbers of the bought ones stay

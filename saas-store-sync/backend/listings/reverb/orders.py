@@ -17,6 +17,7 @@ from store_adapters.reverb_adapter import ReverbAPIError
 from ..errors import MarketplaceError
 from ..models import Environment, MarketplaceOrder, OrderShipment, OrderStatus
 from ..order_upsert import persist_marketplace_order
+from ..us_order_status import takes_only_open_orders
 
 logger = logging.getLogger("listings.reverb")
 
@@ -274,6 +275,9 @@ def fetch(user, store) -> dict:
     """
     Pull Reverb selling orders (incremental by updated_at) and upsert locally.
 
+    A US store that buys by itself: every order that waits for shipment, whatever its date. Other orders are not added;
+    the changed ones only bring the orders that are here up to date (shipped, refunded, cancelled).
+
     Advances ``store.reverb_last_order_sync_at`` only after a full successful pull.
     """
     if not (getattr(store, "api_token", None) or "").strip():
@@ -296,11 +300,23 @@ def fetch(user, store) -> dict:
     end_iso = end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     saved = 0
+    open_only = takes_only_open_orders(store)
+    here = set(
+        MarketplaceOrder.objects.filter(store=store, environment=Environment.PRODUCTION)
+        .values_list("external_order_key", flat=True)
+    ) if open_only else set()
+    waiting: set[str] = set()
     try:
+        if open_only:
+            for raw in adapter.iter_orders_selling_all(endpoint="awaiting_shipment"):
+                if map_reverb_status(raw.get("status")) == OrderStatus.PAID and upsert_order(user, store, raw):
+                    waiting.add(str(raw["order_number"]).strip())
         for raw in adapter.iter_orders_selling_all(
             updated_start_date=start_iso,
             updated_end_date=end_iso,
         ):
+            if open_only and str(raw.get("order_number") or "").strip() not in here - waiting:
+                continue
             if upsert_order(user, store, raw):
                 saved += 1
     except ReverbAPIError as exc:
@@ -333,6 +349,13 @@ def fetch(user, store) -> dict:
     store.reverb_last_order_sync_at = end
     store.save(update_fields=["reverb_last_order_sync_at", "updated_at"])
 
+    if open_only:
+        new = len(waiting - here)
+        return {
+            "ok": True,
+            "message": f"Reverb: {len(waiting)} order(s) awaiting shipment. {new} new, {len(waiting) - new} already here.",
+            "fetched": len(waiting) + saved,
+        }
     return {
         "ok": True,
         "message": f"Retrieved {saved} order(s) from Reverb.",
