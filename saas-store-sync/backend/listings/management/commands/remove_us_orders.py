@@ -23,7 +23,7 @@ class Command(BaseCommand):
             self.stdout.write(
                 f'All {total} orders of these {len(stores)} stores are removed, with their checks, vendor order numbers and '
                 f'tracking numbers. They can be linked back for {retention_days()} days, then they are deleted for good.\n'
-                'The app keeps only the numbers of the bought ones, so that they are not bought again.')
+                'The app keeps only the numbers of the bought ones, to warn you when one comes in again.')
             try:
                 answer = input('Type REMOVE and press Enter to remove them, or only Enter to keep them: ')
             except EOFError:

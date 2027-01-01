@@ -4,7 +4,8 @@ The orders are detached from their store, like those of a deleted store (``order
 at once, can be linked back from the store wizard's Auto Purchasing step for some days, and are then deleted for good.
 
 Of the orders that were bought, or may be paid, only the numbers stay (``RemovedBoughtOrder``). Such an order can still be
-open on the marketplace, and a Fetch would bring it back as a new one that the bot buys a second time.
+open on the marketplace, and a Fetch brings it back as a new one. It then carries a warning: Process all and the schedule
+leave it out, and only its own Process button buys it again.
 """
 from __future__ import annotations
 
@@ -85,6 +86,27 @@ def remove_orders(stores) -> dict:
             MarketplaceOrder.objects.filter(store=store).update(store=None)
             done[store.id] = (n, len(keys))
     return done
+
+
+BOUGHT_BEFORE = 'Bought before the orders were removed.'
+
+
+def is_bought_before(check) -> bool:
+    from .models import PurchaseStatus
+
+    return check.purchase_status == PurchaseStatus.FAILED and (check.purchase_error or '').startswith(BOUGHT_BEFORE)
+
+
+def warn_bought_before(order) -> None:
+    """Put the warning on an order that came in again. ``may_be_paid`` knows it by its words."""
+    from .models import PURCHASE_LOCKED, OrderPurchaseCheck, PurchaseCheckStatus, PurchaseStatus
+
+    check, _ = OrderPurchaseCheck.objects.get_or_create(
+        order=order, defaults={'store': order.store, 'status': PurchaseCheckStatus.BLOCKED})
+    if check.purchase_status not in PURCHASE_LOCKED:
+        check.purchase_status = PurchaseStatus.FAILED
+        check.purchase_error = f'{BOUGHT_BEFORE} Check the vendor account before you click Process: it would be bought twice.'
+        check.save(update_fields=['purchase_status', 'purchase_error', 'updated_at'])
 
 
 def removed_bought_keys(store):

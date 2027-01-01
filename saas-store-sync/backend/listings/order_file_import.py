@@ -732,16 +732,13 @@ def store_today(store, now=None) -> date:
 def etsy_fetch_wanted(store) -> dict:
     """What the laptop has to know for an Etsy Fetch: the first day, and the newest orders that are here already."""
     from .models import Environment, MarketplaceOrder
-    from .remove_orders import removed_bought_keys
 
     known = (
         MarketplaceOrder.objects.filter(store=store, environment=Environment.PRODUCTION)
         .exclude(id__in=waiting_for_payment(store).values('id'))
         .order_by('-created_at').values_list('external_order_key', flat=True)[:ETSY_KNOWN_ORDERS]
     )
-    known = list(known)
-    known += removed_bought_keys(store)[:ETSY_KNOWN_ORDERS - len(known)]
-    return {'since': ETSY_FETCH_SINCE, 'known': known}
+    return {'since': ETSY_FETCH_SINCE, 'known': list(known)}
 
 
 def _named(keys: list) -> str:
@@ -843,7 +840,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     from django.db import transaction
 
     from .models import Environment, MarketplaceOrder, OrderStatus
-    from .remove_orders import removed_bought_keys
+    from .remove_orders import removed_bought_keys, warn_bought_before
 
     if history and today_only:
         raise OrderFileError("Choose either order history or today's orders, not both.")
@@ -857,12 +854,11 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     parsed = parse_order_file(filename, data, all_statuses=history, recent=recent)
     check_file_fits_store(parsed.file_format, store)
 
-    bought_before: list[str] = []   # bought before the store's orders were removed: they never come in again
+    # Bought before the store's orders were removed. An open one comes in as a new order with a warning (the owner's
+    # fresh start, 2027-01-01); only its own Process button buys it.
+    bought_before: list[str] = []
     removed = set() if history else set(removed_bought_keys(store))
-    if removed:
-        bought_before = [o.order_id for o in parsed.orders if o.order_id in removed]
-        parsed.orders = [o for o in parsed.orders if o.order_id not in removed]
-        parsed.closed = [o for o in parsed.closed if o.order_id not in removed]
+    parsed.closed = [o for o in parsed.closed if o.order_id not in removed]
     in_file = len(parsed.orders)
     orders = parsed.orders
     today = None
@@ -905,6 +901,9 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
                     **fields,
                 )
                 created += 1
+                if order.order_id in removed:
+                    warn_bought_before(row)
+                    bought_before.append(order.order_id)
             else:
                 # Re-import refreshes order details but never moves the order's status, except for an order that
                 # waited for the customer's payment.
@@ -957,8 +956,6 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         msg = f'{label} orders file: {in_file} open order(s). {created} new, {already} already here.'
         if updated:
             msg += f' {updated} order(s) that waited for payment are paid now.'
-        if removed:     # the laptop does not open them, so they are not in the file
-            msg += f' Orders bought before the orders were removed are not fetched ({len(removed)} numbers kept).'
     else:
         msg = (
             f'{label} orders file: {len(parsed.orders)} order(s), {parsed.line_count} line(s). '
@@ -968,7 +965,8 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     if no_date and not today_only:
         msg += f' Without an order date in the file: {_named(no_date)}.'
     if bought_before:
-        msg += f' Bought before the orders were removed, so left out: {_named(bought_before)}.'
+        msg += (f' Bought before the orders were removed: {_named(bought_before)}. They are not bought by themselves: '
+                'check the vendor account before you click Process on one.')
     if closed_added:
         words = {OrderStatus.SHIPPING_COMPLETE: 'shipped', OrderStatus.CANCELLED: 'cancelled',
                  OrderStatus.REFUNDED: 'refunded', OrderStatus.NEW: 'not paid yet'}

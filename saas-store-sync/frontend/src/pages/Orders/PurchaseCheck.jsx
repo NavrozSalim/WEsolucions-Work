@@ -107,7 +107,7 @@ export function PurchaseCheckBadge({ check, newerDay = false }) {
     if (check.purchase_status === 'failed') {
         return (
             <span title={check.purchase_error} className="mt-1 inline-block rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700 dark:bg-rose-900/30 dark:text-rose-300">
-                Purchase failed
+                {check.bought_before ? 'Bought before' : 'Purchase failed'}
             </span>
         );
     }
@@ -171,10 +171,11 @@ export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey',
             late = !!check.delivery.late;
         }
     } else if (check.purchase_status === 'failed') {
-        pill = 'Purchase failed';
+        pill = check.bought_before ? 'Bought before' : 'Purchase failed';
         tone = 'red';
         title = check.purchase_error || undefined;
-        if (check.may_be_paid) detail.push('may be paid, check the vendor');
+        if (check.bought_before) detail.push('check the vendor');
+        else if (check.may_be_paid) detail.push('may be paid, check the vendor');
         else if (check.status === 'buyable') detail.push('can retry');
     } else if (check.status === 'checking') {
         pill = <><Loader2 className="h-3 w-3 animate-spin" />Checking</>;
@@ -390,7 +391,7 @@ function PurchaseStatusNote({ check, onStop, stopping, onSaveVendorNumber, savin
     }
     return (
         <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-800 dark:bg-rose-900/20 dark:text-rose-300">
-            <p><span className="font-semibold">Purchase failed.</span> {check.purchase_error}</p>
+            <p>{!check.bought_before && <span className="font-semibold">Purchase failed. </span>}{check.purchase_error}</p>
             <RecheckOrderIdButton check={check} onRecheckOrderId={onRecheckOrderId} busy={recheckingOrderId} />
         </div>
     );

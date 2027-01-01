@@ -144,8 +144,9 @@ Other folders next to them, so nobody is confused:
 - Remove all orders of the US stores (a fresh start): `manage.py remove_us_orders` shows the numbers per store and asks for
   the word REMOVE (`listings/remove_orders.py`). The orders leave every page, can be linked back for 7 days from the store
   wizard's Auto Purchasing step, and are then deleted for good. Only the numbers of the bought ones stay
-  (`RemovedBoughtOrder`): uploads and Fetch leave them out and they are never bought again. Item IDs, alternatives and
-  couriers stay. AU stores are never touched.
+  (`RemovedBoughtOrder`). One that is still open on the marketplace comes in again as a new order (the owner's wish, 2027-01-01)
+  with the warning "Bought before, check the vendor": Process all and the schedule leave it out, only its own Process button
+  buys it. Item IDs, alternatives and couriers stay. AU stores are never touched.
 - US buying laptops: one or more, each buys only for its own stores with their purchase accounts, card digits and one
   SoftEther IP. Set up with Orders, Buying laptops, Add laptop (`stores/buying_laptop.py`, Order bot README "One-click
   buying laptop"). The stores are `IngestToken.stores`; the first laptop has an empty list and buys for every US store no

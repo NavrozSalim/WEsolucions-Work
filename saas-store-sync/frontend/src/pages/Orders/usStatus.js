@@ -34,6 +34,7 @@ export function usStatus(o) {
     }
     if (pc.purchase_status === 'queued') return at('ready', 'Waiting to buy', undefined, true);
     if (pc.purchase_status === 'purchasing') return at('ready', 'Buying now', undefined, true);
+    if (pc.bought_before) return at('attention', 'Bought before, check the vendor', pc.purchase_error);
     if (pc.purchase_status === 'failed') {
         const more = pc.may_be_paid ? ' · may be paid, check the vendor' : pc.status === 'buyable' ? ' · can retry' : '';
         return at('attention', `Purchase failed${more}`, pc.purchase_error || undefined);

@@ -419,7 +419,8 @@ class OrderItemLink(models.Model):
 class RemovedBoughtOrder(models.Model):
     """The number of an order that was bought, or may be paid, before it was removed from the app (``remove_orders``).
 
-    The marketplace can still show it as open: uploads and Fetch leave it out, and it is never bought a second time.
+    The marketplace can still show it as open: it then comes in as a new order with a warning, and only its own Process
+    button buys it again. That click deletes the number.
     """
     store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='removed_bought_orders')
     order_key = models.CharField(max_length=255)

@@ -2815,7 +2815,7 @@ export default function Orders() {
                         + `Order ${processOrderRow.invoice_number}: buy ${items} from ${autoBuyVendorsLabel([(c.lines || []).find((l) => l.auto_buy_vendor)?.auto_buy_vendor || selectedStoreData?.auto_buy_vendor])} `
                         + `on the worker laptop and ship to ${customerName(processOrderRow)}. Cost ${cur(c.cost_cents)}, `
                         + `shipping ${cur(c.shipping_cents ?? 0)}, earning ${cur(c.earning_cents)}. The laptop stops if the vendor price went up.`
-                        + (c.purchase_error ? ` Last attempt: ${c.purchase_error}` : '');
+                        + (c.bought_before ? ` ${c.purchase_error}` : c.purchase_error ? ` Last attempt: ${c.purchase_error}` : '');
                 })() : ''}
             />
 

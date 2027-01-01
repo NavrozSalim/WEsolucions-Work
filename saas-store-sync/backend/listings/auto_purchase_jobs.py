@@ -342,10 +342,10 @@ def start_purchase(order, user, *, force=False):
     from .auto_purchase_check import force_reasons
     from .models import OrderPurchaseCheck, OrderStatus, PurchaseCheckStatus, PurchaseStatus, PURCHASE_LOCKED
     from .order_file_import import is_waiting_for_payment
+    from .remove_orders import is_bought_before, warn_bought_before
 
     store = order.store
-    if store.removed_bought_orders.filter(order_key=order.external_order_key).exists():
-        raise AutoPurchaseError("This order was bought before the store's orders were removed; it is not bought again.", 409)
+    bought_before = store.removed_bought_orders.filter(order_key=order.external_order_key)
     if order.is_history:
         raise AutoPurchaseError('This is an old order uploaded for the record; it is not bought.', 409)
     if order.status in (OrderStatus.CANCELLED, OrderStatus.REFUNDED):
@@ -355,6 +355,12 @@ def start_purchase(order, user, *, force=False):
     if not store.is_auto_purchase:
         raise AutoPurchaseError("Choose an Auto buying vendor on the store's Auto Purchasing step first.")
     marketplace = purchase_marketplace_or_error(store)
+    if bought_before.exists():      # it came in without the warning: the first click only shows it
+        check = OrderPurchaseCheck.objects.filter(order=order).first()
+        if check is not None and check.purchase_status not in PURCHASE_LOCKED and not is_bought_before(check):
+            warn_bought_before(order)
+            raise AutoPurchaseError('This order was bought before the orders were removed. Check the vendor account; '
+                                    'click Process again only if it has to be bought once more.', 409)
     with transaction.atomic():
         check = OrderPurchaseCheck.objects.select_for_update().filter(order=order).first()
         if check is not None and check.purchase_status in PURCHASE_LOCKED:
@@ -411,6 +417,7 @@ def start_purchase(order, user, *, force=False):
             'purchase_error', 'vendor_order_number', 'purchased_at', 'forced_at', 'forced_loss_cents',
             'lines_json', 'updated_at',
         ])
+        bought_before.delete()      # the user decided to buy it: from now on a normal order
     logger.info('Auto purchase queued: order %s run %s account %s', order.id, run.id, account.name)
     return run
 

@@ -1035,6 +1035,7 @@ def forced_late(check) -> bool:
 def check_payload(check) -> dict | None:
     """What the Orders page shows for an order's check."""
     from .auto_purchase_jobs import may_be_paid
+    from .remove_orders import is_bought_before
 
     if check is None:
         return None
@@ -1059,6 +1060,7 @@ def check_payload(check) -> dict | None:
         'vendor_order_number': check.vendor_order_number or '',
         'purchase_error': check.purchase_error or '',
         'may_be_paid': may_be_paid(check),  # Process all leaves it out
+        'bought_before': is_bought_before(check),
         'purchase_requested_at': check.purchase_requested_at.isoformat() if check.purchase_requested_at else None,
         'purchased_at': check.purchased_at.isoformat() if check.purchased_at else None,
         'purchased_manually': bool(check.purchased_manually),

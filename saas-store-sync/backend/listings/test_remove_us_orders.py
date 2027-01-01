@@ -1,4 +1,4 @@
-"""manage.py remove_us_orders: a fresh start for the US stores, without buying an order a second time."""
+"""manage.py remove_us_orders: a fresh start for the US stores; a bought order that comes in again has a warning."""
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -9,15 +9,18 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from listings.auto_purchase_jobs import PAID_WARNING, AutoPurchaseError, start_purchase
+from listings.auto_purchase_check import check_payload, mark_checking
+from listings.auto_purchase_jobs import PAID_WARNING, mark_purchased, process_all, start_purchase
 from listings.models import (
     Environment, MarketplaceOrder, OrderItemLink, OrderPurchaseCheck, OrderStatus, OrderTracking, RemovedBoughtOrder,
 )
 from listings.order_file_import import etsy_fetch_wanted, import_order_file, store_today
 from listings.order_retention import purge_expired_detached_orders
+from listings.remove_orders import is_bought_before, warn_bought_before
 from listings.test_us_order_files import ETSY_HEADER, REVERB_HEADER, csv_bytes, etsy_row, reverb_row
+from listings.us_order_status import us_status
 from marketplace.models import Marketplace
-from stores.models import AutoOrderRun, Store
+from stores.models import AutoOrderRun, PurchaseAccount, Store
 from users.models import User
 
 
@@ -105,32 +108,73 @@ class RemoveUsOrdersTests(TestCase):
         au.refresh_from_db()
         self.assertEqual((job.status, au.status, self.kept(self.reverb)), ('cancelled', 'running', []))
 
-    def test_a_fetch_takes_the_open_orders_again_but_not_the_bought_ones(self):
+    def ready(self, *keys):
+        """The check of these orders ended well: in stock, in profit."""
+        PurchaseAccount.objects.get_or_create(user=self.user, name='us', vendor='amazon', region='USA')
+        line = {'sku': 'A', 'quantity': 1, 'priceCents': 5000, 'vendor_url': 'https://www.amazon.com/dp/B0TEST0001',
+                'vendor_id': 'B0TEST0001', 'vendor_price_cents': 2000}
+        OrderPurchaseCheck.objects.filter(order__external_order_key__in=keys).update(
+            status='buyable', lines_json=[line], checked_at=timezone.now(), earning_cents=1000, cost_cents=2000)
+
+    def test_a_fetch_takes_every_open_order_again_also_the_bought_ones(self):
         today = store_today(self.etsy)
         self.order(self.reverb, '90000001', purchase_status='purchased')
         self.order(self.reverb, '90000002')
         self.order(self.etsy, '5000000001', purchase_status='purchased')
         self.run_command('REMOVE')
-        reverb = csv_bytes(REVERB_HEADER, *(reverb_row(order_id=f'9000000{i}', day=today.isoformat()) for i in (1, 2, 3)))
-        res = import_order_file(self.reverb, self.user, 'orders.csv', reverb, fetched=True)
-        self.assertEqual((res['created'], res['in_file']), (2, 2))
-        self.assertIn('Bought before the orders were removed, so left out: 1 (90000001).', res['message'])
-        self.assertEqual(etsy_fetch_wanted(self.etsy)['known'], ['5000000001'])  # the laptop does not open it
+        self.assertEqual(etsy_fetch_wanted(self.etsy)['known'], [])     # the laptop opens it too
         day = today.strftime('%d/%m/%Y')
-        res = import_order_file(self.etsy, self.user, 'etsy.csv', fetched=True, data=csv_bytes(
-            ETSY_HEADER, etsy_row(day=day), etsy_row(order_id='5000000002', day=day)))
-        self.assertEqual((res['created'], list(self.etsy.marketplace_orders.values_list('external_order_key', flat=True))),
-                         (1, ['5000000002']))
-        self.assertIn('Orders bought before the orders were removed are not fetched (1 numbers kept).', res['message'])
+        files = (
+            (self.reverb, '90000001', ['90000001', '90000002', '90000003'], csv_bytes(
+                REVERB_HEADER, *(reverb_row(order_id=f'9000000{i}', day=today.isoformat()) for i in (1, 2, 3)))),
+            (self.etsy, '5000000001', ['5000000001', '5000000002'], csv_bytes(
+                ETSY_HEADER, etsy_row(order_id='5000000001', day=day), etsy_row(order_id='5000000002', day=day))),
+        )
+        for store, bought, keys, data in files:
+            with self.subTest(store.name):
+                res = import_order_file(store, self.user, 'orders.csv', data, fetched=True)
+                self.assertEqual((res['created'], res['in_file'], len(res['order_ids'])), (len(keys), len(keys), len(keys)))
+                self.assertIn(f'Bought before the orders were removed: 1 ({bought}). They are not bought by themselves', res['message'])
+                self.assertEqual(sorted(store.marketplace_orders.values_list('external_order_key', 'status')),
+                                 [(k, 'paid') for k in keys])
+                mark_checking(store, res['order_ids'])      # it is checked as every new order
+                checks = {c.order.external_order_key: c for c in OrderPurchaseCheck.objects.filter(store=store)}
+                self.assertEqual({k: (c.status, is_bought_before(c)) for k, c in checks.items()},
+                                 {k: ('checking', k == bought) for k in keys})
+                shown = check_payload(checks[bought])
+                self.assertEqual((shown['bought_before'], shown['may_be_paid'], shown['vendor_order_number']), (True, True, ''))
+                self.assertEqual(us_status(checks[bought].order, checks[bought]), 'attention')
+                self.ready(*keys)
+                res = process_all(store, self.user)     # also Process selected and the schedule
+                self.assertEqual((res['queued'], res['not_sent']), (len(keys) - 1, []))
+                self.assertIn(f'1 order(s) left out because they may be paid already: check the vendor account, '
+                              f'then click Process on the order: {bought}.', res['message'])
+                again = import_order_file(store, self.user, 'orders.csv', data, fetched=True)
+                self.assertEqual((again['created'], store.marketplace_orders.count()), (0, len(keys)))
 
-    def test_it_is_never_bought_again_however_it_comes_in(self):
+    def test_only_its_own_process_button_buys_it_again(self):
         self.order(self.reverb, '1', purchase_status='purchased')
         self.run_command('REMOVE')
-        again = self.order(self.reverb, '1', status='paid', purchase_status='')
-        OrderPurchaseCheck.objects.filter(order=again).update(status='buyable')
-        for force in (False, True):
-            with self.assertRaisesMessage(AutoPurchaseError, 'it is not bought again'):
-                start_purchase(again, self.user, force=force)
+        again = self.order(self.reverb, '1', status='paid', purchase_status='')     # came in without the warning
+        self.ready('1')
+        self.assertIn('bought before the orders were removed', process_all(self.reverb, self.user)['not_sent'][0])
+        again = MarketplaceOrder.objects.get(pk=again.pk)
+        self.assertTrue(is_bought_before(again.purchase_check))
+        self.assertEqual(process_all(self.reverb, self.user)['queued'], 0)
+        run = start_purchase(again, self.user)
+        again.purchase_check.refresh_from_db()
+        self.assertEqual((again.purchase_check.purchase_status, again.purchase_check.purchase_run_id, self.kept(self.reverb)),
+                         ('queued', run.id, []))    # from now on a normal order
+
+    def test_it_can_be_marked_as_purchased(self):
+        self.order(self.reverb, '1', purchase_status='purchased')
+        self.run_command('REMOVE')
+        again = self.order(self.reverb, '1')
+        warn_bought_before(again)
+        check = mark_purchased(again, self.user, '111-222')
+        self.assertEqual((check.purchase_status, check.vendor_order_number, is_bought_before(check)), ('purchased', '111-222', False))
+        warn_bought_before(again)       # a bought order keeps what it is
+        self.assertEqual(OrderPurchaseCheck.objects.get(order=again).purchase_status, 'purchased')
 
     def test_removed_orders_can_be_linked_back_for_some_days(self):
         self.order(self.reverb, '1', purchase_status='purchased', vendor_order_number='1-2')

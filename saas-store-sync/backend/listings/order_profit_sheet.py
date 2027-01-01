@@ -296,6 +296,7 @@ def _buying(order, check, bought: dict, is_open: bool, newer_day: bool = False) 
     from .auto_purchase_check import DELIVERY_PREFERRED_DAYS
     from .auto_purchase_jobs import may_be_paid
     from .order_file_import import store_today
+    from .remove_orders import is_bought_before
 
     if check is None:
         return []
@@ -314,6 +315,8 @@ def _buying(order, check, bought: dict, is_open: bool, newer_day: bool = False) 
         return out + note
     if state in (PurchaseStatus.QUEUED, PurchaseStatus.PURCHASING):
         return ['Waiting to buy' if state == PurchaseStatus.QUEUED else 'Buying now']
+    if is_bought_before(check):
+        return [_short(check.purchase_error)]
     if state == PurchaseStatus.FAILED and (is_open or may_be_paid(check)):
         return ['Purchase failed' + (f': {_short(check.purchase_error)}' if check.purchase_error else '')]
     if not is_open:
