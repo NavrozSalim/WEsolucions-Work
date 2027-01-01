@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from catalog.models import ProductMapping
-from listings.auto_purchase_check import apply_laptop_readings, check_order
+from listings.auto_purchase_check import apply_laptop_readings, can_force, check_order
 from listings.auto_purchase_jobs import AutoPurchaseError
 from listings.models import Environment, MarketplaceOrder, OrderItemLink, OrderPurchaseCheck, OrderStatus
 from listings.order_item_links import parse_item
@@ -209,6 +209,44 @@ class ItemLinkTests(TestCase):
                 self.assertEqual((line['vendor_id'], line['auto_buy_vendor'], line['item_no'], 'options' in line),
                                  (EBAY_ID, 'ebay', 1, False))
                 self.assertEqual([(t['vendor_id'], t['why']) for t in line['tried']], [(ASIN, why)])
+
+    def changed(self, asin='B0TEST0002'):
+        return {**live('5.00', 9), 'page_asin': asin}
+
+    def test_another_product_on_the_amazon_page_is_not_ready_to_buy(self):
+        product = Product.objects.create(vendor=self.amazon, vendor_sku=ASIN, owner=self.user,
+                                         vendor_url=f'https://www.amazon.com/dp/{ASIN}')
+        ProductMapping.objects.create(store=self.store, product=product, marketplace_child_sku='ARSL-1-U')
+        check, line, opened = self.checked(self.order(), **{ASIN: self.changed()})
+        self.assertEqual((check.status, line['result'], opened), ('blocked', 'other_product', 2))     # it looks once more
+        self.assertEqual(check.reasons, [
+            f'Product changed: ARSL-1-U (the link has ASIN {ASIN}, Amazon opens B0TEST0002 now; if it is the right product, '
+            'correct the vendor link, then Recheck)'])
+        # the other product's price and stock are not used, and Force process cannot buy it
+        self.assertEqual((line['vendor_price_cents'], line['vendor_stock'], check.earning_cents, can_force(check)),
+                         (None, None, None, False))
+        with mock.patch(LAPTOP) as laptop, pages(**{f'_{ASIN}': self.changed()}):
+            self.assertEqual(check_order(order=check.order, retry_round=0).status, 'blocked')
+        laptop.assert_not_called()      # the page was read: nothing for the laptop to do
+        for asin in (ASIN, ASIN.lower(), None, ''):   # the right product, or the page does not say
+            self.assertEqual(self.checked(check.order, **{ASIN: self.changed(asin)})[0].status, 'buyable')
+
+    def test_an_alternative_is_used_when_amazon_opens_another_product(self):
+        order = self.order()
+        self.save_all(order, ASIN, [EBAY_ID])
+        check, line, _ = self.checked(order, **{ASIN: self.changed(), EBAY_ID: {**live('12.00', 4), 'page_asin': 'B0TEST0002'}})
+        self.assertEqual((check.status, line['vendor_id']), ('buyable', EBAY_ID))   # only Amazon links have an ASIN
+        self.assertEqual([(t['vendor_id'], t['why']) for t in line['tried']], [(ASIN, 'another product opens')])
+
+    def test_the_laptop_says_that_another_product_opened(self):
+        order = self.order()
+        self.save(order, ASIN)
+        with mock.patch(LAPTOP), mock.patch(LIVE, return_value=dict(REFUSED)):
+            check = check_order(order, retry_round=0)
+        apply_laptop_readings(order, check, [{'sku': 'ARSL-1-U', 'status': 'failed', 'error': (
+            f'Amazon opened ASIN B0TEST0002, this order needs {ASIN}; its price was not used')}])
+        self.assertEqual((check.status, check.lines_json[0]['result']), ('blocked', 'other_product'))
+        self.assertIn(f'the link has ASIN {ASIN}, Amazon opens B0TEST0002 now', check.reasons[0])
 
     def test_when_no_item_can_be_bought_the_order_says_it_of_each(self):
         order = self.order()

@@ -114,6 +114,10 @@ Other folders next to them, so nobody is confused:
   `orders-us`, `orders-au`, `discover-us`, `discover-au` run on the other servers.
 - A change to the order check (`auto_purchase_check.py`) needs Main **and** the scraper server of the country (US 144,
   AU scraper): the check runs on `heavy-us` / `heavy-au`.
+- Amazon US can open another product than the link asks for (the ASIN was replaced). Since 2027-01-01 the order check compares
+  the ASIN on the page (`page_asin` in `scrapers/amazon_us_scraper.py`) with the link: another one gives "Product changed"
+  under Needs attention and its price is not used. The Order bot has the same rule (`vendors/product_id.py`). The price and
+  stock sync of the catalog does not compare it yet, and eBay and AU are not compared in the check.
 - "Add item ID" on Orders (US stores): the ASIN or eBay number the user types for a "Not mapped" SKU is saved per store and
   SKU in `OrderItemLink` (`listings/order_item_links.py`) and only used to check and buy orders. It makes no catalog
   product, so the price and stock sync does not touch the listing. A catalog product goes first. Then the button is "Add

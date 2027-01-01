@@ -30,6 +30,7 @@ const LINE_RESULT = {
     out_of_stock: { label: 'Out of stock', cls: 'text-rose-600 dark:text-rose-400' },
     stock_unknown: { label: 'Stock unknown', cls: 'text-amber-700 dark:text-amber-300' },
     scrape_failed: { label: 'Scrape failed', cls: 'text-amber-700 dark:text-amber-300' },
+    other_product: { label: 'Product changed', cls: 'text-rose-600 dark:text-rose-400' },
     no_delivery: { label: 'No delivery', cls: 'text-rose-600 dark:text-rose-400' },
 };
 

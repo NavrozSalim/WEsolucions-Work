@@ -36,6 +36,9 @@ answer about the order, so it is tried again instead of blocking the order:
     "Scrape failed" (the user can still click Recheck).
 A page that loaded but has no price or no item (not found) is never retried.
 
+Amazon US can open another product than the link asks for (it took the old one's place). Its price is not used: the order
+shows "Product changed" with both ASINs, and an alternative of the SKU is tried.
+
 Laptop fallback: when the scraper still cannot read a line's page after those tries, and an order
 laptop is online, the check does not wait for the later rounds. It keeps what the scraper did read, stays
 "Checking", and queues a ``read_product`` job: the order bot opens just those product pages in the
@@ -50,6 +53,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import re
 import time
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -66,6 +70,7 @@ LINE_OUT_OF_STOCK = 'out_of_stock'
 LINE_STOCK_UNKNOWN = 'stock_unknown'
 LINE_SCRAPE_FAILED = 'scrape_failed'
 LINE_NO_DELIVERY = 'no_delivery'
+LINE_OTHER_PRODUCT = 'other_product'     # Amazon US opens another product than the link asks for
 
 AUTO_BUY_LABELS = {
     'amazon': 'Amazon US', 'ebay': 'eBay US', 'amazon_au': 'Amazon AU',
@@ -282,6 +287,7 @@ def _live_price_stock(url: str, store, vendor_code: str, session: dict) -> dict:
         'inventory': _inventory_from_scrape_result(result),
         'error_code': result.get('error_code'),
         'error_message': result.get('error_message'),
+        'page_asin': result.get('page_asin'),
         'source': 'live',
     }
 
@@ -529,7 +535,7 @@ def pick_item(reads: list, wait=None) -> dict:
 
 _NOT_BOUGHT = {
     LINE_OK: 'loss', LINE_OUT_OF_STOCK: 'out of stock', LINE_STOCK_UNKNOWN: 'stock unknown',
-    LINE_SCRAPE_FAILED: 'page not read', LINE_NO_DELIVERY: 'no delivery', LINE_OTHER_VENDOR: 'not a vendor of this store',
+    LINE_OTHER_PRODUCT: 'another product opens', LINE_SCRAPE_FAILED: 'page not read', LINE_NO_DELIVERY: 'no delivery', LINE_OTHER_VENDOR: 'not a vendor of this store',
 }
 
 
@@ -592,8 +598,31 @@ def _check_product(store, line: dict, product, url: str, session: dict, *, pm=No
         return line
 
     got = _vendor_price_stock(product, url, store, session, auto_buy=entry[0], postcode=line['postcode'])
+    if _other_product(url, got, entry[0]):      # look once more, as the Order bot does
+        got = _vendor_price_stock(product, url, store, session, auto_buy=entry[0], postcode=line['postcode'])
     apply_reading(line, got, entry[0], session)
     return line
+
+
+def _other_product(url: str, got: dict, auto_buy: str) -> str:
+    """The ASIN of the page when Amazon US opened another product than ``url`` asks for, else ''.
+
+    Amazon replaces a product or merges its variants: the old link then opens the new one, with its price and stock. The
+    Order bot refuses to buy it. A page that does not show its ASIN is not judged here; the bot looks again."""
+    from scrapers.amazon_us_scraper import _extract_asin
+
+    found = str(got.get('page_asin') or '').upper()
+    wanted = _extract_asin(url) if auto_buy == 'amazon' and found else None
+    return found if wanted and found != wanted else ''
+
+
+def _set_other_product(line: dict, shop: str, name: str, found: str, wanted: str) -> None:
+    """The price on the page is of another product: it is not used."""
+    line.update(
+        result=LINE_OTHER_PRODUCT, vendor_price_cents=None, cost_cents=None, vendor_stock=None,
+        shipping_cents=None, shipping_source='', shipping_text='',
+        message=f'the link has {name} {wanted}, {shop} opens {found} now; if it is the right product, correct the vendor link, '
+                'then Recheck')
 
 
 def apply_reading(line: dict, got: dict, auto_buy: str, session: dict | None = None) -> dict:
@@ -606,6 +635,12 @@ def apply_reading(line: dict, got: dict, auto_buy: str, session: dict | None = N
     price, stock = got.get('price'), got.get('inventory')
     line.update(result=LINE_OK, message='')
     line['price_source'] = got.get('source') or ''
+    other = _other_product(url, got, auto_buy)
+    if other:
+        from scrapers.amazon_us_scraper import _extract_asin
+
+        _set_other_product(line, 'Amazon', 'ASIN', other, _extract_asin(url))
+        return line
     line['vendor_stock'] = stock
     line['vendor_price_cents'] = _cents(price) if price is not None else None
     line['cost_cents'] = line['vendor_price_cents'] * qty if line['vendor_price_cents'] is not None else None
@@ -648,6 +683,7 @@ def _line_reason(line: dict) -> str:
         LINE_OUT_OF_STOCK: f'Out of stock: {sku} ({line["message"]})',
         LINE_STOCK_UNKNOWN: f'Stock unknown: {sku}',
         LINE_SCRAPE_FAILED: f'Scrape failed: {sku} ({line["message"]})',
+        LINE_OTHER_PRODUCT: f'Product changed: {sku} ({line["message"]})',
         LINE_NO_DELIVERY: f'No delivery: {sku} ({line["message"]})',
     }.get(line['result'], f'{sku}: {line["message"]}') + (f'. Not possible either: {others}' if others else '')
 
@@ -792,6 +828,10 @@ def _hand_to_laptop(order, check, result: dict) -> bool:
     return True
 
 
+# The bot's words for it (``vendors/product_id.py``): "Amazon opened ASIN B0..., this order needs B0...".
+_BOT_OTHER_PRODUCT = re.compile(r'\b(\w+) opened (ASIN|item number) (\w+), this order needs (\w+)')
+
+
 def apply_laptop_readings(order, check, rows: list, why: str = '') -> None:
     """The laptop opened the pages the scraper could not read: decide the order from what it saw.
 
@@ -824,7 +864,11 @@ def apply_laptop_readings(order, check, rows: list, why: str = '') -> None:
             apply_reading(ln, {'price': price, 'inventory': stock, 'source': 'laptop'}, ln.get('auto_buy_vendor') or '')
         else:
             reason = str((row or {}).get('error') or '').strip() or why or 'the order laptop did not report this page'
-            ln['message'] = f'Scraper and order laptop could not read the page: {reason}'[:300]
+            other = _BOT_OTHER_PRODUCT.search(reason)
+            if other:
+                _set_other_product(ln, *other.groups())
+            else:
+                ln['message'] = f'Scraper and order laptop could not read the page: {reason}'[:300]
         if ln.get('options'):
             done = {**{k: v for k, v in ln.items() if k != 'options'}, 'laptop_tried': True}
             reads = [done if o.get('item_no') == ln.get('item_no') else o for o in ln['options']]

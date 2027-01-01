@@ -342,7 +342,8 @@ def _normalize_scrape_payload(result: dict | None) -> dict:
     if result.get("error_message"):
         payload["error_message"] = result["error_message"]
     # Delivery cost to a postcode (Auto Purchasing check), when the scraper read one.
-    for key in ("shipping", "shipping_status", "shipping_postcode", "shipping_text"):
+    # page_asin: the product the Amazon US page really is (another one than the link asks for when Amazon replaced it).
+    for key in ("shipping", "shipping_status", "shipping_postcode", "shipping_text", "page_asin"):
         if result.get(key) is not None:
             payload[key] = result[key]
     return payload

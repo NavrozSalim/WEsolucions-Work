@@ -857,6 +857,57 @@ def _extract_asin(url: str, soup: BeautifulSoup = None) -> Optional[str]:
     return None
 
 
+_ASIN = r"(?:B[0-9A-Z]{9}|[0-9]{9}[0-9X])"
+
+
+def page_asin(soup: BeautifulSoup, landed_url: str = "") -> str:
+    """The ASIN of the product the page shows, '' when it does not say. Amazon can open another product than the link asks
+    for. Read in the same places as the Order bot (``vendors/product_id.py``): what the buy box buys, else the page's details."""
+    def whole(value) -> str:
+        value = str(value or "").strip().upper()
+        return value if re.fullmatch(_ASIN, value) else ""
+
+    for sel in ("#addToCart input[name='ASIN']", "#addToCart input#ASIN", "#addToCart input[name$='[asin]']", "input#ASIN"):
+        for el in soup.select(sel):
+            if whole(el.get("value")):
+                return whole(el.get("value"))
+    for el in soup.select("th, span.a-text-bold, td.a-span3, span.a-color-secondary"):
+        if re.sub(r"[^a-z0-9-]", "", el.get_text().lower()) not in ("asin", "isbn-10"):
+            continue
+        for near in (el.find_next_sibling(), el.parent):
+            found = re.search(rf"\b{_ASIN}\b", near.get_text(" ").upper()) if near is not None else None
+            if found:
+                return found.group(0)
+    for sel, key in (("#averageCustomerReviews[data-asin]", "data-asin"), ("#cerberus-data-metrics[data-asin]", "data-asin"),
+                     ("#title_feature_div[data-csa-c-asin]", "data-csa-c-asin"), ("#centerCol [data-csa-c-asin]", "data-csa-c-asin")):
+        for el in soup.select(sel):
+            if whole(el.get(key)):
+                return whole(el.get(key))
+    for script in soup.find_all("script"):
+        found = re.search(r"""["']?currentAsin["']?\s*:\s*["']([A-Z0-9]{10})["']""", script.string or "")
+        if found and whole(found.group(1)):
+            return whole(found.group(1))
+    return _extract_asin(landed_url) or ""
+
+
+def _with_page_asin(result: ScrapeResult, soup: BeautifulSoup, landed_url: str = "") -> ScrapeResult:
+    try:
+        found = page_asin(soup, landed_url)
+    except Exception as exc:  # an extra field must never fail a price scrape
+        logger.debug("Amazon US page ASIN not read: %s", exc)
+        return result
+    if found:
+        result.metadata["page_asin"] = found
+    return result
+
+
+def _landed(driver) -> str:
+    try:
+        return str(driver.current_url or "")
+    except Exception:
+        return ""
+
+
 def _inside_secondary_delivery(elem) -> bool:
     """True when the node sits in a faster/secondary delivery slot, not the primary promise."""
     cur = elem
@@ -1305,6 +1356,11 @@ class AmazonHTTP:
             return ScrapeResult.fail("not_product_page", "Not a product page", html, "amazon_us", url)
 
         _check_zip(soup, session_dict)
+        return _with_page_asin(cls._read_page(soup, html, url), soup, str(resp.url or ""))
+
+    @staticmethod
+    def _read_page(soup: BeautifulSoup, html: str, url: str) -> ScrapeResult:
+        """Price, stock and title of a product page that came by HTTP."""
         oos = AmazonParser.oos_without_offer_result(soup)
         if oos is not None:
             return oos
@@ -1906,7 +1962,7 @@ class AmazonScraper:
             except Exception:
                 soup = BeautifulSoup(html, "html.parser")
 
-            result = cls._parse_product_page(soup, url, html)
+            result = _with_page_asin(cls._parse_product_page(soup, url, html), soup, _landed(driver))
             if result.success:
                 return result
 
@@ -1919,7 +1975,8 @@ class AmazonScraper:
                     stock = AmazonParser.extract_stock(soup)
                     title = AmazonParser.extract_title(soup)
                     cart_price = AmazonParser.apply_delivery_shipping(soup, cart_price)
-                    return ScrapeResult.ok(price=float(cart_price), stock=stock, title=title)
+                    return _with_page_asin(
+                        ScrapeResult.ok(price=float(cart_price), stock=stock, title=title), soup, url)
 
             return result
 
@@ -2090,8 +2147,9 @@ def _browser_fallback(vendor_url: str, session: dict, http_result: ScrapeResult,
                 soup = BeautifulSoup(html, "html.parser")
                 if not detect_block(html)[0] and AmazonParser.is_valid_product_page(soup):
                     oos = AmazonParser.oos_without_offer_result(soup)
+                    landed = _landed(driver)
                     if oos is not None:
-                        return oos
+                        return _with_page_asin(oos, soup, landed)
                     price = AmazonParser.extract_price(soup, html)
                     stock = AmazonParser.extract_stock(soup)
                     tit = AmazonParser.extract_title(soup)
@@ -2099,7 +2157,8 @@ def _browser_fallback(vendor_url: str, session: dict, http_result: ScrapeResult,
                         price = AmazonScraper.fetch_map_price_via_cart(vendor_url, driver, soup)
                     if price is not None:
                         price = AmazonParser.apply_delivery_shipping(soup, price)
-                        return ScrapeResult.ok(float(price), int(stock) if stock is not None else None, tit)
+                        return _with_page_asin(
+                            ScrapeResult.ok(float(price), int(stock) if stock is not None else None, tit), soup, landed)
             except Exception:
                 pass
 
