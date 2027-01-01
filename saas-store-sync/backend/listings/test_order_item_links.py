@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from catalog.models import ProductMapping
-from listings.auto_purchase_check import apply_laptop_readings, can_force, check_order
+from listings.auto_purchase_check import apply_laptop_readings, can_force, check_order, check_payload
 from listings.auto_purchase_jobs import AutoPurchaseError
 from listings.models import Environment, MarketplaceOrder, OrderItemLink, OrderPurchaseCheck, OrderStatus
 from listings.order_item_links import parse_item
@@ -147,8 +147,8 @@ class ItemLinkTests(TestCase):
                                          vendor_url=f'https://www.amazon.com/dp/{ASIN}')
         ProductMapping.objects.create(store=self.store, product=product, marketplace_child_sku='ARSL-1-U')
         line = check_order(order).lines_json[0]
-        self.assertEqual((line['vendor_id'], 'linked' in line), (ASIN, False))
-        self.save(order, EBAY_ID, code=409)   # mapped now: not the user's to type
+        self.assertEqual((line['vendor_id'], 'linked' in line), (ASIN, False))   # what was typed before is not used any more
+        self.save(order, EBAY_ID, code=409)   # mapped and in stock: not the user's to type
 
     def test_what_cannot_be_saved(self):
         order = self.order()
@@ -176,12 +176,12 @@ class ItemLinkTests(TestCase):
 
     # ------------------------------------------------------------------ alternatives
 
-    def save_all(self, order, item, alternatives, code=200):
-        with mock.patch(QUEUE), self.captureOnCommitCallbacks(execute=True):
+    def save_all(self, order, item, alternatives, code=200, queued=False):
+        with mock.patch(QUEUE) as queue, self.captureOnCommitCallbacks(execute=True):
             res = self.c.post(f'/api/v1/stores/{self.store.id}/orders/{order.id}/item-links/',
                               {'items': [{'sku': 'ARSL-1-U', 'item': item, 'alternatives': alternatives}]}, format='json')
         self.assertEqual(res.status_code, code, res.data)
-        return res.data
+        return (res.data, set(queue.call_args.kwargs['args'][1])) if queued else res.data
 
     def checked(self, order, **found):
         with pages(**{f'_{k.lstrip("_")}': v for k, v in found.items()}) as page:
@@ -221,7 +221,8 @@ class ItemLinkTests(TestCase):
         self.assertEqual((check.status, line['result'], opened), ('blocked', 'other_product', 2))     # it looks once more
         self.assertEqual(check.reasons, [
             f'Product changed: ARSL-1-U (the link has ASIN {ASIN}, Amazon opens B0TEST0002 now; if it is the right product, '
-            'correct the vendor link, then Recheck)'])
+            'click Add alternative and type B0TEST0002)'])
+        self.assertEqual(line['opens'], 'B0TEST0002')
         # the other product's price and stock are not used, and Force process cannot buy it
         self.assertEqual((line['vendor_price_cents'], line['vendor_stock'], check.earning_cents, can_force(check)),
                          (None, None, None, False))
@@ -230,6 +231,93 @@ class ItemLinkTests(TestCase):
         laptop.assert_not_called()      # the page was read: nothing for the laptop to do
         for asin in (ASIN, ASIN.lower(), None, ''):   # the right product, or the page does not say
             self.assertEqual(self.checked(check.order, **{ASIN: self.changed(asin)})[0].status, 'buyable')
+
+    # ------------------------------------------------------------------ alternatives of a catalog product
+
+    def mapped(self, vendor_sku='CAT-1', url=f'https://www.amazon.com/dp/{ASIN}'):
+        product = Product.objects.create(vendor=self.amazon, vendor_sku=vendor_sku, owner=self.user, vendor_url=url)
+        return ProductMapping.objects.create(store=self.store, product=product, marketplace_child_sku='ARSL-1-U')
+
+    def button(self, order):
+        return [ln['can_say_item'] for ln in check_payload(OrderPurchaseCheck.objects.get(order=order))['lines']]
+
+    def test_out_of_stock_and_product_changed_can_have_an_alternative(self):
+        self.mapped()
+        order = self.order()
+        for found, want in ((live('10.00', 0), True), (self.changed(), True), (live('10.00', 4), False), (live('40.00', 4), False),
+                            (REFUSED, False)):
+            self.checked(order, **{ASIN: found})
+            self.assertEqual(self.button(order), [want], found)
+        for error, want in (('ARSL-1-U: out_of_stock (need 1)', True), ('X-ARSL-1-U: out_of_stock (need 1)', False),
+                            (f'ARSL-1-U: failed (Amazon opened ASIN B0TEST0002, this order needs {ASIN})', True),
+                            ('ARSL-1-U: failed (TimeoutError)', False)):
+            OrderPurchaseCheck.objects.filter(order=order).update(purchase_status='failed', purchase_error=error)
+            self.assertEqual(self.button(order), [want], error)
+
+    def test_the_catalog_product_stays_first_and_the_alternative_is_bought_when_it_cannot(self):
+        mapping = self.mapped()
+        order, same = self.order(), self.order('O2')
+        for o in (order, same):
+            self.checked(o, **{ASIN: live('10.00', 0)})
+        data, queued = self.save_all(order, 'catalog', [EBAY_ID], queued=True)
+        self.assertEqual(queued, {str(order.id), str(same.id)})
+        catalog = {'catalog': True, 'vendor_name': self.amazon.name, 'item_id': 'CAT-1', 'url': f'https://www.amazon.com/dp/{ASIN}'}
+        ebay = {'vendor': 'ebay', 'item_id': EBAY_ID, 'url': f'https://www.ebay.com/itm/{EBAY_ID}'}
+        for o in (order, same):   # shown at once
+            line = check_payload(OrderPurchaseCheck.objects.get(order=o))['lines'][0]
+            self.assertEqual((line['linked'], line['link_items'], line['can_say_item']), (True, [catalog, ebay], True))
+        check, line, _ = self.checked(order, **{ASIN: live('10.00', 0), EBAY_ID: live('12.00', 4)})
+        self.assertEqual((check.status, line['vendor_id'], line['item_no'], line['link_items']), ('buyable', EBAY_ID, 1, [catalog, ebay]))
+        self.assertEqual([(t['vendor_id'], t['why']) for t in line['tried']], [('CAT-1', 'out of stock')])
+        check, line, opened = self.checked(order, **{ASIN: live('10.00', 4), EBAY_ID: live('5.00', 4)})
+        self.assertEqual((check.status, line['vendor_id'], line['item_no'], line['mapping_id'], opened),
+                         ('buyable', 'CAT-1', 0, str(mapping.id), 1))
+        mapping.delete()    # not in the catalog any more: the typed item is what is left
+        self.assertEqual(self.checked(order, **{EBAY_ID: live('12.00', 4)})[1]['link_items'], [ebay])
+        self.assertEqual((Product.objects.count(), ProductMapping.objects.count()), (1, 0))
+
+    def test_the_new_asin_of_a_changed_product_is_the_alternative(self):
+        self.mapped()
+        order = self.order()
+        self.checked(order, **{ASIN: self.changed()})
+        self.save_all(order, 'catalog', ['B0TEST0002'])
+        check, line, _ = self.checked(order, **{ASIN: self.changed(), 'B0TEST0002': {**live('12.00', 4), 'page_asin': 'B0TEST0002'}})
+        self.assertEqual((check.status, line['vendor_url']), ('buyable', 'https://www.amazon.com/dp/B0TEST0002'))
+        self.assertEqual([(t['vendor_id'], t['why']) for t in line['tried']], [('CAT-1', 'another product opens')])
+
+    def test_an_alternative_can_be_put_before_the_catalog_product_and_removed(self):
+        self.mapped()
+        order = self.order()
+        self.checked(order, **{ASIN: live('10.00', 0)})
+        self.save_all(order, EBAY_ID, ['catalog'])
+        check, line, opened = self.checked(order, **{EBAY_ID: live('12.00', 4), ASIN: live('10.00', 4)})
+        self.assertEqual((line['vendor_id'], line['item_no'], opened), (EBAY_ID, 0, 1))
+        check, line, _ = self.checked(order, **{EBAY_ID: live('12.00', 0), ASIN: live('10.00', 4)})
+        self.assertEqual((check.status, line['vendor_id'], line['item_no']), ('buyable', 'CAT-1', 1))
+        line = self.save_all(order, 'catalog', [])['purchase_check']['lines'][0]
+        self.assertEqual(('linked' in line, OrderItemLink.objects.count()), (False, 0))
+        self.assertNotIn('linked', self.checked(order, **{ASIN: live('10.00', 4)})[1])
+
+    def test_alternatives_of_a_catalog_product_that_cannot_be_saved(self):
+        self.mapped(url=f'https://www.amazon.com/Some-Thing/dp/{ASIN}?th=1')
+        order = self.order()
+        with mock.patch(LIVE, return_value=live('10.00', 0)):
+            check_order(order)
+        for items, text in (([ASIN], 'twice'), ([EBAY_ID, EBAY_ID], 'twice'), (['nonsense'], 'Type an Amazon ASIN'),
+                            ([f'12345678901{n}' for n in range(5)], '5 items at most')):
+            self.assertIn(text, self.save_all(order, 'catalog', items, code=400)['detail'])
+        self.assertEqual(OrderItemLink.objects.count(), 0)
+
+    def test_the_laptop_reads_the_catalog_product_before_its_alternative(self):
+        self.mapped()
+        order = self.order()
+        self.checked(order, **{ASIN: live('10.00', 0)})
+        self.save_all(order, 'catalog', [EBAY_ID])
+        with mock.patch(LAPTOP) as laptop, pages(**{f'_{ASIN}': REFUSED, f'_{EBAY_ID}': live('12.00', 4)}):
+            check = check_order(order, retry_round=0)
+            self.assertEqual((check.status, laptop.call_args.args[1][0]['vendor_id']), ('checking', 'CAT-1'))
+            apply_laptop_readings(order, check, [{'sku': 'ARSL-1-U', 'status': 'product_read', 'vendor_price': '10', 'stock_seen': 0}])
+        self.assertEqual((check.status, check.lines_json[0]['vendor_id'], laptop.call_count), ('buyable', EBAY_ID, 1))
 
     def test_an_alternative_is_used_when_amazon_opens_another_product(self):
         order = self.order()

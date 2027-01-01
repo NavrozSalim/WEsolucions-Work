@@ -385,8 +385,10 @@ class OrderPurchaseCheck(models.Model):
 
 
 class OrderItemLink(models.Model):
-    """Orders "Add item ID": the Amazon or eBay item of a SKU that is not in the catalog, typed by the user.
+    """Orders "Add item ID" and "Add alternative": the Amazon or eBay items of a SKU, typed by the user.
 
+    A SKU that is not in the catalog has its own first item here. For a SKU with a catalog product the list is all in
+    ``alternatives``, where {'catalog': True} is the place of that product (without it, the product goes first).
     Used only to check and buy this store's orders (``order_item_links``); the price and stock sync does not see it.
     """
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -408,9 +410,13 @@ class OrderItemLink(models.Model):
         db_table = 'listings_orderitemlink'
         constraints = [models.UniqueConstraint(fields=['store', 'sku'], name='uq_order_item_link_store_sku')]
 
-    def items(self) -> list:
-        """The item and its alternatives, first choice first."""
-        return [{'vendor': self.vendor, 'item_id': self.item_id, 'url': self.url}, *(self.alternatives or [])]
+    def items(self, mapped: bool = False) -> list:
+        """The items, first choice first. ``mapped``: the SKU has a catalog product, {'catalog': True} in the list."""
+        others = list(self.alternatives or [])
+        if mapped:
+            return others if any(it.get('catalog') for it in others) else [{'catalog': True}, *others]
+        own = [{'vendor': self.vendor, 'item_id': self.item_id, 'url': self.url}] if self.url else []
+        return own + [it for it in others if not it.get('catalog') and it['url'] != self.url]
 
     def __str__(self):
         return f"{self.sku} -> {self.vendor} {self.item_id}"

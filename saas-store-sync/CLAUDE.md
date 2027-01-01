@@ -120,7 +120,8 @@ Other folders next to them, so nobody is confused:
   stock sync of the catalog does not compare it yet, and eBay and AU are not compared in the check.
 - "Add item ID" on Orders (US stores): the ASIN or eBay number the user types for a "Not mapped" SKU is saved per store and
   SKU in `OrderItemLink` (`listings/order_item_links.py`) and only used to check and buy orders. It makes no catalog
-  product, so the price and stock sync does not touch the listing. A catalog product goes first. Then the button is "Add
+  product, so the price and stock sync does not touch the listing. A catalog product goes first; when it is out of stock or
+  became another product (the check or the bot says so) it can have alternatives too (`can_say_item`). Then the button is "Add
   alternative": up to 5 items per SKU, in order (`OrderItemLink.alternatives`). The check uses the first that is in stock and
   makes money (`pick_item` in `auto_purchase_check.py`); a page the scraper could not read goes to the laptop first.
 - Order bot: one laptop per country. Each laptop's `agent.json` has `"regions": ["au"]` or `["us"]`; the server

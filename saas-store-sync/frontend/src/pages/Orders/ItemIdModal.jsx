@@ -6,9 +6,11 @@ import { purchaseLocked } from './PurchaseCheck';
 
 /** "Add item ID": the user says which Amazon or eBay item a "Not mapped" SKU is; the app makes the link from it.
  *  Then the button is "Add alternative": more items of the SKU, in order. The first that is in stock and makes money is
- *  bought. */
+ *  bought. A catalog product that is out of stock or became another product can have alternatives too. */
 
 const MAX_ITEMS = 5;   // the same as MAX_ITEMS in backend/listings/order_item_links.py
+
+const CATALOG = 'catalog';   // stands for the SKU's catalog product in the list; the same as CATALOG there
 
 const ASIN = /^(B[0-9A-Z]{9}|[0-9]{9}[0-9X])$/;
 const EBAY_ITEM = /^[0-9]{11,15}$/;
@@ -41,7 +43,8 @@ export function itemPreview(text) {
     return null;
 }
 
-/** The order's lines whose item the user can say: not mapped, or typed before (to change it). One per SKU. */
+/** The order's lines whose item the user can say, or which can have an alternative (can_say_item in
+ *  backend/listings/auto_purchase_check.py decides). One per SKU. */
 export function itemIdLines(order, storeVendors) {
     const check = order?.purchase_check;
     if (!check || purchaseLocked(check) || order.is_history || ['cancelled', 'refunded'].includes(order.status)
@@ -49,18 +52,22 @@ export function itemIdLines(order, storeVendors) {
     const seen = new Set();
     return (check.lines || []).filter((ln) => {
         const sku = (ln.sku || '').trim().toUpperCase();
-        if (!(ln.result === 'not_mapped' || ln.linked) || seen.has(sku)) return false;
+        if (!ln.can_say_item || seen.has(sku)) return false;
         seen.add(sku);
         return true;
     });
 }
 
-/** The items saved for a line, as they can be typed again: the ID, or the link when it has a chosen variation. */
+/** The items of a line, as they can be typed again: the ID, or the link when it has a chosen variation. */
 function savedItems(ln) {
-    if (!ln.linked) return [];
+    if (!ln.linked) return ln.result === 'not_mapped' ? [] : [CATALOG];
     const items = ln.link_items?.length ? ln.link_items : [{ item_id: ln.vendor_id, url: ln.vendor_url }];
-    return items.map((it) => (/[?&]var=/.test(it.url || '') ? it.url : it.item_id || it.url || '')).filter(Boolean);
+    return items.map((it) => (it.catalog ? CATALOG : /[?&]var=/.test(it.url || '') ? it.url : it.item_id || it.url || '')).filter(Boolean);
 }
+
+/** The catalog product of a line: { vendor_name, item_id, url }. */
+const catalogItem = (ln) => (ln.link_items || []).find((it) => it.catalog)
+    || { vendor_name: ln.vendor_name, item_id: ln.vendor_id, url: ln.vendor_url };
 
 /** What the button says: Add item ID, then Add alternative. */
 export function itemIdAction(lines) {
@@ -105,13 +112,19 @@ export function ItemIdModal({ order, lines, loading, error, onClose, onSubmit })
     const boxes = (ln) => values[ln.sku] || [''];
     const filled = (ln) => boxes(ln).map((v) => v.trim()).filter(Boolean);
     const change = (ln, fn) => setValues((prev) => ({ ...prev, [ln.sku]: fn(prev[ln.sku] || ['']) }));
+    const preview = (ln, v) => itemPreview(v === CATALOG ? catalogItem(ln).url : v);
     /** The same item is in a box above this one. */
     const twice = (ln, n) => {
-        const url = itemPreview(boxes(ln)[n])?.url;
-        return !!url && boxes(ln).slice(0, n).some((v) => itemPreview(v)?.url === url);
+        const url = preview(ln, boxes(ln)[n])?.url;
+        return !!url && boxes(ln).slice(0, n).some((v) => preview(ln, v)?.url === url);
     };
+    /** Put an item in the empty box, or in a new one. */
+    const addItem = (ln, id) => change(ln, (vs) => {
+        const empty = vs.findIndex((v) => !v.trim());
+        return empty < 0 ? [...vs, id] : vs.map((v, k) => (k === empty ? id : v));
+    });
     const changed = lines.filter((ln) => filled(ln).length && filled(ln).join('|') !== savedItems(ln).join('|'));
-    const ready = changed.length > 0 && changed.every((ln) => boxes(ln).every((v, n) => !v.trim() || (itemPreview(v) && !twice(ln, n))));
+    const ready = changed.length > 0 && changed.every((ln) => boxes(ln).every((v, n) => !v.trim() || ((v === CATALOG || itemPreview(v)) && !twice(ln, n))));
     const submit = (e) => {
         e.preventDefault();
         if (!ready || loading) return;
@@ -120,7 +133,7 @@ export function ItemIdModal({ order, lines, loading, error, onClose, onSubmit })
             return { sku: ln.sku, item, alternatives };
         }));
     };
-    const withSaved = lines.some((ln) => ln.linked);
+    const withSaved = lines.some((ln) => savedItems(ln).length);
     const focusOn = lines.findIndex((ln) => !boxes(ln).at(-1)?.trim());
 
     return (
@@ -148,37 +161,47 @@ export function ItemIdModal({ order, lines, loading, error, onClose, onSubmit })
                                 <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{ln.title || ln.sku}</p>
                                 <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{ln.sku || 'No SKU'}{ln.quantity > 1 ? ` × ${ln.quantity}` : ''}</p>
                                 {list.map((value, n) => {
-                                    const item = itemPreview(value);
+                                    const fromCatalog = value === CATALOG;
+                                    const item = preview(ln, value);
+                                    const product = fromCatalog ? catalogItem(ln) : null;
                                     const name = n ? `Alternative ${n}` : 'Item';
                                     return (
                                         <div key={n} className="space-y-1">
                                             {list.length > 1 && (
                                                 <div className="flex items-center justify-between gap-2 text-xs">
                                                     <span className="font-medium text-slate-600 dark:text-slate-300">{name}{n === 0 ? ' (bought first)' : ''}</span>
-                                                    {n > 0 && value.trim() && (
+                                                    {value.trim() && (
                                                         <span className="flex items-center gap-1">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => change(ln, (vs) => [vs[n], ...vs.filter((_, k) => k !== n)])}
-                                                                title="Put this item first: the app then buys it before the others"
-                                                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-accent-700 hover:bg-slate-100 dark:text-accent-300 dark:hover:bg-slate-800"
-                                                            >
-                                                                <ArrowUp className="h-3 w-3" /> Buy first
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                aria-label={`Remove ${name}`}
-                                                                title="Remove this alternative"
-                                                                onClick={() => change(ln, (vs) => vs.filter((_, k) => k !== n))}
-                                                                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                                                            >
-                                                                <X className="h-3.5 w-3.5" />
-                                                            </button>
+                                                            {n > 0 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => change(ln, (vs) => [vs[n], ...vs.filter((_, k) => k !== n)])}
+                                                                    title="Put this item first: the app then buys it before the others"
+                                                                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-accent-700 hover:bg-slate-100 dark:text-accent-300 dark:hover:bg-slate-800"
+                                                                >
+                                                                    <ArrowUp className="h-3 w-3" /> Buy first
+                                                                </button>
+                                                            )}
+                                                            {!fromCatalog && (n > 0 || list.includes(CATALOG)) && (
+                                                                <button
+                                                                    type="button"
+                                                                    aria-label={`Remove ${name}`}
+                                                                    title="Remove this item"
+                                                                    onClick={() => change(ln, (vs) => vs.filter((_, k) => k !== n))}
+                                                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                                                >
+                                                                    <X className="h-3.5 w-3.5" />
+                                                                </button>
+                                                            )}
                                                         </span>
                                                     )}
                                                 </div>
                                             )}
-                                            <Input
+                                            {fromCatalog ? (
+                                                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-200">
+                                                    From your catalog: {[product.vendor_name, product.item_id].filter(Boolean).join(' ')}
+                                                </p>
+                                            ) : <Input
                                                 aria-label={`${n ? `${name}: ` : ''}Amazon ASIN or eBay item number for ${ln.sku}`}
                                                 value={value}
                                                 onChange={(e) => change(ln, (vs) => vs.map((v, k) => (k === n ? e.target.value : v)))}
@@ -186,14 +209,14 @@ export function ItemIdModal({ order, lines, loading, error, onClose, onSubmit })
                                                 autoFocus={i === Math.max(0, focusOn) && n === list.length - 1}
                                                 autoComplete="off"
                                                 spellCheck={false}
-                                            />
+                                            />}
                                             {item && twice(ln, n) ? (
                                                 <p className="text-xs text-amber-700 dark:text-amber-300">This item is already in the list.</p>
                                             ) : item ? (
                                                 <a href={item.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-accent-600 hover:underline dark:text-accent-400">
                                                     <ExternalLink className="h-3 w-3 shrink-0" /> <span className="break-all">{item.name}: {item.url}</span>
                                                 </a>
-                                            ) : value.trim() ? (
+                                            ) : value.trim() && !fromCatalog ? (
                                                 <p className="text-xs text-amber-700 dark:text-amber-300">
                                                     Not an ASIN (like B0ABCD1234) or an eBay item number (12 digits) yet.
                                                 </p>
@@ -201,6 +224,14 @@ export function ItemIdModal({ order, lines, loading, error, onClose, onSubmit })
                                         </div>
                                     );
                                 })}
+                                {ln.opens && list.filter((v) => v.trim()).length < MAX_ITEMS && !list.some((v) => v.trim().toUpperCase() === ln.opens) && (
+                                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                                        The link opens {ln.opens} now.{' '}
+                                        <button type="button" onClick={() => addItem(ln, ln.opens)} className="font-medium text-accent-700 hover:underline dark:text-accent-300">
+                                            Use {ln.opens} as the alternative
+                                        </button>
+                                    </p>
+                                )}
                                 {list.length < MAX_ITEMS && list.every((v) => v.trim()) && (
                                     <button
                                         type="button"
@@ -215,8 +246,8 @@ export function ItemIdModal({ order, lines, loading, error, onClose, onSubmit })
                     })}
                     {withSaved && (
                         <p className="text-xs text-slate-600 dark:text-slate-300">
-                            The app buys the first item. If it is out of stock, makes a loss or its page cannot be read, the app
-                            takes the alternative.
+                            The app buys the first item. If it is out of stock, makes a loss, became another product or its page
+                            cannot be read, the app takes the alternative.
                             {order.purchase_check?.purchase_status === 'failed' && ' The last purchase of this order failed: to buy the alternative now, click Buy first next to it.'}
                         </p>
                     )}

@@ -307,12 +307,15 @@ function itemsSummary(order) {
 
 /** Unique vendor/source URLs for the top orders list column. */
 function sourceLinks(order) {
+    // Auto Purchasing orders: the vendor page of each line, from the catalog mapping found by the check.
+    const checked = order?.purchase_check?.lines || [];
+    const checkLinks = [...new Set(checked.map((l) => (l?.vendor_url || '').trim()).filter(Boolean))];
+    // With items typed by the user (Add alternative) the listing's own link may not be what is bought.
+    if (checkLinks.length > 0 && checked.some((l) => l?.linked)) return checkLinks;
     const fromDetails = orderDetails(order).sourceLinks;
     if (Array.isArray(fromDetails) && fromDetails.length > 0) {
         return fromDetails.filter(Boolean);
     }
-    // Auto Purchasing orders: the vendor page of each line, from the catalog mapping found by the check.
-    const checkLinks = [...new Set((order?.purchase_check?.lines || []).map((l) => (l?.vendor_url || '').trim()).filter(Boolean))];
     if (checkLinks.length > 0) return checkLinks;
     const items = orderDetails(order).lineItems || [];
     const seen = new Set();
@@ -2095,7 +2098,7 @@ export default function Orders() {
     const processAllList = processSelected
         ? readyToBuy.filter((o) => selectedSet.has(o.id))
         : processAllVendor ? readyToBuy.filter((o) => orderVendor(o) === processAllVendor) : readyToBuy;
-    // Add item ID for what is not mapped, then Add alternative. ``small``: in the orders table.
+    // Add item ID for what is not mapped; Add alternative after it, and for out of stock and Product changed. ``small``: in the table.
     const itemIdButton = (order, { small = false } = {}) => (
         <ItemIdButton small={small} lines={itemIdLines(order, storeVendors)} onClick={() => openItemIds(order)} />
     );

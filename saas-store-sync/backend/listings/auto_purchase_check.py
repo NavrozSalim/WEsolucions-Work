@@ -4,8 +4,8 @@ For each line of the order:
   1. Match: search the line's marketplace SKU in this store's catalog (ProductMapping).
      The mapped product gives the Vendor ID (``vendor_sku``), the vendor and the vendor URL.
      Not found -> the item the user typed for this SKU ("Add item ID", ``order_item_links``), else "Not mapped":
-     the user types the item, or maps the product and clicks Recheck. A typed item can have alternatives ("Add
-     alternative"): the first one that is in stock and makes money is used (``pick_item``).
+     the user types the item, or maps the product and clicks Recheck. A typed item and a catalog product can have
+     alternatives ("Add alternative"): the first one that is in stock and makes money is used (``pick_item``).
   2. Scrape the vendor page for the current price and stock (Costway AU: latest feed price).
 
 Then for the order (the sheet in the Auto Purchasing prompt):
@@ -472,32 +472,49 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
             break
     product = pm.product if pm is not None else find_product_via_listing(store, candidates)
     url = (resolve_vendor_scrape_url(product, store) or '') if product is not None else ''
-    if not url:   # nothing in the catalog that can be bought: the item the user typed for this SKU
-        typed = _check_typed_items(store, candidates, line, session, scrape=scrape)
-        if typed is not None:
-            return typed
+    from .order_item_links import find_item_link
+
+    # The items the user typed for this SKU: in place of a catalog product that can be bought, or after it.
+    link = find_item_link(store, candidates)
+    items = link.items(mapped=bool(url)) if link is not None else []
+    if any(not it.get('catalog') for it in items):
+        checked = _check_items(store, line, items, product, url, session, pm=pm, scrape=scrape)
+        if checked is not None:
+            return checked
     if product is None:
         line.update(result=LINE_NOT_MAPPED, message='SKU not found in the catalog. Map the product, then Recheck.')
         return line
     return _check_product(store, line, product, url, session, pm=pm, scrape=scrape)
 
 
-def _check_typed_items(store, candidates: list, line: dict, session: dict, *, scrape: bool) -> dict | None:
-    """The items the user typed for this SKU, read one after the other until one can be bought. None: nothing typed."""
+def catalog_item(line: dict) -> dict:
+    """The catalog product of a checked line, as it stands between the typed items in ``link_items``."""
+    saved = next((it for it in line.get('link_items') or [] if it.get('catalog')), None)
+    return saved or {'catalog': True, 'vendor_name': line['vendor_name'], 'item_id': line['vendor_id'], 'url': line['vendor_url']}
+
+
+def _check_items(store, line: dict, items: list, product, url: str, session: dict, *, pm, scrape: bool) -> dict | None:
+    """The items of this SKU, read one after the other until one can be bought. None: none of them can be checked.
+
+    ``product`` and ``url`` are the catalog product, for {'catalog': True} in ``items``."""
     from products.models import Product
 
-    from .order_item_links import find_item_link, link_vendor
+    from .order_item_links import link_vendor
 
-    link = find_item_link(store, candidates)
-    items = link.items() if link is not None else []
+    items = [catalog_item({'vendor_name': product.vendor.name if product.vendor else '', 'vendor_url': url,
+                           'vendor_id': (product.vendor_sku or '').strip()}) if it.get('catalog') else it for it in items]
     reads = []
     for n, item in enumerate(items):
-        vendor = link_vendor(store, item['vendor'])
-        if vendor is None:
-            continue
-        product = Product(vendor=vendor, vendor_sku=item['item_id'], vendor_url=item['url'])   # never saved
+        if item.get('catalog'):
+            found, mapping = product, pm
+        else:
+            vendor, mapping = link_vendor(store, item['vendor']), None
+            if vendor is None:
+                continue
+            found = Product(vendor=vendor, vendor_sku=item['item_id'], vendor_url=item['url'])   # never saved
         reads.append(_check_product(
-            store, {**line, 'linked': True, 'link_items': items, 'item_no': n}, product, item['url'], session, scrape=scrape))
+            store, {**line, 'linked': True, 'link_items': items, 'item_no': n}, found, item['url'], session, pm=mapping,
+            scrape=scrape))
         if not scrape or _makes_money(reads[-1]):
             break
     if len(reads) < 2:
@@ -520,7 +537,7 @@ def _laptop_can_try(line: dict) -> bool:
 
 
 def pick_item(reads: list, wait=None) -> dict:
-    """Which typed item of a SKU to buy: the first that is in stock and makes money.
+    """Which item of a SKU to buy: the first that is in stock and makes money.
 
     ``wait``: an item before it whose page could not be read goes first when this says so (the laptop opens it), so an
     alternative is not bought only because the scraper was refused. When none can be bought: the smallest loss (Force
@@ -540,7 +557,7 @@ _NOT_BOUGHT = {
 
 
 def _settle_items(line: dict) -> dict:
-    """The line with its item chosen for good. ``tried`` says why the other typed items are not used."""
+    """The line with its item chosen for good. ``tried`` says why the other items are not used."""
     reads = line.get('options')
     if not reads:
         return line
@@ -621,8 +638,8 @@ def _set_other_product(line: dict, shop: str, name: str, found: str, wanted: str
     line.update(
         result=LINE_OTHER_PRODUCT, vendor_price_cents=None, cost_cents=None, vendor_stock=None,
         shipping_cents=None, shipping_source='', shipping_text='',
-        message=f'the link has {name} {wanted}, {shop} opens {found} now; if it is the right product, correct the vendor link, '
-                'then Recheck')
+        opens=found, message=f'the link has {name} {wanted}, {shop} opens {found} now; if it is the right product, click Add '
+                             f'alternative and type {found}')
 
 
 def apply_reading(line: dict, got: dict, auto_buy: str, session: dict | None = None) -> dict:
@@ -1076,6 +1093,23 @@ def forced_late(check) -> bool:
     return bool(check.forced_at) and any(ln.get('late_accepted') for ln in check.lines_json or [])
 
 
+def can_say_item(check, line: dict) -> bool:
+    """Add item ID / Add alternative: the user can say which item this SKU is, or which other one to buy.
+
+    For a SKU that is not mapped, and for a US item that is out of stock or that became another product: the check or the
+    bot says so. Once items are saved they can always be changed."""
+    if line.get('linked') or line.get('result') == LINE_NOT_MAPPED:
+        return True
+    if line.get('auto_buy_vendor') not in ('amazon', 'ebay'):
+        return False
+    if line.get('result') in (LINE_OUT_OF_STOCK, LINE_OTHER_PRODUCT):
+        return True
+    sku = re.escape(str(line.get('sku') or '').strip().upper())
+    said = re.search(rf'(?:^|\s){sku}: ([^;]*)', check.purchase_error or '')      # as the bot's result is saved
+    return check.purchase_status == 'failed' and bool(said) and (
+        said.group(1).startswith('out_of_stock') or bool(_BOT_OTHER_PRODUCT.search(said.group(1))))
+
+
 def check_payload(check) -> dict | None:
     """What the Orders page shows for an order's check."""
     from .auto_purchase_jobs import may_be_paid
@@ -1086,7 +1120,7 @@ def check_payload(check) -> dict | None:
     return {
         'status': check.status,
         'reasons': check.reasons or [],
-        'lines': check.lines_json or [],
+        'lines': [{**ln, 'can_say_item': can_say_item(check, ln)} for ln in check.lines_json or []],
         'total_sale_cents': check.total_sale_cents,
         'fee_cents': check.fee_cents,
         'after_fees_cents': check.after_fees_cents,
