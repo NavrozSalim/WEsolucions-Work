@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from catalog.models import ProductMapping
-from listings.auto_purchase_check import apply_laptop_readings, can_force, check_order, check_payload
+from listings.auto_purchase_check import apply_laptop_readings, can_force, check_order
 from listings.auto_purchase_jobs import AutoPurchaseError
 from listings.models import Environment, MarketplaceOrder, OrderItemLink, OrderPurchaseCheck, OrderStatus
 from listings.order_item_links import parse_item
@@ -148,7 +148,8 @@ class ItemLinkTests(TestCase):
         ProductMapping.objects.create(store=self.store, product=product, marketplace_child_sku='ARSL-1-U')
         line = check_order(order).lines_json[0]
         self.assertEqual((line['vendor_id'], 'linked' in line), (ASIN, False))   # what was typed before is not used any more
-        self.save(order, EBAY_ID, code=409)   # mapped and in stock: not the user's to type
+        self.save(order, OTHER_ID)     # from a page that did not know the catalog product yet: an alternative of it
+        self.assertEqual([it['item_id'] for it in check_order(order).lines_json[0]['link_items']], [ASIN, OTHER_ID])
 
     def test_what_cannot_be_saved(self):
         order = self.order()
@@ -238,21 +239,36 @@ class ItemLinkTests(TestCase):
         product = Product.objects.create(vendor=self.amazon, vendor_sku=vendor_sku, owner=self.user, vendor_url=url)
         return ProductMapping.objects.create(store=self.store, product=product, marketplace_child_sku='ARSL-1-U')
 
-    def button(self, order):
-        return [ln['can_say_item'] for ln in check_payload(OrderPurchaseCheck.objects.get(order=order))['lines']]
-
-    def test_out_of_stock_and_product_changed_can_have_an_alternative(self):
+    def test_every_order_that_is_not_bought_can_have_an_alternative(self):
         self.mapped()
+        order, same, bought = self.order(), self.order('O2'), self.order('O3')
+        for found, want in ((live('10.00', 4), 'buyable'), (live('10.00', 0), 'blocked'), (self.changed(), 'blocked'),
+                            (live('40.00', 4), 'blocked'), (REFUSED, 'blocked')):
+            OrderItemLink.objects.all().delete()
+            for o in (order, same):
+                self.assertEqual(self.checked(o, **{ASIN: found})[0].status, want, found)
+            OrderPurchaseCheck.objects.filter(order=bought).update(purchase_status='purchased')
+            data, queued = self.save_all(order, 'catalog', [EBAY_ID], queued=True)
+            self.assertEqual(queued, {str(order.id), str(same.id)})   # the other order is ready too, and knows it at once
+            for o in (order, same):
+                line = OrderPurchaseCheck.objects.get(order=o).lines_json[0]
+                self.assertEqual([it['item_id'] for it in line['link_items']], ['CAT-1', EBAY_ID])
+            self.assertNotIn('linked', OrderPurchaseCheck.objects.get(order=bought).lines_json[0])
+            self.save_all(bought, 'catalog', [EBAY_ID], code=409)
+        # in stock: the catalog product is bought, the alternative is only kept for later
+        check, line, opened = self.checked(order, **{ASIN: live('10.00', 4), EBAY_ID: live('5.00', 4)})
+        self.assertEqual((check.status, line['vendor_id'], opened), ('buyable', 'CAT-1', 1))
+
+    def test_an_alternative_for_a_product_of_a_vendor_this_store_does_not_buy_from(self):
+        product = Product.objects.create(vendor=self.ebay, vendor_sku='CAT-2', owner=self.user,
+                                         vendor_url=f'https://www.ebay.com/itm/{EBAY_ID}')
+        ProductMapping.objects.create(store=self.store, product=product, marketplace_child_sku='ARSL-1-U')
+        set_auto_buy_entries(self.store, [('amazon', None)])
         order = self.order()
-        for found, want in ((live('10.00', 0), True), (self.changed(), True), (live('10.00', 4), False), (live('40.00', 4), False),
-                            (REFUSED, False)):
-            self.checked(order, **{ASIN: found})
-            self.assertEqual(self.button(order), [want], found)
-        for error, want in (('ARSL-1-U: out_of_stock (need 1)', True), ('X-ARSL-1-U: out_of_stock (need 1)', False),
-                            (f'ARSL-1-U: failed (Amazon opened ASIN B0TEST0002, this order needs {ASIN})', True),
-                            ('ARSL-1-U: failed (TimeoutError)', False)):
-            OrderPurchaseCheck.objects.filter(order=order).update(purchase_status='failed', purchase_error=error)
-            self.assertEqual(self.button(order), [want], error)
+        self.assertEqual(order.purchase_check.lines_json[0]['result'], 'other_vendor')
+        self.save_all(order, 'catalog', [ASIN])
+        check, line, _ = self.checked(order, **{ASIN: live('10.00', 4)})
+        self.assertEqual((check.status, line['vendor_id'], line['tried'][0]['why']), ('buyable', ASIN, 'not a vendor of this store'))
 
     def test_the_catalog_product_stays_first_and_the_alternative_is_bought_when_it_cannot(self):
         mapping = self.mapped()
@@ -264,8 +280,8 @@ class ItemLinkTests(TestCase):
         catalog = {'catalog': True, 'vendor_name': self.amazon.name, 'item_id': 'CAT-1', 'url': f'https://www.amazon.com/dp/{ASIN}'}
         ebay = {'vendor': 'ebay', 'item_id': EBAY_ID, 'url': f'https://www.ebay.com/itm/{EBAY_ID}'}
         for o in (order, same):   # shown at once
-            line = check_payload(OrderPurchaseCheck.objects.get(order=o))['lines'][0]
-            self.assertEqual((line['linked'], line['link_items'], line['can_say_item']), (True, [catalog, ebay], True))
+            line = OrderPurchaseCheck.objects.get(order=o).lines_json[0]
+            self.assertEqual((line['linked'], line['link_items']), (True, [catalog, ebay]))
         check, line, _ = self.checked(order, **{ASIN: live('10.00', 0), EBAY_ID: live('12.00', 4)})
         self.assertEqual((check.status, line['vendor_id'], line['item_no'], line['link_items']), ('buyable', EBAY_ID, 1, [catalog, ebay]))
         self.assertEqual([(t['vendor_id'], t['why']) for t in line['tried']], [('CAT-1', 'out of stock')])

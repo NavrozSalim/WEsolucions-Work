@@ -23,7 +23,7 @@ export function forceText(check) {
     };
 }
 
-const LINE_RESULT = {
+export const LINE_RESULT = {
     ok: { label: 'OK', cls: 'text-emerald-700 dark:text-emerald-400' },
     not_mapped: { label: 'Not mapped', cls: 'text-rose-600 dark:text-rose-400' },
     other_vendor: { label: 'Other vendor', cls: 'text-amber-700 dark:text-amber-300' },

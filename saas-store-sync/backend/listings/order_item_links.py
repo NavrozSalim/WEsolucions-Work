@@ -7,8 +7,8 @@ no catalog product is made, so the price and stock sync never touches the listin
 goes before it. US vendors only.
 
 "Add alternative": a SKU can have more items, in order. The check buys the first that is in stock and makes money
-(``pick_item`` in ``auto_purchase_check``). A catalog product that is out of stock or became another product can have
-alternatives too: it stays in the list (``CATALOG``), first unless the user puts an alternative before it.
+(``pick_item`` in ``auto_purchase_check``). A catalog product can have alternatives too: it stays in the list
+(``CATALOG``), first unless the user puts an alternative before it. Every order that is not bought yet has the button.
 """
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from .auto_purchase_check import (
     _AUTO_BUY_CODES,
     AUTO_BUY_LABELS,
     LINE_NOT_MAPPED,
-    can_say_item,
     catalog_item,
     queue_purchase_checks,
 )
@@ -88,23 +87,22 @@ def link_vendor(store, vendor_code: str):
 
 
 def _same_sku_orders(store, skus: set) -> list:
-    """Open orders of the store, not bought, with one of these SKUs on a line the user can say the item of."""
+    """Open orders of the store, not bought, with one of these SKUs."""
     checks = (
         OrderPurchaseCheck.objects.filter(order__store=store, order__is_history=False)
         .exclude(order__status__in=[OrderStatus.CANCELLED, OrderStatus.REFUNDED, OrderStatus.SHIPPING_COMPLETE])
         .exclude(purchase_status__in=PURCHASE_LOCKED)
-        .only('order_id', 'lines_json', 'purchase_status', 'purchase_error')
+        .values_list('order_id', 'lines_json')
     )
-    return [check.order_id for check in checks if _open_lines(check).keys() & skus]
+    return [order_id for order_id, lines in checks if _by_sku(lines).keys() & skus]
 
 
 def _sku(line: dict) -> str:
     return str(line.get('sku') or '').strip().upper()
 
 
-def _open_lines(check) -> dict:
-    """{SKU: line} of the lines the user can say the item of."""
-    return {_sku(ln): ln for ln in check.lines_json or [] if isinstance(ln, dict) and can_say_item(check, ln)}
+def _by_sku(lines) -> dict:
+    return {_sku(ln): ln for ln in lines or [] if isinstance(ln, dict)}
 
 
 def _has_catalog(line: dict) -> bool:
@@ -119,7 +117,7 @@ def _show_items(order_ids, saved: dict) -> None:
     for check in OrderPurchaseCheck.objects.select_for_update().filter(order_id__in=order_ids):
         for line in check.lines_json or []:
             link = saved.get(_sku(line))
-            if link is None or not can_say_item(check, line):
+            if link is None:
                 continue
             product = catalog_item(line) if _has_catalog(line) else None
             items = [product if it.get('catalog') else it for it in link.items(mapped=product is not None)]
@@ -163,7 +161,7 @@ def save_item_links(order, user, items) -> str:
     items = [it for it in items if isinstance(it, dict)] if isinstance(items, list) else []
     if not items:
         raise AutoPurchaseError(WHAT_TO_TYPE, 400)
-    buys_from, lines, new = auto_buy_vendor_codes(store), _open_lines(check), {}
+    buys_from, lines, new = auto_buy_vendor_codes(store), _by_sku(check.lines_json), {}
     for it in items:
         sku = str(it.get('sku') or '').strip().upper()
         if not sku:

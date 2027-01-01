@@ -1093,23 +1093,6 @@ def forced_late(check) -> bool:
     return bool(check.forced_at) and any(ln.get('late_accepted') for ln in check.lines_json or [])
 
 
-def can_say_item(check, line: dict) -> bool:
-    """Add item ID / Add alternative: the user can say which item this SKU is, or which other one to buy.
-
-    For a SKU that is not mapped, and for a US item that is out of stock or that became another product: the check or the
-    bot says so. Once items are saved they can always be changed."""
-    if line.get('linked') or line.get('result') == LINE_NOT_MAPPED:
-        return True
-    if line.get('auto_buy_vendor') not in ('amazon', 'ebay'):
-        return False
-    if line.get('result') in (LINE_OUT_OF_STOCK, LINE_OTHER_PRODUCT):
-        return True
-    sku = re.escape(str(line.get('sku') or '').strip().upper())
-    said = re.search(rf'(?:^|\s){sku}: ([^;]*)', check.purchase_error or '')      # as the bot's result is saved
-    return check.purchase_status == 'failed' and bool(said) and (
-        said.group(1).startswith('out_of_stock') or bool(_BOT_OTHER_PRODUCT.search(said.group(1))))
-
-
 def check_payload(check) -> dict | None:
     """What the Orders page shows for an order's check."""
     from .auto_purchase_jobs import may_be_paid
@@ -1120,7 +1103,7 @@ def check_payload(check) -> dict | None:
     return {
         'status': check.status,
         'reasons': check.reasons or [],
-        'lines': [{**ln, 'can_say_item': can_say_item(check, ln)} for ln in check.lines_json or []],
+        'lines': check.lines_json or [],
         'total_sale_cents': check.total_sale_cents,
         'fee_cents': check.fee_cents,
         'after_fees_cents': check.after_fees_cents,

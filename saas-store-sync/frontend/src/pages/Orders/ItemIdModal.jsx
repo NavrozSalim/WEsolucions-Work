@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { ArrowUp, ExternalLink, Link2, Plus, X } from 'lucide-react';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
-import { purchaseLocked } from './PurchaseCheck';
+import { LINE_RESULT, purchaseLocked } from './PurchaseCheck';
+import { usStatus } from './usStatus';
 
 /** "Add item ID": the user says which Amazon or eBay item a "Not mapped" SKU is; the app makes the link from it.
  *  Then the button is "Add alternative": more items of the SKU, in order. The first that is in stock and makes money is
- *  bought. A catalog product that is out of stock or became another product can have alternatives too. */
+ *  bought. A catalog product can have alternatives too. */
 
 const MAX_ITEMS = 5;   // the same as MAX_ITEMS in backend/listings/order_item_links.py
 
@@ -43,16 +44,16 @@ export function itemPreview(text) {
     return null;
 }
 
-/** The order's lines whose item the user can say, or which can have an alternative (can_say_item in
- *  backend/listings/auto_purchase_check.py decides). One per SKU. */
+/** The lines of an order that is not bought or completed yet: the user can say their item, or add an alternative.
+ *  US vendors only. One per SKU. */
 export function itemIdLines(order, storeVendors) {
     const check = order?.purchase_check;
-    if (!check || purchaseLocked(check) || order.is_history || ['cancelled', 'refunded'].includes(order.status)
+    if (!check || purchaseLocked(check) || !['ready', 'attention'].includes(usStatus(order).key)
         || !(storeVendors || []).some((v) => ['amazon', 'ebay'].includes(v))) return [];
     const seen = new Set();
     return (check.lines || []).filter((ln) => {
         const sku = (ln.sku || '').trim().toUpperCase();
-        if (!ln.can_say_item || seen.has(sku)) return false;
+        if (seen.has(sku)) return false;
         seen.add(sku);
         return true;
     });
@@ -159,7 +160,9 @@ export function ItemIdModal({ order, lines, loading, error, onClose, onSubmit })
                         return (
                             <div key={ln.sku || i} className="space-y-2">
                                 <p className="text-sm font-medium text-slate-900 dark:text-slate-100">{ln.title || ln.sku}</p>
-                                <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{ln.sku || 'No SKU'}{ln.quantity > 1 ? ` × ${ln.quantity}` : ''}</p>
+                                <p className="font-mono text-xs text-slate-500 dark:text-slate-400">{ln.sku || 'No SKU'}{ln.quantity > 1 ? ` × ${ln.quantity}` : ''}
+                                    {lines.length > 1 && LINE_RESULT[ln.result] && <span className={`font-sans ${LINE_RESULT[ln.result].cls}`}> · {LINE_RESULT[ln.result].label}</span>}
+                                </p>
                                 {list.map((value, n) => {
                                     const fromCatalog = value === CATALOG;
                                     const item = preview(ln, value);

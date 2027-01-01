@@ -2098,7 +2098,7 @@ export default function Orders() {
     const processAllList = processSelected
         ? readyToBuy.filter((o) => selectedSet.has(o.id))
         : processAllVendor ? readyToBuy.filter((o) => orderVendor(o) === processAllVendor) : readyToBuy;
-    // Add item ID for what is not mapped; Add alternative after it, and for out of stock and Product changed. ``small``: in the table.
+    // Add item ID for what is not mapped, else Add alternative (US orders that are not bought yet). ``small``: in the table.
     const itemIdButton = (order, { small = false } = {}) => (
         <ItemIdButton small={small} lines={itemIdLines(order, storeVendors)} onClick={() => openItemIds(order)} />
     );
