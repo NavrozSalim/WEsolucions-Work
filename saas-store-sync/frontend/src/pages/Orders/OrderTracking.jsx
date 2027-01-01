@@ -105,6 +105,40 @@ function SmallButton({ title, onClick, children, disabled = false }) {
     );
 }
 
+/** US stores: "Mark uploaded", for a number the user put on the marketplace order themselves. Undo takes it back. */
+function MarkUploadedButton({ row, uploadTo, onMarkUploaded, marking, compact }) {
+    const where = uploadTo || 'the marketplace';
+    if (row.upload_status === 'manual') {
+        return (
+            <span className="inline-flex min-w-0 items-center gap-1 text-xs">
+                <span className="inline-flex min-w-0 items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400" title={row.upload_note || `On ${where}`}>
+                    <CheckCircle2 className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{compact ? 'Uploaded' : `On ${where} · by you`}</span>
+                </span>
+                <button
+                    type="button"
+                    disabled={marking}
+                    onClick={() => onMarkUploaded(false)}
+                    title="Not uploaded after all: take the mark away"
+                    className="shrink-0 rounded px-1 text-slate-500 underline-offset-2 hover:underline disabled:opacity-50 dark:text-slate-400"
+                >
+                    {marking ? 'Saving…' : 'Undo'}
+                </button>
+            </span>
+        );
+    }
+    if (!row.can_mark_uploaded) return null;
+    return (
+        <SmallButton
+            title={`You put this number on the ${uploadTo || 'marketplace'} order yourself: the order becomes Completed`}
+            onClick={() => onMarkUploaded(true)}
+            disabled={marking}
+        >
+            {marking ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />} Mark uploaded
+        </SmallButton>
+    );
+}
+
 const UPLOAD_DONE = ['verified', 'already'];
 const UPLOAD_PROBLEM = ['failed', 'not_verified'];
 
@@ -137,10 +171,14 @@ function UploadedTick({ row, onMarkUploaded, marking, compact }) {
 }
 
 /** Upload to the marketplace: what the laptop did with this number, the Upload button (Kogan / Big W / Reverb / Etsy),
- *  and the "Uploaded on marketplace" tickbox (every marketplace). */
-export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploaded, marking, compact = false }) {
+ *  and the "Uploaded on marketplace" tickbox (every marketplace). ``markButton`` (US stores): a button instead of it. */
+export function UploadStatus({ row, uploadTo, onUpload, uploading, onMarkUploaded, marking, compact = false, markButton = false }) {
     const note = row.upload_note || '';
-    const tick = <UploadedTick compact={compact} row={row} onMarkUploaded={onMarkUploaded} marking={marking} />;
+    const button = markButton && onMarkUploaded;
+    const tick = button
+        ? <MarkUploadedButton compact={compact} row={row} uploadTo={uploadTo} onMarkUploaded={onMarkUploaded} marking={marking} />
+        : <UploadedTick compact={compact} row={row} onMarkUploaded={onMarkUploaded} marking={marking} />;
+    if (button && row.upload_status === 'manual') return tick;
     if (compact && row.upload_status === 'manual' && onMarkUploaded) return tick;
     if (row.upload_status === 'manual') {
         return (
@@ -267,7 +305,7 @@ function TrackingActions({ order, t, purchased, hasNumber, onGet, onReplace, com
     );
 }
 
-export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, onUpload, uploadingId, onMarkUploaded, markingUploadedId, trackingOnline = null }) {
+export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, onUpload, uploadingId, onMarkUploaded, markingUploadedId, trackingOnline = null, markButton = false }) {
     const compact = !!onShowAll;
     const t = order.tracking;
     if (!t) return <span className="text-xs text-slate-400">—</span>;
@@ -348,7 +386,7 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
                             ) : <span title={CELL_STATUS.partly.label}><AlertTriangle className="h-3.5 w-3.5 text-amber-500" /></span>
                         )}
                     </div>
-                    <div className={compact ? 'mt-1 flex items-center gap-1.5 whitespace-nowrap' : 'mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1'}>
+                    <div className={compact ? `mt-1 flex items-center gap-1.5 whitespace-nowrap ${markButton ? 'flex-wrap' : ''}` : 'mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1'}>
                     <p title={row.carrier || 'Carrier not shown'} className="flex min-w-0 items-center gap-1 pl-0.5 text-xs text-slate-500 dark:text-slate-400">
                         <span className="truncate">{row.carrier || 'Carrier not shown'}</span>
                         {row.source === 'user' && <span className="rounded bg-slate-100 px-1 text-xs dark:bg-slate-800">you</span>}
@@ -363,6 +401,7 @@ export function TrackingCell({ order, onShowAll, onReplace, onGet, gettingId, on
                     </p>
                     <UploadStatus
                         compact={compact}
+                        markButton={markButton}
                         row={row}
                         uploadTo={t.upload_to}
                         uploading={uploadingId === row.id}
@@ -397,7 +436,7 @@ const DETAIL_STATUS = {
 };
 
 /** Order details (Shipping / tracking card): the vendor's tracking numbers, where each came from, history. */
-export function TrackingDetails({ tracking, formatDate, onReplace, onUpload, uploadingId, onMarkUploaded, markingId, canEnter = false }) {
+export function TrackingDetails({ tracking, formatDate, onReplace, onUpload, uploadingId, onMarkUploaded, markingId, canEnter = false, markButton = false }) {
     const t = tracking;
     if (!t) return null;
     const current = t.current || [];
@@ -421,6 +460,7 @@ export function TrackingDetails({ tracking, formatDate, onReplace, onUpload, upl
                                 {row.created_at ? ` · ${formatDate(row.created_at)}` : ''}
                             </span>
                             <UploadStatus
+                                markButton={markButton}
                                 row={row}
                                 uploadTo={t.upload_to}
                                 uploading={uploadingId === row.id}
@@ -548,8 +588,10 @@ const US_CARRIERS = ['USPS', 'UPS', 'FedEx'];
 const OTHER_CARRIER = 'other';
 const usCarrier = (name) => US_CARRIERS.find((c) => c.toLowerCase() === (name || '').replace(/\s+/g, '').toLowerCase());
 
-/** ``usCarriers`` (US stores): the carrier is chosen from a list; else it is typed. */
-export function ReplaceTrackingModal({ open, order, tracking, loading, usCarriers = false, onClose, onSubmit }) {
+/** ``usCarriers`` (US stores): the carrier is chosen from a list; else it is typed. And a tick for a number the user
+ *  already put on the marketplace (``uploadTo``: its name). */
+export function ReplaceTrackingModal({ open, order, tracking, loading, usCarriers = false, uploadTo = '', onClose, onSubmit }) {
+    const [uploaded, setUploaded] = useState(false);
     const [number, setNumber] = useState('');
     const [carrier, setCarrier] = useState(''); // what is typed
     const [choice, setChoice] = useState(''); // what is chosen in the list
@@ -560,6 +602,7 @@ export function ReplaceTrackingModal({ open, order, tracking, loading, usCarrier
         setJustChose(false);
         if (!open) return;
         setNumber('');
+        setUploaded(false);
         const known = usCarrier(tracking?.carrier);
         setChoice(known || (tracking?.carrier ? OTHER_CARRIER : ''));
         setCarrier(usCarriers && known ? '' : tracking?.carrier || '');
@@ -583,7 +626,7 @@ export function ReplaceTrackingModal({ open, order, tracking, loading, usCarrier
             setError('Write the carrier name.');
             return;
         }
-        onSubmit({ tracking_number: number.trim(), carrier: typed ? carrier.trim() : choice, tracking_id: tracking?.id || '' });
+        onSubmit({ tracking_number: number.trim(), carrier: typed ? carrier.trim() : choice, tracking_id: tracking?.id || '', ...(uploaded ? { uploaded: true } : {}) });
     };
 
     return (
@@ -632,6 +675,17 @@ export function ReplaceTrackingModal({ open, order, tracking, loading, usCarrier
                             placeholder={usCarriers ? 'Write the carrier name' : 'e.g. Australia Post'}
                             autoFocus={usCarriers && justChose}
                         />
+                    )}
+                    {usCarriers && (
+                        <label className="flex cursor-pointer items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
+                            <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-accent-600"
+                                checked={uploaded}
+                                onChange={(e) => setUploaded(e.target.checked)}
+                            />
+                            <span>I already put this number on {uploadTo || 'the marketplace'}. The order becomes Completed.</span>
+                        </label>
                     )}
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                         The Tracking Bot does not change a number you entered.

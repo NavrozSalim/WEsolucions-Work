@@ -175,8 +175,8 @@ class ProfitSheetTests(TestCase):
                             ('5', OrderStatus.SHIPPING_COMPLETE)):
             MarketplaceOrder.objects.filter(external_order_key=key).update(status=status)
         self.assertEqual(self.statuses(store), {
-            '1': 'Paid, not checked yet', '2': 'Cancelled · order total $40.83', '3': 'Refunded · order total $40.83',
-            '4': 'Not paid yet · order total $40.83', '5': 'Shipping complete'})
+            '1': 'Needs attention · Paid, not checked yet', '2': 'Cancelled · order total $40.83', '3': 'Refunded · order total $40.83',
+            '4': 'Not paid yet · order total $40.83', '5': 'Completed · Shipping complete'})
         ws = self.export(store)[0].active
         self.assertEqual({r[3]: r[10:13] for r in ws.iter_rows(min_row=2, values_only=True)}, {
             '1': (37.38, 0, 3.45), '5': (37.38, 0, 3.45), **{key: (0, None, None) for key in '234'}})
@@ -188,14 +188,14 @@ class ProfitSheetTests(TestCase):
         order, line = MarketplaceOrder.objects.get(), {'sku': 'ARSL-TEST1-U'}
         noon = datetime(2026, 12, 12, 17, tzinfo=timezone.utc)
         for line_fields, fields, want in (
-            ({}, {'purchase_status': '', 'status': 'checking'}, 'Checking'),
+            ({}, {'purchase_status': '', 'status': 'checking'}, 'Ready to buy · Checking'),
             ({}, {'purchase_status': ''}, 'Ready to buy, not bought yet'),
             ({}, {'purchase_status': '', 'status': 'blocked', 'reasons': ['Out of stock', 'Loss: earning -2.10']},
-             'Cannot be bought: Out of stock; Loss: earning -2.10'),
-            ({}, {'purchase_status': 'queued'}, 'Waiting to buy'),
-            ({}, {'purchase_status': 'purchasing'}, 'Buying now'),
+             'Needs attention · Cannot be bought: Out of stock; Loss: earning -2.10'),
+            ({}, {'purchase_status': 'queued'}, 'Ready to buy · Waiting to buy'),
+            ({}, {'purchase_status': 'purchasing'}, 'Ready to buy · Buying now'),
             ({}, {'purchase_status': 'failed', 'purchase_error': 'Delivery too late,\nnot bought'},
-             'Purchase failed: Delivery too late, not bought'),
+             'Needs attention · Purchase failed: Delivery too late, not bought'),
             ({'delivery_date': '2026-12-18', 'delivery_days': 6}, {'purchased_at': noon},
              'Purchased on 12 Dec 2026 · expected delivery 18 Dec 2026 · no tracking yet'),
             ({'delivery_date': '2026-12-24', 'delivery_days': 12}, {'purchased_at': noon, 'purchase_error': 'Check it.'},
@@ -234,7 +234,37 @@ class ProfitSheetTests(TestCase):
         OrderShipment.objects.create(order=order, tracking_number='1ZTEST2', carrier='UPS', status='submitted')
         MarketplaceOrder.objects.update(status=OrderStatus.SHIPPING_COMPLETE)
         self.assertEqual(self.statuses(store), {'90000001': (
-            'Shipping complete · Purchased · tracking 9400TEST1 (USPS), on Reverb · tracking 1ZTEST2 (UPS), on Reverb')})
+            'Completed · Shipping complete · Purchased · tracking 9400TEST1 (USPS), on Reverb · tracking 1ZTEST2 (UPS), on Reverb')})
+
+    def test_the_four_statuses_of_a_us_store_in_the_file_and_as_its_filter(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, *(reverb_row(str(n)) for n in range(1, 7)))
+        orders = {o.external_order_key: o for o in MarketplaceOrder.objects.all()}
+        line = {'sku': 'ARSL-TEST1-U'}
+        self.bought(orders['1'], line, purchase_status='')
+        self.bought(orders['2'], line)
+        self.bought(orders['3'], line)
+        OrderTracking.objects.create(order=orders['3'], tracking_number='94003', carrier='USPS', upload_status='manual')
+        self.bought(orders['4'], line)
+        OrderTracking.objects.create(order=orders['4'], tracking_number='94004', carrier='USPS', upload_status='failed')
+        self.bought(orders['5'], line, purchase_status='', status='blocked', reasons=['Not mapped: X'])
+        MarketplaceOrder.objects.filter(external_order_key='6').update(status=OrderStatus.CANCELLED)
+        for status, want in (
+            ('ready', {'1': 'Ready to buy, not bought yet'}),
+            ('purchased', {'2': 'Purchased · no tracking yet'}),
+            ('completed', {'3': 'Completed · Purchased · tracking 94003 (USPS), on Reverb'}),
+            ('attention', {'4': 'Needs attention · Purchased · tracking 94004 (USPS), upload to Reverb failed',
+                           '5': 'Needs attention · Cannot be bought: Not mapped: X'}),
+        ):
+            self.assertEqual(self.statuses(store, status=status), want)
+        self.assertEqual(len(self.statuses(store)), 6)
+
+    def test_an_au_store_keeps_its_own_words(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row())
+        self.bought(MarketplaceOrder.objects.get(), {'sku': 'ARSL-TEST1-U'}, purchase_status='failed', purchase_error='Out of stock')
+        Store.objects.update(region='AU', auto_buy_vendor='amazon_au')
+        self.assertEqual(self.statuses(store), {'90000001': 'Purchase failed: Out of stock'})
 
     def test_status_has_the_arrival_day_of_the_vendors_page(self):
         store = self.store('reverb')

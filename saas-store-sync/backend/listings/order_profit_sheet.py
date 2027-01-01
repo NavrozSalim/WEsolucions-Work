@@ -25,6 +25,7 @@ from .export_xlsx import _customer_name, _workbook_response_bytes
 from .models import OrderStatus, PurchaseCheckStatus, PurchaseStatus, TrackingStatus
 from .order_service import _order_dates, build_order_details
 from .order_sheet import apply_order_edits
+from .us_order_status import LABELS, UPLOAD_FAILED, UPLOADED, has_us_statuses, us_status
 
 MARKETPLACES = {'reverb': 'Reverb', 'etsy': 'Etsy'}
 MONEY = '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)'
@@ -231,6 +232,7 @@ _MARKETPLACE_WORDS = {
     OrderStatus.CANCELLED: 'Cancelled', OrderStatus.REFUNDED: 'Refunded', OrderStatus.SENT: 'Sent',
     OrderStatus.SHIPPING_SUBMITTED: 'Shipping submitted', OrderStatus.SHIPPING_COMPLETE: 'Shipping complete',
 }
+NOT_THIS_ITEM = 'This item is not bought, only the others of the order'
 _NO_TRACKING_WORDS = {
     TrackingStatus.NOT_SHIPPED: 'not shipped by the vendor yet', TrackingStatus.CANCELLED: 'cancelled at the vendor',
     TrackingStatus.FAILED: 'tracking could not be read',
@@ -272,11 +274,12 @@ def _trackings(order, bought: dict) -> list[str]:
         shipment = sent.pop(t.tracking_number.casefold(), None)
         if bought['tid'] and t.vendor_order_number and t.vendor_order_number not in bought['tid']:
             continue   # the package of another item
-        done = shipment is not None or t.upload_status in ('manual', 'verified', 'already')
-        out.append((t.tracking_number, t.carrier, _arrival(t.arrival), done))
-    out += [(s.tracking_number, s.carrier, '', True) for s in sent.values()]
-    return [f'tracking {number}' + (f' ({carrier})' if carrier else '') + (f', {arrives}' if arrives else '')
-            + (f', on {portal}' if done else '') for number, carrier, arrives, done in out]
+        done = shipment is not None or t.upload_status in UPLOADED
+        where = f', on {portal}' if done else f', upload to {portal} failed' if t.upload_status in UPLOAD_FAILED else ''
+        out.append((t.tracking_number, t.carrier, _arrival(t.arrival), where))
+    out += [(s.tracking_number, s.carrier, '', f', on {portal}') for s in sent.values()]
+    return [f'tracking {number}' + (f' ({carrier})' if carrier else '') + (f', {arrives}' if arrives else '') + where
+            for number, carrier, arrives, where in out]
 
 
 def _buying(order, check, bought: dict, is_open: bool, newer_day: bool = False) -> list[str]:
@@ -292,7 +295,7 @@ def _buying(order, check, bought: dict, is_open: bool, newer_day: bool = False) 
     if state == PurchaseStatus.PURCHASED:
         note = [f'note: {_short(check.purchase_error)}'] if check.purchase_error else []
         if not bought['bought']:
-            return ['This item is not bought, only the others of the order', *note]
+            return [NOT_THIS_ITEM, *note]
         when = _day_text(store_today(order.store, check.purchased_at)) if check.purchased_at else ''
         out = ['Purchased' + (' by you' if check.purchased_manually else '') + (f' on {when}' if when else '')]
         arrives = '' if check.purchased_manually or newer_day else _day_text(line.get('delivery_date'))
@@ -315,7 +318,8 @@ def _buying(order, check, bought: dict, is_open: bool, newer_day: bool = False) 
 
 
 def order_status(order, check, bought: dict, total_cents: int | None) -> str:
-    """The Status column of one item, most important first: 'Purchased on 12 Dec 2026 · expected delivery 18 Dec 2026 · ...'."""
+    """The Status column of one item, most important first: 'Purchased on 12 Dec 2026 · expected delivery 18 Dec 2026 · ...'.
+    In a US store that buys by itself it starts with the order's status on the Orders page ('Completed · Purchased on ...')."""
     from .order_file_import import is_waiting_for_payment
 
     word = 'Not paid yet' if is_waiting_for_payment(order) else _MARKETPLACE_WORDS.get(order.status, '')
@@ -341,6 +345,9 @@ def order_status(order, check, bought: dict, total_cents: int | None) -> str:
             parts.append('more packages to ship' + (f', {arrives}' if arrives else ''))
         elif not trackings and (not word or check.tracking_status == TrackingStatus.CANCELLED):
             parts.append(_NO_TRACKING_WORDS.get(check.tracking_status, 'no tracking yet') + (f', {arrives}' if arrives else ''))
+    first = LABELS.get(us_status(order, check), '') if has_us_statuses(order.store) else ''
+    if first and not parts[0].startswith((first, NOT_THIS_ITEM)):
+        parts.insert(0, first)
     return ' · '.join(parts)
 
 

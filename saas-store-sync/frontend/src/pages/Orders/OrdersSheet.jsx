@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { trackingArrival, trackingText } from './OrderTracking';
 import { forceText } from './PurchaseCheck';
+import { usStatus } from './usStatus';
 
 // Orders Sheet: the orders on this page as a spreadsheet. Type, paste (from Excel or Google
 // Sheets), clear, undo; every change saves at once. Customer, address and notes edits are kept
@@ -80,6 +81,10 @@ function problem(o) {
     else if (pc.purchase_status === 'purchased') text = pc.purchase_error;
     else if (pc.purchase_status === 'failed') text = [pc.may_be_paid ? 'May be paid, check the vendor.' : '', pc.purchase_error].filter(Boolean).join(' ');
     else if (pc.status && !['checking', 'buyable', 'not_checked'].includes(pc.status)) text = (pc.reasons || []).join(' · ') || 'Blocked';
+    if (!text && pc.purchase_status === 'purchased') {    // cancelled at the vendor, or the tracking upload failed
+        const s = usStatus(o);
+        if (s.key === 'attention') text = s.full && s.full !== s.why ? `${s.why}: ${s.full}` : s.why;
+    }
     return (text || '').replace(/\s+/g, ' ').trim();
 }
 

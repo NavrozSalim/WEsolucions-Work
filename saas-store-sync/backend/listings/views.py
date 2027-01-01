@@ -30,6 +30,7 @@ from . import (
     photo_upload,
     shipping_service,
     ticket_service,
+    us_order_status,
 )
 from .errors import MarketplaceError
 from .models import (
@@ -1848,7 +1849,8 @@ class StoreTrackingCouriersView(APIView):
 
 class StoreOrderTrackingView(APIView):
     """Replace a tracking number (or add one): ``tracking_id`` of the number to replace, ``tracking_number``,
-    optional ``carrier``. The old number is kept as history; the bot no longer changes this order."""
+    optional ``carrier``. The old number is kept as history; the bot no longer changes this order.
+    ``uploaded`` true: the user put this number on the marketplace already, as "Mark uploaded"."""
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def post(self, request, store_pk, pk):
@@ -1864,13 +1866,14 @@ class StoreOrderTrackingView(APIView):
         tracking_id = (str(request.data.get('tracking_id') or '').strip()) or None
         try:
             new = replace_tracking(order, request.user, request.data.get('tracking_number'),
-                                   request.data.get('carrier'), tracking_id)
+                                   request.data.get('carrier'), tracking_id,
+                                   uploaded=request.data.get('uploaded') is True)
         except AutoPurchaseError as exc:
             return Response({'detail': str(exc)}, status=exc.status_code)
         except ValidationError:
             return Response({'detail': 'That tracking number was not found. Reload the page.'},
                             status=status.HTTP_404_NOT_FOUND)
-        what = 'replaced' if new.replaces_id else 'saved'
+        what = ('replaced' if new.replaces_id else 'saved') + (' and marked as uploaded' if new.upload_status else '')
         return _tracking_response(order, f'Tracking {new.tracking_number} {what} for {order.invoice_number}.')
 
 
@@ -2072,8 +2075,9 @@ def _query_days(request) -> tuple:
 class StoreOrdersExportView(APIView):
     """Download store orders as an Excel (.xlsx) file.
 
-    Optional: ``?status=paid`` (any local OrderStatus value, or ``open`` = new and paid) and ``?date_from`` /
-    ``?date_to``, the days of the file's Date column, both included.
+    Optional: ``?status=paid`` (any local OrderStatus value, or ``open`` = new and paid; US stores that buy by themselves:
+    ready, purchased, completed or attention, see ``us_order_status``) and ``?date_from`` / ``?date_to``, the days of the
+    file's Date column, both included.
     Reverb and Etsy stores get the monthly sales and purchase sheet (``order_profit_sheet``).
     """
     permission_classes = [IsAuthenticated, HasOrdersPermission]
@@ -2092,9 +2096,12 @@ class StoreOrdersExportView(APIView):
         )
         status_filter = (request.query_params.get('status') or '').strip().lower()
         filtered = bool(status_filter) and status_filter not in ('all', '*')
-        if filtered:
+        four = filtered and status_filter in us_order_status.LABELS and us_order_status.has_us_statuses(store)
+        if filtered and not four:
             qs = qs.filter(status__in=[OrderStatus.NEW, OrderStatus.PAID] if status_filter == 'open' else [status_filter])
         orders = list(qs)
+        if four:
+            orders = [o for o in orders if us_order_status.us_status(o, getattr(o, 'purchase_check', None)) == status_filter]
 
         sales_sheet = order_profit_sheet.marketplace_code(store) in order_profit_sheet.MARKETPLACES
         period = order_profit_sheet.days_text(first, last)

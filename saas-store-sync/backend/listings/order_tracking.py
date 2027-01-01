@@ -646,9 +646,10 @@ def mark_uploaded(order, user, tracking_id, uploaded: bool = True):
     return tracking
 
 
-def replace_tracking(order, user, number: str, carrier: str = '', tracking_id=None):
+def replace_tracking(order, user, number: str, carrier: str = '', tracking_id=None, uploaded: bool = False):
     """The user types a tracking number: it replaces ``tracking_id`` (kept as history) or is added.
-    The Tracking Bot does not change an order that has a number the user entered."""
+    The Tracking Bot does not change an order that has a number the user entered.
+    ``uploaded``: the user put it on the marketplace already (``mark_uploaded``)."""
     from .models import OrderPurchaseCheck, OrderTracking, TrackingStatus
 
     number = ' '.join(str(number or '').split())[:255]
@@ -677,6 +678,8 @@ def replace_tracking(order, user, number: str, carrier: str = '', tracking_id=No
                                    + (f'you replaced {old.tracking_number} with {number}' if old
                                       else f'you entered {number}'))
             check.save(update_fields=['tracking_status', 'tracking_note', 'updated_at'])
+        if uploaded:
+            new = mark_uploaded(order, user, new.id)
     return new
 
 

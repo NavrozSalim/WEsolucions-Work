@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Pencil, RefreshCw, ScanSearch, ShoppingCart, Square } from 'lucide-react';
+import { usStatus } from './usStatus';
 
 /** Auto Purchasing: stock / profit check for one order, with Process and Force process. */
 
@@ -204,6 +205,47 @@ export function PurchaseStatusSummary({ check, statusLabel, statusTone = 'grey',
                             {(check || i > 0) ? ' · ' : ''}{d}
                         </span>
                     ))}
+                    {extra}
+                </p>
+            )}
+            {action}
+        </div>
+    );
+}
+
+const usMoney = (cents) => `${Number(cents) < 0 ? '-' : ''}$${(Math.abs(Number(cents)) / 100).toFixed(2)}`;
+const US_TONE = { ready: 'green', purchased: 'blue', completed: 'green', attention: 'red' };
+
+/** US stores: one of the four statuses, and one line with the vendor's order number, or why it needs attention. */
+export function UsStatusSummary({ order, extra = null, action = null, newerDay = false }) {
+    const s = usStatus(order);
+    const check = order.purchase_check;
+    const bought = check?.purchase_status === 'purchased';
+    const detail = [];
+    if (s.why) detail.push(s.why);
+    if (s.key === 'ready' && !s.why && check?.earning_cents != null) detail.push(`earns ${usMoney(check.earning_cents)}`);
+    if (bought && check.vendor_order_number) detail.push(check.vendor_order_number);
+    if (bought && check.purchased_manually) detail.push('by you');
+    const delivery = bought && s.key === 'purchased' && !newerDay ? check.delivery : null;
+    const note = bought && check.purchase_error ? check.purchase_error : '';
+    return (
+        <div className="min-w-0 space-y-0.5 leading-5">
+            <span title={s.full || s.label} className={`${PILL} max-w-full align-middle ${PILL_TONE[US_TONE[s.key] || 'grey']} ${s.key === 'completed' ? 'font-semibold' : ''}`}>
+                {s.busy && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
+                {s.key === 'completed' && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                <span className="truncate">{s.label}{note ? ' (!)' : ''}</span>
+            </span>
+            {(detail.length > 0 || delivery?.date || extra) && (
+                <p
+                    title={[s.full || s.why, ...detail.slice(s.why ? 1 : 0), note].filter(Boolean).join('\n')}
+                    className="line-clamp-2 text-xs leading-snug text-slate-500 dark:text-slate-400"
+                >
+                    {detail.join(' · ')}
+                    {delivery?.date && (
+                        <span className={delivery.late ? 'text-amber-600 dark:text-amber-400' : ''}>
+                            {detail.length > 0 ? ' · ' : ''}Arrives {deliveryDay(delivery.date)}
+                        </span>
+                    )}
                     {extra}
                 </p>
             )}

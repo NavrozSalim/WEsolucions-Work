@@ -160,6 +160,11 @@ Other folders next to them, so nobody is confused:
   cannot be taken back; TBA numbers are never uploaded. Carrier names: USPS, UPS, FedEx, DHL; another name for one is saved
   in Upload tracking, Couriers. The forms come from the shops' help pages, the first real tries are open. Etsy does not use
   the orders extension for it, so nobody has to click a reload arrow.
+- US stores that buy by themselves have four order statuses on Orders and in the Excel (the owner's rule, 2027-01-01): Ready to
+  buy (has its vendor link, also while it is checked or bought), Purchased, Completed (the tracking is on the marketplace: by
+  the bot or "Mark uploaded", or the marketplace says shipped) and Needs attention (anything that failed, or no vendor link).
+  Cancelled, refunded, not paid and history orders have none and are only under All. The rule is written twice: `usStatus.js`
+  (page) and `listings/us_order_status.py` (Excel); change both. AU stores keep their own statuses and the Uploaded switch.
 - US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for
   that store and says so (`purchase_account_for` in `listings/auto_purchase_jobs.py`). AU still takes the first one. This
   and "is the laptop of the store online" run in the order check too, so a change there needs Main **and** 144.

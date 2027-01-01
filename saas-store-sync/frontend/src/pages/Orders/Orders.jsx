@@ -64,7 +64,8 @@ import {
     submitOrderShipping,
 } from '../../services/listingService';
 import ConfirmModal from '../../components/ui/ConfirmModal';
-import { AttentionNote, forceText, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSummary, purchaseLocked } from './PurchaseCheck';
+import { AttentionNote, forceText, PurchaseCheckBadge, PurchaseCheckPanel, PurchaseStatusSummary, purchaseLocked, UsStatusSummary } from './PurchaseCheck';
+import { US_FILTERS, usStatus } from './usStatus';
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal, trackingArrival } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
@@ -138,6 +139,8 @@ function money(cents, currency = 'AUD') {
 const MYDEAL_TZ = 'Australia/Sydney';
 const US_TZ = 'America/New_York';
 
+const US_FILTER_OPTIONS = Object.entries(US_FILTERS);
+
 // ---- Status filter for auto-buy stores: what the bots (or the user) did with each order ----
 
 /** Buying state: not_checked / checking / buyable / blocked / queued / purchasing / purchased / failed. */
@@ -198,6 +201,10 @@ const BOT_FILTERS = {
     'up:failed': { group: 'Marketplace upload', label: 'Upload failed', match: (o) => live(o) && uploadState(o) === 'failed' },
     history: { group: 'History', label: 'History orders', match: (o) => !!o.is_history },
 };
+
+/** Every filter that is worked out on this page: the US stores' four statuses and the other stores' bot filters. */
+const PAGE_FILTERS = { ...BOT_FILTERS, ...US_FILTERS };
+const usSheetStatus = (o) => usStatus(o).label;
 
 const BUNNINGS_FALLBACK_CARRIERS = [
     { code: 'AUSPOST', name: 'Australia Post' },
@@ -1000,7 +1007,7 @@ function InfoRow({ label, children }) {
     );
 }
 
-function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateTimeZone, onRecheck, recheckingId, onProcess, onForce, processingId, onStop, stoppingId, onSaveVendorNumber, savingVendorNumberId, onRecheckOrderId, recheckingOrderIdId, onReplaceTracking, onUploadTracking, uploadingTrackingId, onMarkPurchased, markingPurchasedId, onMarkUploaded, markingUploadedId, itemIdButton = null }) {
+function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateTimeZone, onRecheck, recheckingId, onProcess, onForce, processingId, onStop, stoppingId, onSaveVendorNumber, savingVendorNumberId, onRecheckOrderId, recheckingOrderIdId, onReplaceTracking, onUploadTracking, uploadingTrackingId, onMarkPurchased, markingPurchasedId, onMarkUploaded, markingUploadedId, markButton = false, itemIdButton = null }) {
     const d = orderDetails(order);
     const customer = d.customer || {};
     const shippingAddr = formatAddress(d.shippingAddress);
@@ -1258,6 +1265,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                             uploadingId={uploadingTrackingId}
                             onMarkUploaded={onMarkUploaded ? (t, v) => onMarkUploaded(order, t, v) : null}
                             markingId={markingUploadedId}
+                            markButton={markButton}
                             canEnter={order.purchase_check?.purchase_status === 'purchased'}
                         />
                     )}
@@ -1401,7 +1409,7 @@ export default function Orders() {
     const [statusFilter, setStatusFilter] = useState(() => {
         if (initialStatus === 'open' || initialStatus === 'all') return initialStatus === 'open' ? 'open' : 'all';
         if (Object.prototype.hasOwnProperty.call(STATUS_LABELS, initialStatus)) return initialStatus;
-        if (BOT_FILTERS[initialStatus]) return initialStatus;
+        if (PAGE_FILTERS[initialStatus]) return initialStatus;
         return 'all';
     });
     const [customerSearch, setCustomerSearch] = useState('');
@@ -1711,9 +1719,17 @@ export default function Orders() {
             .then((res) => {
                 const tr = res.data?.tracking;
                 if (tr) setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, tracking: tr } : o)));
+                // US: the order can leave the list that is shown, so say where it went.
+                if (selectedStoreData?.timezone === US_TZ) {
+                    setMessage({
+                        text: uploaded ? `Order ${order.invoice_number}: ${row.tracking_number} is marked as uploaded. The order is Completed.`
+                            : `Order ${order.invoice_number}: the mark is taken away.`,
+                        variant: 'success',
+                    });
+                }
             })
             .catch((err) => {
-                setMessage({ text: err.response?.data?.detail || 'Could not save the tickbox.', variant: 'error' });
+                setMessage({ text: err.response?.data?.detail || 'Could not save it.', variant: 'error' });
             })
             .finally(() => setMarkingUploadedId(null));
     };
@@ -2223,6 +2239,9 @@ export default function Orders() {
     const canCancel = marketplaceCode !== 'etsy' && marketplaceCode !== 'shopify';
     const orderIdLabel = isReverb || isBunnings ? 'Order ID' : 'Invoice';
     const isUsStore = selectedStoreData?.timezone === US_TZ;
+    // US stores that buy by themselves have only four statuses (usStatus.js).
+    const fourStatuses = isUsStore && !!selectedStoreData?.auto_buy_vendor;
+    const statusText = fourStatuses ? usSheetStatus : sheetStatus;
     // The store's fetch laptop puts the tracking on Reverb or Etsy, only on a click.
     const uploadsByFetchLaptop = isUsStore && ['reverb', 'etsy'].includes((selectedStoreData?.marketplace_code || '').toLowerCase());
     const orderDateTz = isMydeal ? MYDEAL_TZ : isUsStore ? US_TZ : undefined;
@@ -2232,8 +2251,8 @@ export default function Orders() {
         if (statusFilter && statusFilter !== 'all') {
             if (statusFilter === 'open') {
                 list = list.filter((o) => o.status === 'new' || o.status === 'paid');
-            } else if (BOT_FILTERS[statusFilter]) {
-                list = list.filter(BOT_FILTERS[statusFilter].match);
+            } else if (PAGE_FILTERS[statusFilter]) {
+                list = list.filter(PAGE_FILTERS[statusFilter].match);
             } else {
                 list = list.filter((o) => o.status === statusFilter);
             }
@@ -2253,8 +2272,8 @@ export default function Orders() {
     const filteredOrders = useMemo(() => {
         if (!sheetFilterOn) return baseFilteredOrders;
         return baseFilteredOrders.filter((o) => keepIds.has(o.id)
-            || colFilterKeys.every((k) => colFilters[k].includes(sheetCellValue(o, k, sheetStatus, isUsStore))));
-    }, [baseFilteredOrders, colFilters, keepIds, sheetFilterOn, isUsStore]); // eslint-disable-line react-hooks/exhaustive-deps
+            || colFilterKeys.every((k) => colFilters[k].includes(sheetCellValue(o, k, statusText, isUsStore))));
+    }, [baseFilteredOrders, colFilters, keepIds, sheetFilterOn, isUsStore, statusText]); // eslint-disable-line react-hooks/exhaustive-deps
     // Desktop table: optional columns only show when an order on screen uses them.
     const showVendorPo = filteredOrders.some((o) => (o.vendor_pos || []).length > 0);
     const showTicketCol = filteredOrders.some((o) => Array.isArray(o.related_tickets) && o.related_tickets.length > 0);
@@ -2285,6 +2304,14 @@ export default function Orders() {
     }, [expandedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const statusFilterOptions = useMemo(() => {
+        if (fourStatuses) {
+            const past = orders.filter(BOT_FILTERS.history.match).length;
+            return [
+                { value: 'all', label: 'All statuses' },
+                ...US_FILTER_OPTIONS.map(([value, f]) => ({ value, label: `${f.label} (${orders.filter(f.match).length})` })),
+                ...(past ? [{ value: 'history', label: `History orders (${past})` }] : []),
+            ];
+        }
         const present = new Set(orders.map((o) => o.status).filter(Boolean));
         const opts = [
             { value: 'all', label: 'All statuses' },
@@ -2310,7 +2337,7 @@ export default function Orders() {
             });
         }
         return opts;
-    }, [orders, statusFilter, selectedStoreData?.auto_buy_vendor]);
+    }, [orders, statusFilter, selectedStoreData?.auto_buy_vendor, fourStatuses]);
 
     // Quick status tabs above the table (the Status dropdown keeps every filter).
     // Counts follow the vendor filter and the search box, so a tab's number matches the rows it shows.
@@ -2319,6 +2346,12 @@ export default function Orders() {
         const base = orders.filter((o) => (!vendorFiltered || vendorKey(o) === vendorFilter)
             && (!query || orderMatchesCustomerSearch(o, query)));
         const count = (fn) => base.filter(fn).length;
+        if (fourStatuses) {
+            return [
+                { value: 'all', label: 'All', count: base.length },
+                ...US_FILTER_OPTIONS.map(([value, f]) => ({ value, label: f.label, count: count(f.match) })),
+            ];
+        }
         if (selectedStoreData?.auto_buy_vendor) {
             const tabs = [{ value: 'all', label: 'All', count: base.length }];
             [
@@ -2342,7 +2375,7 @@ export default function Orders() {
             if (n > 0 || statusFilter === key) tabs.push({ value: key, label: STATUS_LABELS[key], count: n });
         });
         return tabs;
-    }, [orders, statusFilter, selectedStoreData?.auto_buy_vendor, vendorFiltered, vendorFilter, customerSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [orders, statusFilter, selectedStoreData?.auto_buy_vendor, fourStatuses, vendorFiltered, vendorFilter, customerSearch]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <div className={`@container/orders w-full min-w-0 space-y-4 wrap-anywhere ${canSelect && selectedIds.length ? 'pb-52 sm:pb-28 xl:pb-20' : ''}`}>
@@ -2919,7 +2952,7 @@ export default function Orders() {
                                 <OrdersSheet
                                     orders={pagedOrders}
                                     onSave={saveSheet}
-                                    statusText={sheetStatus}
+                                    statusText={statusText}
                                     usDates={isUsStore}
                                     etsy={marketplaceCode === 'etsy'}
                                     rowOffset={pageStart}
@@ -2999,9 +3032,11 @@ export default function Orders() {
                                                     <p className="text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                                                         {money(o.details?.totals?.totalCents ?? o.total_amount_cents, currency)}
                                                     </p>
-                                                    <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[o.status] || STATUS_STYLES.new}`}>
-                                                        {STATUS_LABELS[o.status] || o.status}
-                                                    </span>
+                                                    {!fourStatuses && (
+                                                        <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[o.status] || STATUS_STYLES.new}`}>
+                                                            {STATUS_LABELS[o.status] || o.status}
+                                                        </span>
+                                                    )}
                                                     {Number(o.refunded_amount_cents) > 0 && (
                                                         <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                                                             {money(o.refunded_amount_cents, currency)} refunded
@@ -3011,11 +3046,15 @@ export default function Orders() {
                                             </div>
                                             {showTracking && o.tracking && (
                                                 <div className="mt-2">
-                                                    <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots?.tracking ? !!bots.tracking.online : null} />
+                                                    <TrackingCell order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markButton={isUsStore} markingUploadedId={markingUploadedId} trackingOnline={bots?.tracking ? !!bots.tracking.online : null} />
                                                 </div>
                                             )}
                                             {/* The purchase badge can be long, so it gets its own full-width row. */}
-                                            {o.purchase_check && (
+                                            {fourStatuses ? (
+                                                <div className="mt-2">
+                                                    <UsStatusSummary order={o} newerDay={!!trackingArrival(o)} action={itemIdButton(o, { missingOnly: true })} />
+                                                </div>
+                                            ) : o.purchase_check && (
                                                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                                     <PurchaseCheckBadge check={o.purchase_check} newerDay={!!trackingArrival(o)} />
                                                     {itemIdButton(o, { missingOnly: true })}
@@ -3085,7 +3124,7 @@ export default function Orders() {
                                             </div>
                                             {expandedId === o.id && (
                                                 <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-                                                    <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} itemIdButton={itemIdButton(o)} />
+                                                    <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markButton={isUsStore} markingUploadedId={markingUploadedId} itemIdButton={itemIdButton(o)} />
                                                 </div>
                                             )}
                                         </li>
@@ -3145,6 +3184,9 @@ export default function Orders() {
                                             const flags = [o.is_history && 'History', o.environment !== 'production' && o.environment].filter(Boolean);
                                             const total = money(o.details?.totals?.totalCents ?? o.total_amount_cents, currency);
                                             const pos = o.vendor_pos || [];
+                                            const refunded = Number(o.refunded_amount_cents) > 0 ? (
+                                                <span className="text-amber-700 dark:text-amber-300"> · {money(o.refunded_amount_cents, currency)} refunded</span>
+                                            ) : null;
                                             return (
                                                 <Fragment key={o.id}>
                                                     <tr className={`border-t border-slate-100 h-[4.5rem] align-middle transition-colors hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/30 ${selectedSet.has(o.id) ? 'bg-accent-50/60 dark:bg-slate-800/60' : ''}`}>
@@ -3195,21 +3237,23 @@ export default function Orders() {
                                                             <p className="truncate" title={total}>{total}</p>
                                                         </td>
                                                         <td className="px-1 py-1.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
-                                                            <PurchaseStatusSummary
-                                                                newerDay={!!trackingArrival(o)}
-                                                                check={o.purchase_check}
-                                                                statusLabel={STATUS_LABELS[o.status] || o.status}
-                                                                statusTone={['cancelled', 'refunded'].includes(o.status) ? 'red' : o.status === 'shipping_complete' ? 'green' : 'grey'}
-                                                                extra={Number(o.refunded_amount_cents) > 0 ? (
-                                                                    <span className="text-amber-700 dark:text-amber-300"> · {money(o.refunded_amount_cents, currency)} refunded</span>
-                                                                ) : null}
-                                                                action={itemIdButton(o, { missingOnly: true })}
-                                                            />
+                                                            {fourStatuses ? (
+                                                                <UsStatusSummary order={o} newerDay={!!trackingArrival(o)} extra={refunded} action={itemIdButton(o, { missingOnly: true })} />
+                                                            ) : (
+                                                                <PurchaseStatusSummary
+                                                                    newerDay={!!trackingArrival(o)}
+                                                                    check={o.purchase_check}
+                                                                    statusLabel={STATUS_LABELS[o.status] || o.status}
+                                                                    statusTone={['cancelled', 'refunded'].includes(o.status) ? 'red' : o.status === 'shipping_complete' ? 'green' : 'grey'}
+                                                                    extra={refunded}
+                                                                    action={itemIdButton(o, { missingOnly: true })}
+                                                                />
+                                                            )}
                                                         </td>
                                                         {showTracking && (
                                                             <td className="px-1 py-2 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                                 <div className="@container/tracking">
-                                                                    <TrackingCell onShowAll={() => setExpandedId(o.id)} order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} trackingOnline={bots?.tracking ? !!bots.tracking.online : null} />
+                                                                    <TrackingCell onShowAll={() => setExpandedId(o.id)} order={o} onReplace={(order, tracking) => setTrackingEdit({ order, tracking })} onGet={handleGetTracking} gettingId={gettingTrackingId} onUpload={handleUploadTracking} uploadingId={uploadingTrackingId} onMarkUploaded={handleMarkUploaded} markButton={isUsStore} markingUploadedId={markingUploadedId} trackingOnline={bots?.tracking ? !!bots.tracking.online : null} />
                                                                 </div>
                                                             </td>
                                                         )}
@@ -3287,7 +3331,7 @@ export default function Orders() {
                                                     {expandedId === o.id && (
                                                         <tr className="border-t border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/40">
                                                             <td colSpan={desktopColCount} className="px-4 py-4">
-                                                                <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markingUploadedId={markingUploadedId} itemIdButton={itemIdButton(o)} />
+                                                                <OrderDetailPanel order={o} orderIdLabel={orderIdLabel} dateTimeZone={orderDateTz} onOpenTicket={openTicket} onRecheck={selectedStoreData?.auto_buy_vendor ? handleRecheck : null} recheckingId={recheckingId} onProcess={selectedStoreData?.auto_buy_vendor ? askProcess : null} onForce={selectedStoreData?.auto_buy_vendor ? askForce : null} processingId={processingId} onStop={setStopOrderRow} stoppingId={stoppingId} onSaveVendorNumber={selectedStoreData?.auto_buy_vendor ? saveVendorNumber : null} savingVendorNumberId={savingVendorNumberId} onRecheckOrderId={selectedStoreData?.auto_buy_vendor ? handleRecheckOrderId : null} recheckingOrderIdId={recheckingOrderIdId} onReplaceTracking={(ord, t) => setTrackingEdit({ order: ord, tracking: t })} onUploadTracking={handleUploadTracking} uploadingTrackingId={uploadingTrackingId} onMarkPurchased={selectedStoreData?.auto_buy_vendor ? markPurchased : null} markingPurchasedId={markingPurchasedId} onMarkUploaded={handleMarkUploaded} markButton={isUsStore} markingUploadedId={markingUploadedId} itemIdButton={itemIdButton(o)} />
                                                             </td>
                                                         </tr>
                                                     )}
@@ -3369,9 +3413,14 @@ export default function Orders() {
             {exportOpen && selectedStoreData && (
                 <ExportModal
                     store={selectedStoreData}
-                    // Bot filters (buying / tracking / upload) are only on this page: the Excel has marketplace statuses.
-                    statusOptions={statusFilterOptions.filter((o) => !BOT_FILTERS[o.value]).map(({ value, label }) => ({ value, label }))}
-                    initialStatus={BOT_FILTERS[statusFilter] ? 'all' : statusFilter}
+                    // Bot filters (buying / tracking / upload) are only on this page: the Excel has marketplace statuses, or the
+                    // four of a US store.
+                    statusOptions={fourStatuses
+                        ? [{ value: 'all', label: 'All statuses' }, ...US_FILTER_OPTIONS.map(([value, f]) => ({ value: value.slice(3), label: f.label }))]
+                        : statusFilterOptions.filter((o) => !BOT_FILTERS[o.value]).map(({ value, label }) => ({ value, label }))}
+                    initialStatus={fourStatuses
+                        ? (US_FILTERS[statusFilter] ? statusFilter.slice(3) : 'all')
+                        : (BOT_FILTERS[statusFilter] ? 'all' : statusFilter)}
                     onExport={(choice) => exportOrdersExcel(selectedStore, selectedStoreData.name || '', choice)}
                     onDone={(scope) => {
                         setExportOpen(false);
@@ -3410,6 +3459,7 @@ export default function Orders() {
                 tracking={trackingEdit?.tracking}
                 loading={savingTracking}
                 usCarriers={isUsStore}
+                uploadTo={selectedStoreData?.marketplace_name || ''}
                 onClose={() => setTrackingEdit(null)}
                 onSubmit={submitTracking}
             />
