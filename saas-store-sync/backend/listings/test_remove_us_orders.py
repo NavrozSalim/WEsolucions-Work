@@ -121,6 +121,7 @@ class RemoveUsOrdersTests(TestCase):
             ETSY_HEADER, etsy_row(day=day), etsy_row(order_id='5000000002', day=day)))
         self.assertEqual((res['created'], list(self.etsy.marketplace_orders.values_list('external_order_key', flat=True))),
                          (1, ['5000000002']))
+        self.assertIn('Orders bought before the orders were removed are not fetched (1 numbers kept).', res['message'])
 
     def test_it_is_never_bought_again_however_it_comes_in(self):
         self.order(self.reverb, '1', purchase_status='purchased')

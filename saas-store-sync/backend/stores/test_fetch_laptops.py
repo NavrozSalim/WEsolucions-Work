@@ -224,7 +224,7 @@ class FetchLaptopTests(TestCase):
             self.assertEqual(self.c.post(self.fetch_url(etsy)).status_code, 202)
             job = self.ask(wms)
             self.assertEqual((job['marketplace'], job['store_name']), ('etsy', 'WMS-ETSY'))
-            self.assertEqual(job['since'], (store_today(etsy) - timedelta(days=2)).isoformat())
+            self.assertEqual(job['since'], '2000-01-01')  # every day
             file = SimpleUploadedFile('etsy-orders-2026-12-23.csv', ('\ufeff' + head + rows).encode())
             res = wms.post(job['upload_url'], {'file': file, 'note': note}, format='multipart')
             self.assertEqual(res.status_code, 200, res.data)
@@ -235,7 +235,7 @@ class FetchLaptopTests(TestCase):
             self.assertEqual(MarketplaceOrder.objects.filter(store=etsy).count(), count)
         self.assertEqual(job['known'], ['3456789012'])  # the laptop does not open this order again
 
-        # Only open orders of today and the 2 days before that are not here yet, also when the extension saves them all.
+        # Every open order that is not here yet, whatever its date (2027-01-01: 6 of the 14 came in, with the last 2 days only).
         kept = MarketplaceOrder.objects.get(external_order_key='3456789012')
         MarketplaceOrder.objects.filter(pk=kept.pk).update(total_amount_cents=777)
         for key in ('3456789020', '3456789021'):    # they came in before the customer paid
@@ -245,7 +245,7 @@ class FetchLaptopTests(TestCase):
         self.c.post(self.fetch_url(etsy))
         job = self.ask(wms)
         self.assertEqual(job['known'], ['3456789012'])
-        rows = ''.join([row('3456789012', 0), row('3456789014', 1), row('3456789015', 2), row('3456789016', 3),
+        rows = ''.join([row('3456789012', 0), row('3456789014', 1), row('3456789015', 2), row('3456789016', 40),
                         row('3456789017', None), row('3456789018', 0, 'Completed'), row('3456789019', 1, 'Canceled'),
                         row('3456789020', 9)])
         res = wms.post(job['upload_url'], {'file': SimpleUploadedFile('etsy.csv', (head + rows).encode())}, format='multipart')
@@ -253,14 +253,15 @@ class FetchLaptopTests(TestCase):
         wms.post(job['complete_url'], {'exit_code': 0}, format='multipart')
         self.assertEqual(
             dict(MarketplaceOrder.objects.filter(store=etsy).values_list('external_order_key', 'status')),
-            {'3456789012': 'paid', '3456789014': 'paid', '3456789015': 'paid', '3456789020': 'paid', '3456789021': 'new'})
+            {'3456789012': 'paid', '3456789014': 'paid', '3456789015': 'paid', '3456789016': 'paid', '3456789017': 'paid',
+             '3456789020': 'paid', '3456789021': 'new'})
         kept.refresh_from_db()
         self.assertEqual(kept.total_amount_cents, 777)  # an order that is here is left as it is, and not checked again
-        checked = MarketplaceOrder.objects.filter(external_order_key__in=['3456789014', '3456789015', '3456789020'])
+        checked = MarketplaceOrder.objects.filter(external_order_key__in=[f'34567890{n}' for n in (14, 15, 16, 17, 20)])
         self.assertEqual(set(self.queue.call_args.args[1]), {str(o.id) for o in checked})
         self.assertIn(
-            'Etsy orders file: 6 open order(s). 2 new, 1 already here. 1 order(s) that waited for payment are paid now. '
-            f'Placed before {job["since"]} and not added: 1 (3456789016). Without an order date and not added: 1 (3456789017).',
+            'Etsy orders file: 6 open order(s). 4 new, 1 already here. 1 order(s) that waited for payment are paid now. '
+            'Without an order date in the file: 1 (3456789017).',
             self.c.get(self.fetch_url(etsy)).data['fetch']['message'])
         address = MarketplaceOrder.objects.get(external_order_key='3456789012').customer_info_json['shippingAddress']
         self.assertEqual((address['line1'], address['city'], address['state'], address['postcode']),

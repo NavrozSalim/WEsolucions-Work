@@ -63,9 +63,9 @@ ETSY_OPEN_STATUS = 'open'
 REVERB_SHIPPED_STATUSES = {'shipped', 'picked up', 'received'}
 FETCH_SHIPPED_DAYS = 2
 FETCH_ANY_STATUS_DAYS = 1
-# Etsy: Fetch adds only the open orders of today and the 2 days before that are not here yet. The laptop's extension uses
-# the same days when a person presses its button (DAYS in etsy-extension/page-button.js of the Order bot).
-ETSY_FETCH_DAYS = 2
+# Etsy: Fetch adds every order of Etsy's New tab (it waits for shipment) that is not here yet, whatever its date. The
+# laptop's extension wants a first day, so it gets one before every order.
+ETSY_FETCH_SINCE = '2000-01-01'
 ETSY_KNOWN_ORDERS = 600     # order numbers sent to the laptop, so that it does not open these orders again
 NAMED_ORDERS = 10           # order numbers named in a message at most
 US_COUNTRY_NAMES = {'united states', 'united states of america', 'usa', 'us'}
@@ -729,11 +729,6 @@ def store_today(store, now=None) -> date:
     return (now or timezone.now()).astimezone(ZoneInfo(store_timezone(store))).date()
 
 
-def etsy_fetch_since(store) -> str:
-    """The first day whose orders an Etsy Fetch adds, in the store's time."""
-    return (store_today(store) - timedelta(days=ETSY_FETCH_DAYS)).isoformat()
-
-
 def etsy_fetch_wanted(store) -> dict:
     """What the laptop has to know for an Etsy Fetch: the first day, and the newest orders that are here already."""
     from .models import Environment, MarketplaceOrder
@@ -746,7 +741,7 @@ def etsy_fetch_wanted(store) -> dict:
     )
     known = list(known)
     known += removed_bought_keys(store)[:ETSY_KNOWN_ORDERS - len(known)]
-    return {'since': etsy_fetch_since(store), 'known': known}
+    return {'since': ETSY_FETCH_SINCE, 'known': known}
 
 
 def _named(keys: list) -> str:
@@ -839,7 +834,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
 
     ``fetched`` (Fetch of a Reverb / Etsy store). Reverb: recent orders that are not open on the marketplace and are not on
     the store are added too, see ``FETCH_SHIPPED_DAYS`` and ``FETCH_ANY_STATUS_DAYS``. They are not in ``order_ids``, so
-    they are not checked. Etsy: only open orders since ``etsy_fetch_since`` that are not on the store yet are added; the
+    they are not checked. Etsy: every open order that is not on the store yet is added, whatever its date; the
     others stay as they are and are not checked again. On both, an order that waited for the customer's payment follows
     the marketplace, and becomes a normal order once it is paid.
 
@@ -863,8 +858,8 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     check_file_fits_store(parsed.file_format, store)
 
     bought_before: list[str] = []   # bought before the store's orders were removed: they never come in again
-    if not history:
-        removed = set(removed_bought_keys(store))
+    removed = set() if history else set(removed_bought_keys(store))
+    if removed:
         bought_before = [o.order_id for o in parsed.orders if o.order_id in removed]
         parsed.orders = [o for o in parsed.orders if o.order_id not in removed]
         parsed.closed = [o for o in parsed.closed if o.order_id not in removed]
@@ -873,22 +868,10 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     today = None
     undated = 0
     new_only = fetched and parsed.file_format == 'etsy'
-    older: list[str] = []       # Etsy fetch: open orders that are not added, and are not here
-    no_date: list[str] = []
     if today_only:
         today = store_today(store)
         orders = [o for o in parsed.orders if o.ordered_at == today.isoformat()]
         undated = sum(1 for o in parsed.orders if not o.ordered_at)
-    elif new_only:
-        since = etsy_fetch_since(store)
-        here = set(
-            MarketplaceOrder.objects.filter(
-                store=store, environment=Environment.PRODUCTION, external_order_key__in=[o.order_id for o in orders],
-            ).values_list('external_order_key', flat=True)
-        )
-        no_date = [o.order_id for o in orders if o.order_id not in here and not o.ordered_at]
-        older = [o.order_id for o in orders if o.order_id not in here and o.ordered_at and o.ordered_at < since]
-        orders = [o for o in orders if o.order_id in here or (o.ordered_at and o.ordered_at >= since)]
 
     created = updated = already = numbers_saved = trackings_added = 0
     closed_added: Counter = Counter()  # our status -> orders added that are not open on the marketplace
@@ -974,18 +957,16 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         msg = f'{label} orders file: {in_file} open order(s). {created} new, {already} already here.'
         if updated:
             msg += f' {updated} order(s) that waited for payment are paid now.'
-        if older:
-            msg += f' Placed before {since} and not added: {_named(older)}.'
-        if no_date:
-            msg += f' Without an order date and not added: {_named(no_date)}.'
+        if removed:     # the laptop does not open them, so they are not in the file
+            msg += f' Orders bought before the orders were removed are not fetched ({len(removed)} numbers kept).'
     else:
         msg = (
             f'{label} orders file: {len(parsed.orders)} order(s), {parsed.line_count} line(s). '
             f'{created} new, {updated} updated.'
         )
-        no_date = [o.order_id for o in orders if not o.ordered_at] if parsed.file_format in ('reverb', 'etsy') else []
-        if no_date:
-            msg += f' Without an order date in the file: {_named(no_date)}.'
+    no_date = [o.order_id for o in orders if not o.ordered_at] if parsed.file_format in ('reverb', 'etsy') else []
+    if no_date and not today_only:
+        msg += f' Without an order date in the file: {_named(no_date)}.'
     if bought_before:
         msg += f' Bought before the orders were removed, so left out: {_named(bought_before)}.'
     if closed_added:

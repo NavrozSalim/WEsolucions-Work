@@ -131,11 +131,10 @@ Other folders next to them, so nobody is confused:
   2 minutes and only between orders. The order's first line in the bot window says which bot version it ran with.
   On Reverb, Fetch takes every open ("paid") order of any date, and that is all: the owner chose one export, from
   `reverb.com/my/selling/orders?status=awaiting_shipment`, whose file has only the orders that wait for shipment (for a
-  shop with many orders, as AMH, Reverb only emails the file of all orders). On Etsy, Fetch takes only open orders from
-  Etsy's New tab, placed today or in the 2 days before (New York day, `ETSY_FETCH_DAYS` in `listings/order_file_import.py`),
-  that are not in the app yet. The Completed tab is not read. Orders that are here stay as they are and are not checked
-  again by a Fetch; an older New order that is not here is named in the Fetch message, not added. The app sends the first
-  day and its order numbers with the job (`etsy_fetch_wanted`), so the extension does not open the others. An order that
+  shop with many orders, as AMH, Reverb only emails the file of all orders). On Etsy, Fetch takes every open order
+  of Etsy's New tab, whatever its date, that is not in the app yet (the owner's rule since 2027-01-01; before, only the last 2
+  days). The Completed tab is not read. Orders that are here stay as they are and are not checked again by a Fetch. The app
+  sends its order numbers with the job (`etsy_fetch_wanted`), so the extension does not open those. An order that
   is not paid yet comes in as New and cannot be checked or bought; the first Fetch after the payment makes it a normal
   order. The order date is always the one in the orders file (`_marketplace_day` in `listings/order_file_import.py`); a US
   order from a file without a date shows no date, never the day of the import. For Etsy the extension makes that file: the
