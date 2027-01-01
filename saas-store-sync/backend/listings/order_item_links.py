@@ -5,6 +5,9 @@ https://www.amazon.com/dp/<ASIN> or https://www.ebay.com/itm/<item number>. It i
 (``OrderItemLink``), so every later order with that SKU is found too, and it is used for checking and buying orders only:
 no catalog product is made, so the price and stock sync never touches the listing. A catalog product with a vendor link
 always goes first. US vendors only.
+
+"Add alternative": a SKU can have more items, in order. The check buys the first that is in stock and makes money
+(``pick_item`` in ``auto_purchase_check``).
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ ASIN = re.compile(r'^(B[0-9A-Z]{9}|[0-9]{9}[0-9X])$')   # books have their ISBN
 EBAY_ITEM = re.compile(r'^[0-9]{11,15}$')
 _AMAZON_PATH = re.compile(r'/(?:dp|gp/product|gp/aw/d)/([0-9A-Z]{10})(?:/|$)', re.I)
 _EBAY_PATH = re.compile(r'/itm/(?:[^/]+/)?([0-9]{11,15})(?:/|$)')
+MAX_ITEMS = 5   # of one SKU; ``MAX_ITEMS`` in ItemIdModal.jsx is the same
 WHAT_TO_TYPE = 'Type an Amazon ASIN (10 letters and numbers, like B0ABCD1234) or an eBay item number (12 digits).'
 
 
@@ -93,8 +97,19 @@ def _open_lines(lines) -> dict:
     }
 
 
+def _show_items(order_ids, saved: dict) -> None:
+    """Put the saved items on the orders' lines at once, so the page shows them while the orders are checked again."""
+    for check in OrderPurchaseCheck.objects.select_for_update().filter(order_id__in=order_ids):
+        for line in check.lines_json or []:
+            items = saved.get(str(line.get('sku') or '').strip().upper())
+            if items and (line.get('result') == LINE_NOT_MAPPED or line.get('linked')):
+                line.update(linked=True, link_items=items)
+        check.save(update_fields=['lines_json'])
+
+
 def save_item_links(order, user, items) -> str:
-    """Save ``items`` ([{'sku', 'item'}, ...]) of an order and check it again, with every open order of the same SKU.
+    """Save ``items`` ([{'sku', 'item', 'alternatives': [...]}, ...]) of an order and check it again, with every open order
+    of the same SKU. Without ``alternatives`` the SKU keeps the ones it has.
 
     Returns the message for the user; raises AutoPurchaseError and saves nothing when one item is wrong.
     """
@@ -119,18 +134,33 @@ def save_item_links(order, user, items) -> str:
                                     'Mark as purchased.', 400)
         if sku not in lines:
             raise AutoPurchaseError('This order has changed. Reload the page.', 409)
-        vendor, item_id, url = parse_item(it.get('item'))
-        label = AUTO_BUY_LABELS[vendor]
-        if vendor not in buys_from:
-            raise AutoPurchaseError(f'{item_id} is an item of {label}, but this store does not buy from {label}. Add it on '
-                                    "the store's Auto Purchasing step first.", 400)
-        if link_vendor(store, vendor) is None:
-            raise AutoPurchaseError(f'{label} is not set up as a vendor in this app yet.', 400)
-        new[sku] = {'vendor': vendor, 'item_id': item_id, 'url': url, 'created_by': user}
+        others = it.get('alternatives')
+        found = [parse_item(text) for text in [it.get('item'), *(others if isinstance(others, list) else [])]]
+        if len(found) > MAX_ITEMS:
+            raise AutoPurchaseError(f'A SKU can have {MAX_ITEMS} items at most.', 400)
+        for n, (vendor, item_id, url) in enumerate(found):
+            label = AUTO_BUY_LABELS[vendor]
+            if vendor not in buys_from:
+                raise AutoPurchaseError(f'{item_id} is an item of {label}, but this store does not buy from {label}. Add it '
+                                        "on the store's Auto Purchasing step first.", 400)
+            if link_vendor(store, vendor) is None:
+                raise AutoPurchaseError(f'{label} is not set up as a vendor in this app yet.', 400)
+            if url in [f[2] for f in found[:n]]:
+                raise AutoPurchaseError(f'{item_id} is there twice. An alternative has to be another item.', 400)
+        rows = [{'vendor': vendor, 'item_id': item_id, 'url': url} for vendor, item_id, url in found]
+        new[sku] = {**rows[0], 'created_by': user}
+        if isinstance(others, list):
+            new[sku]['alternatives'] = rows[1:]
     with transaction.atomic():
+        saved = {}
         for sku, fields in new.items():
-            OrderItemLink.objects.update_or_create(store=store, sku=sku, defaults=fields)
+            link, _ = OrderItemLink.objects.update_or_create(store=store, sku=sku, defaults=fields)
+            if any(a['url'] == link.url for a in link.alternatives):   # an alternative that was made the first item
+                link.alternatives = [a for a in link.alternatives if a['url'] != link.url]
+                link.save(update_fields=['alternatives', 'updated_at'])
+            saved[sku] = link.items()
         ids = {order.id, *_same_sku_orders(store, set(new))}
+        _show_items(ids, saved)
         queued = queue_purchase_checks(store, ids)['queued']
     others = queued - 1
     more = f' and {others} more order{"s" if others != 1 else ""} with the same SKU' if others > 0 else ''

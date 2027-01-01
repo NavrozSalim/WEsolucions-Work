@@ -395,6 +395,10 @@ class OrderItemLink(models.Model):
     vendor = models.CharField(max_length=20, help_text='Auto buying vendor code: amazon / ebay.')
     item_id = models.CharField(max_length=50, help_text='ASIN or eBay item number.')
     url = models.URLField(max_length=500)
+    alternatives = models.JSONField(
+        default=list, blank=True,
+        help_text='Other items of this SKU, in order: used when the ones before cannot be bought. [{vendor, item_id, url}]',
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
     )
@@ -403,6 +407,10 @@ class OrderItemLink(models.Model):
     class Meta:
         db_table = 'listings_orderitemlink'
         constraints = [models.UniqueConstraint(fields=['store', 'sku'], name='uq_order_item_link_store_sku')]
+
+    def items(self) -> list:
+        """The item and its alternatives, first choice first."""
+        return [{'vendor': self.vendor, 'item_id': self.item_id, 'url': self.url}, *(self.alternatives or [])]
 
     def __str__(self):
         return f"{self.sku} -> {self.vendor} {self.item_id}"

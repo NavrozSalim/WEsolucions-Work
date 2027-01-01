@@ -7,6 +7,7 @@ import {
 import { trackingArrival, trackingText } from './OrderTracking';
 import { forceText } from './PurchaseCheck';
 import { usStatus } from './usStatus';
+import { itemIdAction } from './ItemIdModal';
 
 // Orders Sheet: the orders on this page as a spreadsheet. Type, paste (from Excel or Google
 // Sheets), clear, undo; every change saves at once. Customer, address and notes edits are kept
@@ -153,15 +154,11 @@ const noop = () => '';
 /** ``spec(o, a)`` says what the button looks like for one order (or null: nothing to press). */
 const ACTION_COLUMNS = [
     {
-        key: 'a_item', label: 'Item ID', w: 122, buy: true, item: true,
+        key: 'a_item', label: 'Item ID', w: 140, buy: true, item: true,
         spec: (o, a) => {
             const lines = a.itemLines(o);
             if (!lines.length) return null;
-            const missing = lines.some((ln) => ln.result === 'not_mapped');
-            return {
-                label: missing ? 'Add item ID' : 'Change', icon: 'link', run: () => a.itemId(o),
-                title: `${missing ? 'Type' : 'Change'} the Amazon ASIN or eBay item number of this product`,
-            };
+            return { ...itemIdAction(lines), icon: 'link', run: () => a.itemId(o) };
         },
     },
     {

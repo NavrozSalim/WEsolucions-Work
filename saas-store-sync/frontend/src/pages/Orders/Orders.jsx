@@ -2095,12 +2095,10 @@ export default function Orders() {
     const processAllList = processSelected
         ? readyToBuy.filter((o) => selectedSet.has(o.id))
         : processAllVendor ? readyToBuy.filter((o) => orderVendor(o) === processAllVendor) : readyToBuy;
-    // Orders table: only while something is not mapped. Order details: also to change an item that was typed.
-    const itemIdButton = (order, { missingOnly = false } = {}) => {
-        const lines = itemIdLines(order, storeVendors);
-        if (missingOnly && !lines.some((ln) => ln.result === 'not_mapped')) return null;
-        return <ItemIdButton small={missingOnly} lines={lines} onClick={() => openItemIds(order)} />;
-    };
+    // Add item ID for what is not mapped, then Add alternative. ``small``: in the orders table.
+    const itemIdButton = (order, { small = false } = {}) => (
+        <ItemIdButton small={small} lines={itemIdLines(order, storeVendors)} onClick={() => openItemIds(order)} />
+    );
     const itemIdOrder = itemIdOrderId ? orders.find((o) => o.id === itemIdOrderId) : null;
     // Checkbox selection (auto-buy stores): select all ticks every order the filter shows.
     const canSelect = !!selectedStoreData?.auto_buy_vendor;
@@ -3052,12 +3050,12 @@ export default function Orders() {
                                             {/* The purchase badge can be long, so it gets its own full-width row. */}
                                             {fourStatuses ? (
                                                 <div className="mt-2">
-                                                    <UsStatusSummary order={o} newerDay={!!trackingArrival(o)} action={itemIdButton(o, { missingOnly: true })} />
+                                                    <UsStatusSummary order={o} newerDay={!!trackingArrival(o)} action={itemIdButton(o, { small: true })} />
                                                 </div>
                                             ) : o.purchase_check && (
                                                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                                     <PurchaseCheckBadge check={o.purchase_check} newerDay={!!trackingArrival(o)} />
-                                                    {itemIdButton(o, { missingOnly: true })}
+                                                    {itemIdButton(o, { small: true })}
                                                 </div>
                                             )}
                                             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -3238,7 +3236,7 @@ export default function Orders() {
                                                         </td>
                                                         <td className="px-1 py-1.5 @min-[50rem]/orders:px-2 @min-[72rem]/orders:px-3">
                                                             {fourStatuses ? (
-                                                                <UsStatusSummary order={o} newerDay={!!trackingArrival(o)} extra={refunded} action={itemIdButton(o, { missingOnly: true })} />
+                                                                <UsStatusSummary order={o} newerDay={!!trackingArrival(o)} extra={refunded} action={itemIdButton(o, { small: true })} />
                                                             ) : (
                                                                 <PurchaseStatusSummary
                                                                     newerDay={!!trackingArrival(o)}
@@ -3246,7 +3244,7 @@ export default function Orders() {
                                                                     statusLabel={STATUS_LABELS[o.status] || o.status}
                                                                     statusTone={['cancelled', 'refunded'].includes(o.status) ? 'red' : o.status === 'shipping_complete' ? 'green' : 'grey'}
                                                                     extra={refunded}
-                                                                    action={itemIdButton(o, { missingOnly: true })}
+                                                                    action={itemIdButton(o, { small: true })}
                                                                 />
                                                             )}
                                                         </td>

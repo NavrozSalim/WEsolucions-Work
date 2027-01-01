@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from catalog.models import ProductMapping
-from listings.auto_purchase_check import check_order
+from listings.auto_purchase_check import apply_laptop_readings, check_order
 from listings.auto_purchase_jobs import AutoPurchaseError
 from listings.models import Environment, MarketplaceOrder, OrderItemLink, OrderPurchaseCheck, OrderStatus
 from listings.order_item_links import parse_item
@@ -23,8 +23,19 @@ QUEUE = 'listings.tasks.check_auto_purchase_orders.apply_async'
 EBAY_ID, OTHER_ID, ASIN = '123456789012', '123456789999', 'B0TEST0001'
 
 
+REFUSED = {'error_code': 'blocked', 'error_message': 'Pardon our interruption', 'source': 'live'}
+LAPTOP = 'listings.auto_purchase_jobs.start_product_read'
+
+
 def live(price, stock):
     return {'price': Decimal(price), 'inventory': stock, 'source': 'live'}
+
+
+def pages(**by_id):
+    """The vendor pages: what the scraper reads for the item whose ID is in the link."""
+    def read(url, *_args):
+        return dict(next(got for item_id, got in by_id.items() if url.endswith(item_id.lstrip('_'))))
+    return mock.patch(LIVE, side_effect=read)
 
 
 class ParseItemTests(TestCase):
@@ -162,6 +173,108 @@ class ItemLinkTests(TestCase):
                 res = self.c.post(url, {'items': [{'sku': 'ARSL-1-U', 'item': ASIN}, {'sku': 'ARSL-2-U', 'item': second}]},
                                   format='json')
             self.assertEqual((res.status_code, OrderItemLink.objects.count()), (code, count))
+
+    # ------------------------------------------------------------------ alternatives
+
+    def save_all(self, order, item, alternatives, code=200):
+        with mock.patch(QUEUE), self.captureOnCommitCallbacks(execute=True):
+            res = self.c.post(f'/api/v1/stores/{self.store.id}/orders/{order.id}/item-links/',
+                              {'items': [{'sku': 'ARSL-1-U', 'item': item, 'alternatives': alternatives}]}, format='json')
+        self.assertEqual(res.status_code, code, res.data)
+        return res.data
+
+    def checked(self, order, **found):
+        with pages(**{f'_{k.lstrip("_")}': v for k, v in found.items()}) as page:
+            check = check_order(order)
+        return check, check.lines_json[0], page.call_count
+
+    def test_the_order_knows_its_items_at_once(self):
+        order, same = self.order(), self.order('O2')
+        line = self.save_all(order, ASIN, [EBAY_ID])['purchase_check']['lines'][0]
+        want = [{'vendor': 'amazon', 'item_id': ASIN, 'url': f'https://www.amazon.com/dp/{ASIN}'},
+                {'vendor': 'ebay', 'item_id': EBAY_ID, 'url': f'https://www.ebay.com/itm/{EBAY_ID}'}]
+        self.assertEqual((line['linked'], line['link_items']), (True, want))
+        self.assertEqual(OrderPurchaseCheck.objects.get(order=same).lines_json[0]['link_items'], want)
+
+    def test_the_alternative_is_only_used_when_the_first_item_cannot_be_bought(self):
+        order = self.order()
+        self.save_all(order, ASIN, [EBAY_ID])
+        check, line, opened = self.checked(order, **{ASIN: live('10.00', 4), EBAY_ID: live('5.00', 4)})
+        self.assertEqual((check.status, line['vendor_id'], line['item_no'], opened), ('buyable', ASIN, 0, 1))
+        for first, why in ((live('10.00', 0), 'out of stock'), (live('29.00', 4), 'loss'),
+                           ({'price': Decimal('10'), 'inventory': None}, 'stock unknown'), (REFUSED, 'page not read')):
+            with self.subTest(why=why):
+                check, line, _ = self.checked(order, **{ASIN: first, EBAY_ID: live('12.00', 4)})
+                self.assertEqual((check.status, check.reasons, check.earning_cents), ('buyable', [], 3000 - 300 - 1200))
+                self.assertEqual((line['vendor_id'], line['auto_buy_vendor'], line['item_no'], 'options' in line),
+                                 (EBAY_ID, 'ebay', 1, False))
+                self.assertEqual([(t['vendor_id'], t['why']) for t in line['tried']], [(ASIN, why)])
+
+    def test_when_no_item_can_be_bought_the_order_says_it_of_each(self):
+        order = self.order()
+        self.save_all(order, ASIN, [EBAY_ID])
+        check, line, _ = self.checked(order, **{ASIN: live('10.00', 0), EBAY_ID: live('10.00', 0)})
+        self.assertEqual((check.status, line['vendor_id']), ('blocked', ASIN))
+        self.assertEqual(check.reasons, [
+            'Out of stock: ARSL-1-U (Vendor stock 0, order needs 1.)'
+            f'. Not possible either: {self.ebay.name} {EBAY_ID} (out of stock)'])
+        # two losses: the smaller one, which Force process can buy
+        check, line, _ = self.checked(order, **{ASIN: live('40.00', 4), EBAY_ID: live('30.00', 4)})
+        self.assertEqual((check.status, line['vendor_id'], check.earning_cents), ('blocked', EBAY_ID, -300))
+        self.assertEqual([r.split(':')[0] for r in check.reasons], ['Loss'])
+
+    def test_the_laptop_reads_the_first_item_before_an_alternative_is_taken(self):
+        order = self.order()
+        self.save_all(order, ASIN, [EBAY_ID])
+        for stock, want in ((5, (ASIN, 0)), (0, (EBAY_ID, 1))):
+            with mock.patch(LAPTOP) as laptop, pages(**{f'_{ASIN}': REFUSED, f'_{EBAY_ID}': live('12.00', 4)}):
+                check = check_order(order, retry_round=0)
+                self.assertEqual((check.status, laptop.call_args.args[1][0]['vendor_id']), ('checking', ASIN))
+                apply_laptop_readings(order, check, [{'sku': 'ARSL-1-U', 'status': 'product_read', 'vendor_price': '10',
+                                                      'stock_seen': stock}])
+            line = check.lines_json[0]
+            self.assertEqual((check.status, (line['vendor_id'], line['item_no']), laptop.call_count), ('buyable', want, 1))
+
+    def test_the_laptop_also_reads_the_alternative_when_the_scraper_could_not(self):
+        order = self.order()
+        self.save_all(order, ASIN, [EBAY_ID])
+        sold_out = [{'sku': 'ARSL-1-U', 'status': 'product_read', 'vendor_price': '10', 'stock_seen': 0}]
+        in_stock = [{'sku': 'ARSL-1-U', 'status': 'product_read', 'vendor_price': '12', 'stock_seen': 3}]
+        for answer, want in ((in_stock, ('buyable', EBAY_ID)), (sold_out, ('blocked', ASIN)), ([], ('blocked', ASIN))):
+            with mock.patch(LAPTOP) as laptop, mock.patch(LIVE, return_value=dict(REFUSED)):
+                check = check_order(order, retry_round=0)
+                apply_laptop_readings(order, check, sold_out)
+                self.assertEqual((check.status, laptop.call_args.args[1][0]['vendor_id']), ('checking', EBAY_ID))
+                apply_laptop_readings(order, check, answer)
+            self.assertEqual((check.status, check.lines_json[0]['vendor_id'], laptop.call_count), (*want, 2))
+            self.assertNotIn('options', check.lines_json[0])
+
+    def test_without_a_laptop_the_alternative_is_used_at_once_and_a_refused_page_is_tried_again(self):
+        order = self.order()
+        self.save_all(order, ASIN, [EBAY_ID])
+        for other, want in ((live('12.00', 4), 'buyable'), (live('12.00', 0), 'checking')):
+            with mock.patch(LAPTOP, return_value=None), pages(**{f'_{ASIN}': REFUSED, f'_{EBAY_ID}': other}):
+                self.assertEqual(check_order(order, retry_round=0).status, want)
+
+    def test_alternatives_are_kept_changed_and_removed(self):
+        order = self.order()
+        items = lambda: [it['item_id'] for it in OrderItemLink.objects.get().items()]  # noqa: E731
+        self.save_all(order, ASIN, [EBAY_ID, OTHER_ID])
+        self.save(order, 'B0TEST0002')                  # only the first is changed
+        self.assertEqual(items(), ['B0TEST0002', EBAY_ID, OTHER_ID])
+        self.save(order, OTHER_ID)                      # an alternative becomes the first
+        self.assertEqual(items(), [OTHER_ID, EBAY_ID])
+        self.save_all(order, OTHER_ID, [])
+        self.assertEqual(items(), [OTHER_ID])
+
+    def test_alternatives_that_cannot_be_saved(self):
+        order = self.order()
+        self.assertIn('twice', self.save_all(order, ASIN, [f'https://www.amazon.com/dp/{ASIN}'], code=400)['detail'])
+        self.save_all(order, ASIN, ['nonsense'], code=400)
+        self.assertIn('5 items', self.save_all(order, ASIN, [f'12345678901{n}' for n in range(5)], code=400)['detail'])
+        set_auto_buy_entries(self.store, [('amazon', None)])
+        self.assertIn('does not buy from eBay US', self.save_all(order, ASIN, [EBAY_ID], code=400)['detail'])
+        self.assertEqual(OrderItemLink.objects.count(), 0)
 
     def test_another_account_cannot_save(self):
         order = self.order()

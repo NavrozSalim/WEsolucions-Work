@@ -224,6 +224,7 @@ export function UsStatusSummary({ order, extra = null, action = null, newerDay =
     const detail = [];
     if (s.why) detail.push(s.why);
     if (s.key === 'ready' && !s.why && check?.earning_cents != null) detail.push(`earns ${usMoney(check.earning_cents)}`);
+    if (s.key === 'ready' && (check?.lines || []).some((ln) => ln.item_no > 0 && ln.result === 'ok')) detail.push('with the alternative');
     if (bought && check.vendor_order_number) detail.push(check.vendor_order_number);
     if (bought && check.purchased_manually) detail.push('by you');
     const delivery = bought && s.key === 'purchased' && !newerDay ? check.delivery : null;
@@ -554,6 +555,7 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                                             <td data-label="Marketplace SKU" className="px-2.5 py-2 font-mono text-xs text-slate-700 dark:text-slate-300">{ln.sku}</td>
                                             <td data-label="Vendor / Vendor ID" className="px-2.5 py-2 text-slate-700 dark:text-slate-300">
                                                 {ln.vendor_name || ln.vendor_code || '—'}
+                                                {ln.item_no > 0 && <span className="text-slate-500 dark:text-slate-400"> (alternative {ln.item_no})</span>}
                                                 {ln.vendor_id && <span className="block font-mono text-xs text-slate-500 dark:text-slate-400">{ln.vendor_id}</span>}
                                                 {ln.vendor_url && (
                                                     <a href={ln.vendor_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent-600 hover:underline">
@@ -579,6 +581,12 @@ export function PurchaseCheckPanel({ check, onRecheck, rechecking, onProcess, on
                                             <td data-label="Result" className={`px-2.5 py-2 ${res.cls}`}>
                                                 <span className="font-medium">{res.label}</span>
                                                 {ln.message && ln.result !== 'ok' && <span className="block text-xs opacity-80">{ln.message}</span>}
+                                                {(ln.tried || []).map((t) => (
+                                                    <span key={t.vendor_url} title={t.message || undefined} className="block text-xs text-slate-500 dark:text-slate-400">
+                                                        {t.item_no ? `Alternative ${t.item_no}` : 'First item'}{' '}
+                                                        <a href={t.vendor_url} target="_blank" rel="noreferrer" className="font-mono hover:underline">{t.vendor_id}</a>: {t.why}
+                                                    </span>
+                                                ))}
                                                 {lines.length > 1 && ln.vendor_order_number && (
                                                     <span className="block font-mono text-xs text-slate-500 dark:text-slate-400">Order {ln.vendor_order_number}</span>
                                                 )}

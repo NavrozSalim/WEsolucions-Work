@@ -4,7 +4,8 @@ For each line of the order:
   1. Match: search the line's marketplace SKU in this store's catalog (ProductMapping).
      The mapped product gives the Vendor ID (``vendor_sku``), the vendor and the vendor URL.
      Not found -> the item the user typed for this SKU ("Add item ID", ``order_item_links``), else "Not mapped":
-     the user types the item, or maps the product and clicks Recheck.
+     the user types the item, or maps the product and clicks Recheck. A typed item can have alternatives ("Add
+     alternative"): the first one that is in stock and makes money is used (``pick_item``).
   2. Scrape the vendor page for the current price and stock (Costway AU: latest feed price).
 
 Then for the order (the sheet in the Auto Purchasing prompt):
@@ -466,19 +467,90 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
     product = pm.product if pm is not None else find_product_via_listing(store, candidates)
     url = (resolve_vendor_scrape_url(product, store) or '') if product is not None else ''
     if not url:   # nothing in the catalog that can be bought: the item the user typed for this SKU
-        from .order_item_links import find_item_link, link_vendor
-
-        link = find_item_link(store, candidates)
-        link_from = link_vendor(store, link.vendor) if link is not None else None
-        if link_from is not None:
-            from products.models import Product
-
-            pm, url = None, link.url
-            product = Product(vendor=link_from, vendor_sku=link.item_id, vendor_url=url)   # never saved
-            line['linked'] = True
+        typed = _check_typed_items(store, candidates, line, session, scrape=scrape)
+        if typed is not None:
+            return typed
     if product is None:
         line.update(result=LINE_NOT_MAPPED, message='SKU not found in the catalog. Map the product, then Recheck.')
         return line
+    return _check_product(store, line, product, url, session, pm=pm, scrape=scrape)
+
+
+def _check_typed_items(store, candidates: list, line: dict, session: dict, *, scrape: bool) -> dict | None:
+    """The items the user typed for this SKU, read one after the other until one can be bought. None: nothing typed."""
+    from products.models import Product
+
+    from .order_item_links import find_item_link, link_vendor
+
+    link = find_item_link(store, candidates)
+    items = link.items() if link is not None else []
+    reads = []
+    for n, item in enumerate(items):
+        vendor = link_vendor(store, item['vendor'])
+        if vendor is None:
+            continue
+        product = Product(vendor=vendor, vendor_sku=item['item_id'], vendor_url=item['url'])   # never saved
+        reads.append(_check_product(
+            store, {**line, 'linked': True, 'link_items': items, 'item_no': n}, product, item['url'], session, scrape=scrape))
+        if not scrape or _makes_money(reads[-1]):
+            break
+    if len(reads) < 2:
+        return reads[0] if reads else None
+    return {**pick_item(reads, wait=_laptop_can_try), 'options': reads}
+
+
+def _line_earning(line: dict) -> int | None:
+    if any(line.get(k) is None for k in ('sale_cents', 'fee_cents', 'cost_cents')):
+        return None
+    return line['sale_cents'] - line['fee_cents'] - line['cost_cents'] - (line.get('shipping_cents') or 0)
+
+
+def _makes_money(line: dict) -> bool:
+    return line['result'] == LINE_OK and (_line_earning(line) or 0) > 0
+
+
+def _laptop_can_try(line: dict) -> bool:
+    return line['result'] == LINE_SCRAPE_FAILED and not line.get('laptop_tried')
+
+
+def pick_item(reads: list, wait=None) -> dict:
+    """Which typed item of a SKU to buy: the first that is in stock and makes money.
+
+    ``wait``: an item before it whose page could not be read goes first when this says so (the laptop opens it), so an
+    alternative is not bought only because the scraper was refused. When none can be bought: the smallest loss (Force
+    process can buy it), else the first item.
+    """
+    for line in reads:
+        if _makes_money(line) or (wait is not None and wait(line)):
+            return line
+    known = [ln for ln in reads if ln['result'] == LINE_OK and _line_earning(ln) is not None]
+    return max(known, key=_line_earning) if known else reads[0]
+
+
+_NOT_BOUGHT = {
+    LINE_OK: 'loss', LINE_OUT_OF_STOCK: 'out of stock', LINE_STOCK_UNKNOWN: 'stock unknown',
+    LINE_SCRAPE_FAILED: 'page not read', LINE_NO_DELIVERY: 'no delivery', LINE_OTHER_VENDOR: 'not a vendor of this store',
+}
+
+
+def _settle_items(line: dict) -> dict:
+    """The line with its item chosen for good. ``tried`` says why the other typed items are not used."""
+    reads = line.get('options')
+    if not reads:
+        return line
+    chosen = pick_item(reads)
+    out = {k: v for k, v in chosen.items() if k not in ('retryable', 'laptop_tried')}
+    if not _makes_money(chosen) and any(ln.get('retryable') for ln in reads):
+        out['retryable'] = True   # an item whose page was refused may still be good: the check can run again later
+    out['tried'] = [{
+        'item_no': ln['item_no'], 'vendor_name': ln['vendor_name'], 'vendor_id': ln['vendor_id'], 'vendor_url': ln['vendor_url'],
+        'why': _NOT_BOUGHT.get(ln['result'], ln['result']), 'message': ln['message'], 'earning_cents': _line_earning(ln),
+    } for ln in reads if ln is not chosen]
+    return out
+
+
+def _check_product(store, line: dict, product, url: str, session: dict, *, pm=None, scrape: bool) -> dict:
+    """Put the product's vendor, fee, price, stock and delivery on the line."""
     vendor = product.vendor
     line.update(
         mapping_id=str(pm.id) if pm is not None else None,
@@ -519,7 +591,7 @@ def _check_line(store, item: dict, session: dict, *, scrape: bool, postcode: str
     if not scrape:
         return line
 
-    got = _vendor_price_stock(product, url, store, session, auto_buy=entry[0], postcode=postcode)
+    got = _vendor_price_stock(product, url, store, session, auto_buy=entry[0], postcode=line['postcode'])
     apply_reading(line, got, entry[0], session)
     return line
 
@@ -569,6 +641,7 @@ def apply_reading(line: dict, got: dict, auto_buy: str, session: dict | None = N
 
 def _line_reason(line: dict) -> str:
     sku = line['sku']
+    others = ', '.join(f"{t['vendor_name']} {t['vendor_id']} ({t['why']})" for t in line.get('tried') or [])
     return {
         LINE_NOT_MAPPED: f'Not mapped: {sku}',
         LINE_OTHER_VENDOR: f'Other vendor: {sku} ({line["message"]})',
@@ -576,7 +649,7 @@ def _line_reason(line: dict) -> str:
         LINE_STOCK_UNKNOWN: f'Stock unknown: {sku}',
         LINE_SCRAPE_FAILED: f'Scrape failed: {sku} ({line["message"]})',
         LINE_NO_DELIVERY: f'No delivery: {sku} ({line["message"]})',
-    }.get(line['result'], f'{sku}: {line["message"]}')
+    }.get(line['result'], f'{sku}: {line["message"]}') + (f'. Not possible either: {others}' if others else '')
 
 
 def evaluate_order(order, *, session: dict | None = None, scrape: bool = True) -> dict:
@@ -591,7 +664,9 @@ def evaluate_order(order, *, session: dict | None = None, scrape: bool = True) -
 
     retry = False
     for ln in lines:
-        retry = bool(ln.pop('retryable', False)) or retry
+        refused = bool(ln.pop('retryable', False))
+        if not ln.get('options'):   # else it depends on the SKU's other items (_settle_items)
+            retry = refused or retry
     result = summarize_lines(lines)
     result['retry'] = retry
     return result
@@ -651,11 +726,15 @@ def check_order(order, *, session: dict | None = None, retry_round: int | None =
     from .models import OrderPurchaseCheck, PurchaseCheckStatus
 
     result = evaluate_order(order, session=session)
-    buyable = result.pop('buyable')
-    retry = result.pop('retry', False)
     check, _ = OrderPurchaseCheck.objects.get_or_create(order=order, defaults={'store': order.store})
     if retry_round is not None and _hand_to_laptop(order, check, result):
         return check
+    if any(ln.get('options') for ln in result['lines_json']):
+        lines = [_settle_items(ln) for ln in result['lines_json']]
+        refused = [ln.pop('retryable', False) for ln in lines]
+        result = {**summarize_lines(lines), 'retry': result['retry'] or any(refused)}
+    buyable = result.pop('buyable')
+    retry = result.pop('retry', False)
     if retry and retry_round is not None and retry_round < retry_rounds():
         check.status = PurchaseCheckStatus.CHECKING
         check.reasons = [
@@ -718,15 +797,16 @@ def apply_laptop_readings(order, check, rows: list, why: str = '') -> None:
 
     ``rows`` are the bot's result rows for this order (``status`` product_read with ``vendor_price`` and
     ``stock_seen``); a page it could not read keeps the line "Scrape failed" with the reason. No scraping
-    happens here: the other lines keep what the scraper read.
+    happens here: the other lines keep what the scraper read. When the item turns out to be no good and the next typed
+    item of the SKU was not read either, the laptop is asked for that one (the check stays Checking).
     """
     from decimal import InvalidOperation
 
     from .models import PurchaseCheckStatus
 
     by_sku = {str(r.get('sku') or '').strip().upper(): r for r in rows}
-    lines = [dict(ln) for ln in check.lines_json or []]
-    for ln in lines:
+    lines, more = [dict(ln) for ln in check.lines_json or []], []
+    for i, ln in enumerate(lines):
         if ln.get('result') != LINE_SCRAPE_FAILED:
             continue
         row = by_sku.get(str(ln.get('sku') or '').strip().upper())
@@ -742,9 +822,27 @@ def apply_laptop_readings(order, check, rows: list, why: str = '') -> None:
                 stock = None
         if price is not None and price > 0:
             apply_reading(ln, {'price': price, 'inventory': stock, 'source': 'laptop'}, ln.get('auto_buy_vendor') or '')
-            continue
-        reason = str((row or {}).get('error') or '').strip() or why or 'the order laptop did not report this page'
-        ln['message'] = f'Scraper and order laptop could not read the page: {reason}'[:300]
+        else:
+            reason = str((row or {}).get('error') or '').strip() or why or 'the order laptop did not report this page'
+            ln['message'] = f'Scraper and order laptop could not read the page: {reason}'[:300]
+        if ln.get('options'):
+            done = {**{k: v for k, v in ln.items() if k != 'options'}, 'laptop_tried': True}
+            reads = [done if o.get('item_no') == ln.get('item_no') else o for o in ln['options']]
+            lines[i] = {**pick_item(reads, wait=_laptop_can_try), 'options': reads}
+            if _laptop_can_try(lines[i]):
+                more.append(i)
+    if more:
+        from .auto_purchase_jobs import start_product_read
+
+        if start_product_read(order, lines, more) is not None:
+            check.lines_json = lines
+            check.status = PurchaseCheckStatus.CHECKING
+            check.reasons = ['The first item cannot be bought. The order laptop is opening the alternative.']
+            check.save()
+            return
+    lines = [_settle_items(ln) for ln in lines]
+    for ln in lines:
+        ln.pop('retryable', None)
     result = summarize_lines(lines)
     buyable = result.pop('buyable')
     for k, v in result.items():
