@@ -344,6 +344,8 @@ def start_purchase(order, user, *, force=False):
     from .order_file_import import is_waiting_for_payment
 
     store = order.store
+    if store.removed_bought_orders.filter(order_key=order.external_order_key).exists():
+        raise AutoPurchaseError("This order was bought before the store's orders were removed; it is not bought again.", 409)
     if order.is_history:
         raise AutoPurchaseError('This is an old order uploaded for the record; it is not bought.', 409)
     if order.status in (OrderStatus.CANCELLED, OrderStatus.REFUNDED):

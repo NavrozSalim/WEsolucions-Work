@@ -737,13 +737,16 @@ def etsy_fetch_since(store) -> str:
 def etsy_fetch_wanted(store) -> dict:
     """What the laptop has to know for an Etsy Fetch: the first day, and the newest orders that are here already."""
     from .models import Environment, MarketplaceOrder
+    from .remove_orders import removed_bought_keys
 
     known = (
         MarketplaceOrder.objects.filter(store=store, environment=Environment.PRODUCTION)
         .exclude(id__in=waiting_for_payment(store).values('id'))
         .order_by('-created_at').values_list('external_order_key', flat=True)[:ETSY_KNOWN_ORDERS]
     )
-    return {'since': etsy_fetch_since(store), 'known': list(known)}
+    known = list(known)
+    known += removed_bought_keys(store)[:ETSY_KNOWN_ORDERS - len(known)]
+    return {'since': etsy_fetch_since(store), 'known': known}
 
 
 def _named(keys: list) -> str:
@@ -845,6 +848,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     from django.db import transaction
 
     from .models import Environment, MarketplaceOrder, OrderStatus
+    from .remove_orders import removed_bought_keys
 
     if history and today_only:
         raise OrderFileError("Choose either order history or today's orders, not both.")
@@ -858,6 +862,12 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     parsed = parse_order_file(filename, data, all_statuses=history, recent=recent)
     check_file_fits_store(parsed.file_format, store)
 
+    bought_before: list[str] = []   # bought before the store's orders were removed: they never come in again
+    if not history:
+        removed = set(removed_bought_keys(store))
+        bought_before = [o.order_id for o in parsed.orders if o.order_id in removed]
+        parsed.orders = [o for o in parsed.orders if o.order_id not in removed]
+        parsed.closed = [o for o in parsed.closed if o.order_id not in removed]
     in_file = len(parsed.orders)
     orders = parsed.orders
     today = None
@@ -976,6 +986,8 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         no_date = [o.order_id for o in orders if not o.ordered_at] if parsed.file_format in ('reverb', 'etsy') else []
         if no_date:
             msg += f' Without an order date in the file: {_named(no_date)}.'
+    if bought_before:
+        msg += f' Bought before the orders were removed, so left out: {_named(bought_before)}.'
     if closed_added:
         words = {OrderStatus.SHIPPING_COMPLETE: 'shipped', OrderStatus.CANCELLED: 'cancelled',
                  OrderStatus.REFUNDED: 'refunded', OrderStatus.NEW: 'not paid yet'}

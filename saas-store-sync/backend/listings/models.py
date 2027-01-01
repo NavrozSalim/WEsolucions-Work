@@ -416,6 +416,23 @@ class OrderItemLink(models.Model):
         return f"{self.sku} -> {self.vendor} {self.item_id}"
 
 
+class RemovedBoughtOrder(models.Model):
+    """The number of an order that was bought, or may be paid, before it was removed from the app (``remove_orders``).
+
+    The marketplace can still show it as open: uploads and Fetch leave it out, and it is never bought a second time.
+    """
+    store = models.ForeignKey(Store, on_delete=models.CASCADE, related_name='removed_bought_orders')
+    order_key = models.CharField(max_length=255)
+    removed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'listings_removedboughtorder'
+        constraints = [models.UniqueConstraint(fields=['store', 'order_key'], name='uq_removed_bought_order')]
+
+    def __str__(self):
+        return self.order_key
+
+
 class TrackingCourier(models.Model):
     """Upload tracking: the courier to pick on a marketplace (Kogan / Big W) for a carrier Amazon shows.
 

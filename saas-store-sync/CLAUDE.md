@@ -142,6 +142,11 @@ Other folders next to them, so nobody is confused:
   New York day of Etsy's own order time when the page has it, else the day that the page shows. Asked
   about setting the laptops to US time, the owner chose the date of the file, so the bot leaves the clock alone. After a
   change to the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy laptop.
+- Remove all orders of the US stores (a fresh start): `manage.py remove_us_orders` shows the numbers per store and asks for
+  the word REMOVE (`listings/remove_orders.py`). The orders leave every page, can be linked back for 7 days from the store
+  wizard's Auto Purchasing step, and are then deleted for good. Only the numbers of the bought ones stay
+  (`RemovedBoughtOrder`): uploads and Fetch leave them out and they are never bought again. Item IDs, alternatives and
+  couriers stay. AU stores are never touched.
 - US buying laptops: one or more, each buys only for its own stores with their purchase accounts, card digits and one
   SoftEther IP. Set up with Orders, Buying laptops, Add laptop (`stores/buying_laptop.py`, Order bot README "One-click
   buying laptop"). The stores are `IngestToken.stores`; the first laptop has an empty list and buys for every US store no

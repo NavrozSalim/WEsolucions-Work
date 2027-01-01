@@ -25,8 +25,9 @@ def retention_days() -> int:
         return 7
 
 
-def detach_store_orders(store) -> int:
-    """Call before deleting ``store``: mark its orders so they survive the delete."""
+def detach_store_orders(store, name: str = '') -> int:
+    """Call before deleting ``store``: mark its orders so they survive the delete. ``name``: what to call them in the list
+    of orders that can be linked back (the store's name)."""
     from .models import MarketplaceOrder
 
     qs = MarketplaceOrder.objects.filter(store=store)
@@ -34,7 +35,7 @@ def detach_store_orders(store) -> int:
         qs.filter(user__isnull=True).update(user_id=store.user_id)
     n = qs.update(
         detached_at=timezone.now(),
-        detached_store_name=(store.name or '')[:255],
+        detached_store_name=(name or store.name or '')[:255],
         detached_store_marketplace=(getattr(store.marketplace, 'name', '') or '')[:100],
     )
     if n:
@@ -74,7 +75,7 @@ def detached_groups(user) -> list[dict]:
 
 def link_detached_orders(user, store, store_name: str, marketplace: str = '') -> dict:
     """Move a deleted store's orders onto ``store``. Orders the store already has (same order ID) stay put."""
-    from .models import MarketplaceOrder, OrderPurchaseCheck
+    from .models import MarketplaceOrder, OrderPurchaseCheck, RemovedBoughtOrder
 
     qs = _detached_for(user).filter(detached_store_name=store_name)
     if marketplace:
@@ -94,6 +95,7 @@ def link_detached_orders(user, store, store_name: str, marketplace: str = '') ->
                     updated_at=timezone.now(),  # Lets the vendor PO scan pick up the moved order.
                 )
                 OrderPurchaseCheck.objects.filter(order_id=order.id).update(store=store)
+                RemovedBoughtOrder.objects.filter(store=store, order_key=order.external_order_key).delete()
             linked += 1
         except IntegrityError:
             skipped += 1
