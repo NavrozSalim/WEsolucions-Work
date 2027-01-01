@@ -122,6 +122,12 @@ class ProfitSheetTests(TestCase):
         ws = self.export(store, date_from='2026-12-15', date_to='2026-12-15')[0].active
         self.assertEqual(self.cells(ws, 2, 'ABDE'), [1, datetime(2026, 12, 15), '3', 'S01'])
 
+    def test_the_day_of_the_import_is_never_shown_as_the_order_date(self):
+        store = self.store('reverb')
+        self.add(store, REVERB_HEADER, reverb_row('1', day=''))
+        ws = self.export(store)[0].active   # on the sheet of the month it came in, its Date is empty
+        self.assertEqual(self.cells(ws, 2, 'ABD'), [1, None, '1'])
+
     def test_the_day_of_a_us_store_is_the_day_in_new_york(self):
         reverb, etsy = self.store('reverb'), self.store('etsy', 'Shop')
         evening = datetime(2026, 12, 31, 3, 30, tzinfo=timezone.utc)   # 10:30 pm on the 30th in New York

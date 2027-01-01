@@ -74,6 +74,21 @@ class ParseUsFilesTests(TestCase):
         ))
         self.assertEqual([o.ordered_at for o in parsed.orders], ['2026-12-16', '2026-12-12'])
 
+    def test_the_order_date_is_the_day_that_the_file_says(self):
+        # With a time or with the month in words the date could not be read, and the app showed the day of the import.
+        for kind, ways in {
+            'reverb': {'12/31/2026': '2026-12-31', '12/31/2026 2:05 PM': '2026-12-31', '1/2/2027': '2027-01-02',
+                       '2026-12-31 23:05:00 -0600': '2026-12-31', '2026-12-31T23:05:00-06:00': '2026-12-31'},
+            'etsy': {'31/12/2026': '2026-12-31', '2/1/2027': '2027-01-02', '31/12/2026 23:05': '2026-12-31',
+                     '"Dec 31, 2026"': '2026-12-31', '31 December 2026': '2026-12-31', '"Sept. 3, 2026"': '2026-09-03'},
+            'none': {'': None, 'Today': None, '31/31/2026': None, '"Foo 3, 2026"': None, '"Dec 31"': None},
+        }.items():
+            for written, want in ways.items():
+                with self.subTest(kind=kind, written=written):
+                    data = (csv_bytes(REVERB_HEADER, reverb_row(day=written)) if kind == 'reverb'
+                            else csv_bytes(ETSY_HEADER, etsy_row(day=written)))
+                    self.assertEqual(parse_order_file('orders.csv', data).orders[0].ordered_at, want)
+
     def test_reverb_file_reads_address_phone_and_fees(self):
         parsed = parse_order_file('orders_export.csv', csv_bytes(
             REVERB_HEADER, reverb_row(), reverb_row(order_id='90000002', status='shipped'),
@@ -188,6 +203,14 @@ class UsUploadTests(TestCase):
         self.assertEqual((res.data['created'], res.data['already']), (1, 1))
         self.assertEqual(MarketplaceOrder.objects.filter(store=store).count(), 2)
         self.assertEqual(MarketplaceOrder.objects.get(external_order_key='90000001').raw_response_json, {'id': 90000001})
+
+    def test_an_order_without_a_date_in_the_file_is_said(self):
+        store = self._store(self.reverb, 'Reverb US')
+        res = self._post(store, 'orders_export.csv', csv_bytes(REVERB_HEADER, reverb_row(day=''), reverb_row(order_id='90000002')))
+        self.assertEqual((res.status_code, res.data['created']), (200, 2), res.data)
+        self.assertIn('Without an order date in the file: 1 (90000001).', res.data['message'])
+        self.assertIsNone(MarketplaceOrder.objects.get(external_order_key='90000001').raw_response_json['orderDate'])
+        self.assertNotIn('Without', self._post(store, 'o.csv', csv_bytes(REVERB_HEADER, reverb_row())).data['message'])
 
     def test_etsy_file_into_reverb_store_is_refused(self):
         store = self._store(self.reverb, 'Reverb US')

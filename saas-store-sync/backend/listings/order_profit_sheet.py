@@ -92,6 +92,14 @@ def order_day(order) -> date:
             or stamp_day(order.created_at, tz_name))
 
 
+def without_date(order) -> bool:
+    """An order of an orders file that had no order date: its Date stays empty, the day it came into the app is not its date."""
+    from .order_file_import import SOURCE
+
+    raw = _raw(order)
+    return raw.get('source') == SOURCE and not _order_dates(raw).get('orderedAt')
+
+
 def _qty(item) -> int:
     try:
         return max(1, int(item.get('quantity') or 1))
@@ -433,7 +441,7 @@ def build_profit_sheet(orders, store, first: date | None = None, last: date | No
             for i, item in enumerate(items):
                 bought = purchase_cells(check, i, item, len(items), paid.get(order.id, ''))
                 _write_row(ws, r, {
-                    'B': day, 'C': portal, 'D': str(order.invoice_number or order.external_order_key or ''),
+                    'B': None if without_date(order) else day, 'C': portal, 'D': str(order.invoice_number or order.external_order_key or ''),
                     'F': customer, 'I': str(item.get('title') or item.get('name') or ''), 'J': _qty(item),
                     'K': prices[i] if sale else 0,
                     'L': None if i else _amount(shipping), 'M': None if i else _amount(tax),

@@ -33,7 +33,10 @@ function day(value, us = false) {
     });
 }
 
-const orderDay = (o, us) => day(o.details?.dates?.orderedAt || o.created_at, us);
+/** When the order was placed on the marketplace. The day it came into the app is never shown for a US order from a file. */
+export const placedAt = (o, us) =>
+    o.details?.dates?.orderedAt || (us && o.raw_response_json?.source === 'order_file' ? '' : o.created_at);
+const orderDay = (o, us) => day(placedAt(o, us), us);
 /** Etsy's ship day in Etsy's own words: "Jan 4, 2027", and "Ship today" on that day (New York) while the order is open. */
 export function shipByText(o) {
     const iso = o.details?.dates?.shipBy;

@@ -190,6 +190,22 @@ def _day(raw: str, month_first: bool = False) -> str | None:
     return None
 
 
+def _marketplace_day(raw: str, month_first: bool = False) -> str | None:
+    """The order date of a Reverb or Etsy file: the day that the file says, also when it has a time behind it
+    ("12/31/2026 2:05 PM", "2026-12-31 22:05:00 -0600") or the month in words ("Dec 31, 2026"). Never moved to another day."""
+    s = re.sub(r'\s+', ' ', raw or '').strip()
+    found = re.match(r'\d{4}-\d{1,2}-\d{1,2}(?!\d)|\d{1,2}[/-]\d{1,2}[/-]\d{4}(?!\d)', s)
+    if found:
+        return _day(found[0], month_first)
+    words = re.match(r'(?:(?P<m>[A-Za-z]{3})[a-z]*\.? (?P<d>\d{1,2})|(?P<d2>\d{1,2}) (?P<m2>[A-Za-z]{3})[a-z]*\.?),? (?P<y>\d{4})(?!\d)', s)
+    if not words:
+        return None
+    try:
+        return datetime.strptime(f"{words['d'] or words['d2']} {words['m'] or words['m2']} {words['y']}", '%d %b %Y').date().isoformat()
+    except ValueError:
+        return None
+
+
 def _split_name(name: str) -> tuple[str, str]:
     parts = ' '.join((name or '').split()).split(' ')
     if len(parts) < 2:
@@ -538,7 +554,7 @@ def _reverb_row(g, rownum, skipped, *, all_statuses=False):
     base = {
         'marketplace': 'Reverb',
         'customer': customer,
-        'ordered_at': _day(g('Date'), month_first=True),  # Reverb: month first, 12/16/2026
+        'ordered_at': _marketplace_day(g('Date'), month_first=True),  # Reverb: month first, 12/16/2026
         'status_raw': status,
         'extra': {'discountCode': g('Discount Code'), 'taxAmount': g('Tax Amount') or None,
                   'orderTotalWithTax': g('Order Total') or None, 'payout': g('Order Payout') or None},
@@ -580,7 +596,7 @@ def _etsy_row(g, rownum, skipped, *, all_statuses=False):
     base = {
         'marketplace': 'Etsy',
         'customer': customer,
-        'ordered_at': _day(g('Order Date')),  # day first: 14/12/2026
+        'ordered_at': _marketplace_day(g('Order Date')),  # day first: 14/12/2026
         'status_raw': status,
         'extra': {'shipBy': _day(g('Ship By Date')) or g('Ship By Date') or None,
                   'buyerNote': _text(g('Buyer Note')), 'orderTotalWithTax': g('Order Total') or None},
@@ -957,6 +973,9 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
             f'{label} orders file: {len(parsed.orders)} order(s), {parsed.line_count} line(s). '
             f'{created} new, {updated} updated.'
         )
+        no_date = [o.order_id for o in orders if not o.ordered_at] if parsed.file_format in ('reverb', 'etsy') else []
+        if no_date:
+            msg += f' Without an order date in the file: {_named(no_date)}.'
     if closed_added:
         words = {OrderStatus.SHIPPING_COMPLETE: 'shipped', OrderStatus.CANCELLED: 'cancelled',
                  OrderStatus.REFUNDED: 'refunded', OrderStatus.NEW: 'not paid yet'}

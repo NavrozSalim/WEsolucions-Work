@@ -69,7 +69,7 @@ import { US_FILTERS, usStatus } from './usStatus';
 import { BotStatusLine, ReplaceTrackingModal, TrackingCell, TrackingDetails, UploadTrackingModal, trackingArrival } from './OrderTracking';
 import { feedFilesToInput, fileMatchesAccept, useFileDrag } from '../../components/ui/FileDropzone';
 import DropdownMenu from '../../components/ui/DropdownMenu';
-import OrdersSheet, { sheetCellValue, shipByText } from './OrdersSheet';
+import OrdersSheet, { placedAt, sheetCellValue, shipByText } from './OrdersSheet';
 import { ItemIdButton, itemIdLines, ItemIdModal } from './ItemIdModal';
 import ExportModal from './ExportModal';
 import FetchLaptops from './FetchLaptops';
@@ -1093,7 +1093,7 @@ function OrderDetailPanel({ order, onOpenTicket, orderIdLabel = 'Invoice', dateT
                         <InfoRow label="Order key">
                             <span className="font-mono text-xs">{order.external_order_key || '—'}</span>
                         </InfoRow>
-                        <InfoRow label="Ordered">{formatDate(dates.orderedAt || order.created_at, dateTimeZone)}</InfoRow>
+                        <InfoRow label="Ordered">{formatDate(placedAt(order, dateTimeZone === US_TZ), dateTimeZone)}</InfoRow>
                         {dates.paidAt && (
                             <InfoRow label="Paid">{formatDate(dates.paidAt, dateTimeZone)}</InfoRow>
                         )}
@@ -2987,7 +2987,7 @@ export default function Orders() {
                             <ul className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
                                 {pagedOrders.map((o) => {
                                     const currency = o.details?.totals?.currency || 'AUD';
-                                    const orderedAt = o.details?.dates?.orderedAt || o.created_at;
+                                    const orderedAt = placedAt(o, isUsStore);
                                     const tickets = Array.isArray(o.related_tickets) ? o.related_tickets : [];
                                     const primaryTicket = tickets[0] || null;
                                     const terminal = ['cancelled', 'refunded', 'shipping_complete'].includes(o.status);
@@ -3174,7 +3174,7 @@ export default function Orders() {
                                     <tbody>
                                         {pagedOrders.map((o) => {
                                             const currency = o.details?.totals?.currency || 'AUD';
-                                            const orderedAt = o.details?.dates?.orderedAt || o.created_at;
+                                            const orderedAt = placedAt(o, isUsStore);
                                             const tickets = Array.isArray(o.related_tickets) ? o.related_tickets : [];
                                             const primaryTicket = tickets[0] || null;
                                             const invoice = o.invoice_number || o.external_order_key || '—';

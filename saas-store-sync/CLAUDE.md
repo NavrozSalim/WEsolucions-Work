@@ -137,8 +137,11 @@ Other folders next to them, so nobody is confused:
   again by a Fetch; an older New order that is not here is named in the Fetch message, not added. The app sends the first
   day and its order numbers with the job (`etsy_fetch_wanted`), so the extension does not open the others. An order that
   is not paid yet comes in as New and cannot be checked or bought; the first Fetch after the payment makes it a normal
-  order. After a change to the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy
-  laptop.
+  order. The order date is always the one in the orders file (`_marketplace_day` in `listings/order_file_import.py`); a US
+  order from a file without a date shows no date, never the day of the import. For Etsy the extension makes that file: the
+  New York day of Etsy's own order time when the page has it, else the day that the page shows. Asked
+  about setting the laptops to US time, the owner chose the date of the file, so the bot leaves the clock alone. After a
+  change to the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy laptop.
 - US buying laptops: one or more, each buys only for its own stores with their purchase accounts, card digits and one
   SoftEther IP. Set up with Orders, Buying laptops, Add laptop (`stores/buying_laptop.py`, Order bot README "One-click
   buying laptop"). The stores are `IngestToken.stores`; the first laptop has an empty list and buys for every US store no
