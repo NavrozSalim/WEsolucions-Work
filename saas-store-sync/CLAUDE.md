@@ -145,7 +145,10 @@ Other folders next to them, so nobody is confused:
   order from a file without a date shows no date, never the day of the import. For Etsy the extension makes that file: the
   New York day of Etsy's own order time when the page has it, else the day that the page shows. Asked
   about setting the laptops to US time, the owner chose the date of the file, so the bot leaves the clock alone. After a
-  change to the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy laptop.
+  change to the Etsy extension somebody must click its reload arrow on chrome://extensions on each Etsy laptop; the Fetch
+  message says so while Chrome still has an older one. Since 2027-01-02 (extension 1.5.3) an Etsy Fetch waits until the list
+  is drawn and compares it with the number on the New tab; when orders are missing, the bot reads the list again for only
+  those and names what is still missing (`read_orders` in `core/etsy_portal.py`, Order bot).
 - US stores that are connected to Reverb or Etsy directly (`full_store`, as MMS; no fetch laptop) get their orders from the
   marketplace's API: by Fetch on the page (Main) and every hour by the **US orders server** (`celery_worker_orders_us`, queue
   `orders-us`). Since 2027-01-01 a US store that buys by itself takes only the orders that wait for shipment, all of them
