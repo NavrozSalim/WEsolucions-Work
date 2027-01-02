@@ -16,7 +16,7 @@ import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 
 DETECT = {
@@ -47,7 +47,8 @@ REQUIRED = {
         'Item Price',
     ],
 }
-FORMAT_LABEL = {'kogan': 'Kogan', 'bigw': 'BigW', 'reverb': 'Reverb', 'etsy': 'Etsy'}
+SALES_SHEET = 'sheet'   # the sheet of Export Excel (Reverb and Etsy stores), see ``sales_sheet_import``
+FORMAT_LABEL = {'kogan': 'Kogan', 'bigw': 'BigW', 'reverb': 'Reverb', 'etsy': 'Etsy', SALES_SHEET: 'Reverb / Etsy'}
 FORMAT_CURRENCY = {'kogan': 'AUD', 'bigw': 'AUD', 'reverb': 'USD', 'etsy': 'USD'}
 # Reverb fee columns added up as the order's commission (tax is not a fee).
 REVERB_FEE_COLUMNS = (
@@ -73,7 +74,7 @@ US_COUNTRY_NAMES = {'united states', 'united states of america', 'usa', 'us'}
 # BigW exports already carry Tracking Code / Courier.
 HISTORY_COLUMNS = {
     'vendor_order': ['Vendor Order ID', 'Vendor Order Number', 'Vendor Order No', 'Amazon Order ID',
-                     'Supplier Order ID'],
+                     'Supplier Order ID', 'Purchase TID'],
     'tracking': ['Tracking Number', 'Tracking Code', 'Tracking No', 'Tracking'],
     'carrier': ['Carrier', 'Courier'],
 }
@@ -81,7 +82,8 @@ HISTORY_COLUMNS = {
 STORE_TIMEZONES = {'AU': 'Australia/Sydney', 'USA': 'America/New_York'}
 # Marketplace kinds (stores.credentials.marketplace_kind) each file format belongs to.
 # BigW orders come from MyDeal stores (MyDeal lists on BigW and Everyday Market).
-FORMAT_MARKETPLACES = {'kogan': ('kogan',), 'bigw': ('mydeal', 'bigw'), 'reverb': ('reverb',), 'etsy': ('etsy',)}
+FORMAT_MARKETPLACES = {'kogan': ('kogan',), 'bigw': ('mydeal', 'bigw'), 'reverb': ('reverb',), 'etsy': ('etsy',),
+                       SALES_SHEET: ('reverb', 'etsy')}
 # BigW lines in any other status are not open orders and are skipped.
 BIGW_OPEN_STATUS = 'purchased'
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -105,6 +107,9 @@ class ParsedOrder:
     # Order history files only: vendor order numbers and (tracking, carrier) pairs, in file order.
     vendor_orders: list = field(default_factory=list)
     trackings: list = field(default_factory=list)
+    # The sheet of Export Excel only: how each item was bought (lines of the purchase check), and when.
+    purchase: list = field(default_factory=list)
+    purchased_on: date | None = None
 
     @property
     def subtotal(self) -> Decimal:
@@ -132,6 +137,7 @@ class ParsedFile:
     skipped: list  # (row number, reason)
     closed: list = field(default_factory=list)  # Fetch only: recent orders that are not open on the marketplace
     unreadable: dict = field(default_factory=dict)  # Fetch only: recent orders left out of ``closed`` {order ID: why}
+    not_bought: list = field(default_factory=list)  # The sheet of Export Excel only: orders left out, see ``sales_sheet_import``
 
 
 # --------------------------------------------------------------------------- cells
@@ -215,7 +221,8 @@ def _split_name(name: str) -> tuple[str, str]:
 
 # --------------------------------------------------------------------------- reading
 
-def _read_rows(filename: str, data: bytes) -> tuple[list[str], list[list[str]]]:
+def _read_tables(filename: str, data: bytes) -> list[tuple[str, list[list[str]]]]:
+    """(name, rows with text cells) of each sheet of the file; a .csv is one sheet."""
     name = (filename or '').lower()
     if name.endswith('.csv'):
         text = None
@@ -227,19 +234,21 @@ def _read_rows(filename: str, data: bytes) -> tuple[list[str], list[list[str]]]:
                 continue
         if text is None:
             raise OrderFileError('The CSV file could not be read as text.')
-        rows = [[_cell(c) for c in r] for r in csv.reader(io.StringIO(text))]
-    elif name.endswith('.xlsx'):
+        return [('file', [[_cell(c) for c in r] for r in csv.reader(io.StringIO(text))])]
+    if name.endswith('.xlsx'):
         import openpyxl
 
         try:
             wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
         except Exception:
             raise OrderFileError('The Excel file could not be opened.') from None
-        ws = wb.worksheets[0]
-        rows = [[_cell(c) for c in r] for r in ws.iter_rows(values_only=True)]
-    else:
-        raise OrderFileError('Upload the orders file as .xlsx or .csv.')
-    rows = [r for r in rows if any(c for c in r)]
+        return [(ws.title, [[_cell(c) for c in r] for r in ws.iter_rows(values_only=True)]) for ws in wb.worksheets]
+    raise OrderFileError('Upload the orders file as .xlsx or .csv.')
+
+
+def _read_rows(filename: str, data: bytes, tables: list | None = None) -> tuple[list[str], list[list[str]]]:
+    """(headings, rows) of the file's first sheet, without its empty rows."""
+    rows = [r for r in (tables or _read_tables(filename, data))[0][1] if any(c for c in r)]
     if not rows:
         raise OrderFileError('The file is empty.')
     return rows[0], rows[1:]
@@ -312,7 +321,14 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False,
     (``ParsedFile.closed``)."""
     if len(data) > MAX_FILE_BYTES:
         raise OrderFileError('The file is larger than 10 MB.')
-    headers, rows = _read_rows(filename, data)
+    from .sales_sheet_import import NO_BUYING, is_sales_sheet, parse_sales_sheet
+
+    tables = _read_tables(filename, data)
+    if any(is_sales_sheet(rows) for _name, rows in tables):
+        if not all_statuses:
+            raise OrderFileError(NO_BUYING)
+        return parse_sales_sheet(tables)
+    headers, rows = _read_rows(filename, data, tables)
     fmt = detect_format(headers)
     if fmt is None:
         have = {h.casefold() for h in headers if h}
@@ -322,7 +338,7 @@ def parse_order_file(filename: str, data: bytes, *, all_statuses: bool = False,
                 'Street Address, City, State and ZIP Code columns.'
             )
         raise OrderFileError(
-            'This is not a Kogan, BigW, Reverb or Etsy orders file (expected the OrderID / ProductCode, '
+            'This is not a Kogan, BigW, Reverb or Etsy orders file and not the sheet of Export Excel (expected the OrderID / ProductCode, '
             'Order No / SKU, Order ID / Order Source or Order ID / Street Address columns).'
         )
     index = {h.casefold(): i for i, h in enumerate(headers) if h}
@@ -763,6 +779,8 @@ def _save_history_done(row, order: ParsedOrder, user) -> tuple[bool, int]:
     Returns (vendor number saved, tracking numbers added). The order shows as purchased with its
     tracking, and the tracking as already on the marketplace, so no bot ever works on it.
     """
+    from zoneinfo import ZoneInfo
+
     from django.utils import timezone
 
     from .models import OrderPurchaseCheck, OrderTracking, PurchaseCheckStatus, PurchaseStatus, TrackingStatus
@@ -770,20 +788,26 @@ def _save_history_done(row, order: ParsedOrder, user) -> tuple[bool, int]:
     saved_number = False
     added = 0
     check = None
-    if order.vendor_orders:
+    if order.vendor_orders or order.purchase:
         check, _ = OrderPurchaseCheck.objects.get_or_create(
             order=row, defaults={'store': row.store, 'status': PurchaseCheckStatus.BUYABLE},
         )
         number = ', '.join(order.vendor_orders)[:255]
-        if check.purchase_status != PurchaseStatus.PURCHASED or check.vendor_order_number != number:
+        new_lines = bool(order.purchase) and check.lines_json != order.purchase
+        if check.purchase_status != PurchaseStatus.PURCHASED or check.vendor_order_number != number or new_lines:
+            saved_number = bool(number) and not (new_lines and check.vendor_order_number == number)
             check.purchase_status = PurchaseStatus.PURCHASED
             check.purchased_manually = True
             check.vendor_order_number = number
             check.purchase_error = ''
+            if order.purchase:
+                check.lines_json = order.purchase
+            if order.purchased_on:
+                check.purchased_at = datetime.combine(
+                    order.purchased_on, time(12), tzinfo=ZoneInfo(store_timezone(row.store)))
             if check.status == PurchaseCheckStatus.CHECKING:
                 check.status = PurchaseCheckStatus.BUYABLE
             check.save()
-            saved_number = True
     if order.trackings:
         now = timezone.now()
         have = {
@@ -825,6 +849,9 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
     ``history`` (Upload order history): already complete orders kept for the record. New rows are
     marked history and complete (never checked, bought, tracked or uploaded); a Vendor Order ID /
     Tracking Number / Carrier column is saved on them. Orders already on the store keep how they came in.
+    The sheet of Export Excel (Reverb and Etsy stores) is read too. It has no address and no SKU, so it only changes orders
+    that came in with such a sheet; on another history order it saves how it was bought, and every other order that is here
+    stays as it is.
 
     ``today_only`` (Upload today's orders): the user uploads the whole marketplace file; only orders
     dated today in the store's time are added. Orders already on the store are left as they are.
@@ -853,6 +880,11 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         )
     parsed = parse_order_file(filename, data, all_statuses=history, recent=recent)
     check_file_fits_store(parsed.file_format, store)
+    sheet = parsed.file_format == SALES_SHEET
+    if sheet:
+        from .sales_sheet_import import orders_of_store
+
+        orders_of_store(store, parsed)
 
     # Bought before the store's orders were removed. An open one comes in as a new order with a warning (the owner's
     # fresh start, 2027-01-01); only its own Process button buys it.
@@ -888,6 +920,9 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
             if row is not None and (today_only or new_only) and not now_paid:
                 already += 1
                 continue
+            if sheet and row is not None and not row.is_history:
+                already += 1
+                continue
             fields = _order_fields(order, parsed.file_format, filename)
             if row is None:
                 row = MarketplaceOrder.objects.create(
@@ -909,6 +944,9 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
                 # waited for the customer's payment.
                 if now_paid:
                     fields['status'] = OrderStatus.PAID
+                if sheet:
+                    from_sheet = (row.raw_response_json or {}).get('fileFormat') == SALES_SHEET
+                    fields = {**fields, 'status': _history_status(order)} if from_sheet else {}
                 for k, v in fields.items():
                     setattr(row, k, v)
                 row.save(update_fields=[*fields.keys(), 'updated_at'])
@@ -956,12 +994,20 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         msg = f'{label} orders file: {in_file} open order(s). {created} new, {already} already here.'
         if updated:
             msg += f' {updated} order(s) that waited for payment are paid now.'
+    elif sheet:
+        msg = f'Sales sheet: {len(orders)} order(s). {created} new, {updated} updated.'
+        if already:
+            msg += f' {already} are on the Orders page already and stay as they are.'
+        if parsed.not_bought:
+            msg += f' Left out because the sheet does not say that they are bought: {_named(parsed.not_bought)}.'
+        if parsed.skipped:
+            msg += f' Not read: {"; ".join(f"row {r} of {why}" if r else why for r, why in parsed.skipped[:5])}.'
     else:
         msg = (
             f'{label} orders file: {len(parsed.orders)} order(s), {parsed.line_count} line(s). '
             f'{created} new, {updated} updated.'
         )
-    no_date = [o.order_id for o in orders if not o.ordered_at] if parsed.file_format in ('reverb', 'etsy') else []
+    no_date = [o.order_id for o in orders if not o.ordered_at] if parsed.file_format in ('reverb', 'etsy', SALES_SHEET) else []
     if no_date and not today_only:
         msg += f' Without an order date in the file: {_named(no_date)}.'
     if bought_before:
@@ -979,7 +1025,7 @@ def import_order_file(store, user, filename: str, data: bytes, *, history: bool 
         left = [f'{key} ({why})' for key, why in parsed.unreadable.items()]
         msg += (f' {len(left)} recent order(s) that are not open could not be added: {", ".join(left[:5])}'
                 f'{" ..." if len(left) > 5 else ""}.')
-    if parsed.skipped:
+    if parsed.skipped and not sheet:
         msg += f' {len(parsed.skipped)} row(s) skipped (not open orders).'
     if parsed.file_format == 'etsy' and orders:
         msg += ' The Etsy file has no phone numbers: add one in the Sheet if a vendor asks for it.'

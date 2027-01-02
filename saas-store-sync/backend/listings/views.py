@@ -1392,7 +1392,8 @@ class StoreOrderFileImportView(APIView):
 
     ``history=1`` (Upload order history, also the store wizard's "Upload old orders"): complete
     orders kept for the record only. They are not checked, bought or tracked, BigW rows in every
-    status are kept, and Vendor Order ID / Tracking Number / Carrier columns are saved.
+    status are kept, and Vendor Order ID / Tracking Number / Carrier columns are saved. Reverb and Etsy
+    stores can upload the sheet of Export Excel here too (``sales_sheet_import``).
 
     ``today=1`` (Upload today's orders): the whole marketplace file is uploaded and only the orders
     dated today in the store's time are added and checked; orders already on the store are skipped.
@@ -2078,12 +2079,19 @@ class StoreOrdersExportView(APIView):
     Optional: ``?status=paid`` (any local OrderStatus value, or ``open`` = new and paid; US stores that buy by themselves:
     ready, purchased, completed or attention, see ``us_order_status``) and ``?date_from`` / ``?date_to``, the days of the
     file's Date column, both included.
-    Reverb and Etsy stores get the monthly sales and purchase sheet (``order_profit_sheet``).
+    Reverb and Etsy stores get the monthly sales and purchase sheet (``order_profit_sheet``). ``?template=1`` gives the same
+    sheet with one example row, to fill in and upload with Upload order history (``sales_sheet_import``).
     """
     permission_classes = [IsAuthenticated, HasOrdersPermission]
 
     def get(self, request, store_pk):
         store = _get_store(request, store_pk)
+        sales_sheet = order_profit_sheet.marketplace_code(store) in order_profit_sheet.MARKETPLACES
+        if request.query_params.get('template'):
+            if not sales_sheet:
+                return Response({'detail': 'There is a template for Reverb and Etsy stores only.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            return self._file(*order_profit_sheet.build_template(store))
         try:
             first, last = _query_days(request)
         except ValueError as exc:
@@ -2103,7 +2111,6 @@ class StoreOrdersExportView(APIView):
         if four:
             orders = [o for o in orders if us_order_status.us_status(o, getattr(o, 'purchase_check', None)) == status_filter]
 
-        sales_sheet = order_profit_sheet.marketplace_code(store) in order_profit_sheet.MARKETPLACES
         period = order_profit_sheet.days_text(first, last)
         if period:
             tz_name = store_timezone(store)
@@ -2122,6 +2129,10 @@ class StoreOrdersExportView(APIView):
             safe_name = ''.join(c if c.isalnum() or c in '-_' else '_' for c in (store.name or 'store'))[:40]
             parts = [safe_name, status_filter if filtered else '', period.replace(' ', '_')]
             filename = f"orders_{'_'.join(p for p in parts if p)}.xlsx"
+        return self._file(content, filename)
+
+    @staticmethod
+    def _file(content: bytes, filename: str):
         response = HttpResponse(
             content,
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

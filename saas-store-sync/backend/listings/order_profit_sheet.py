@@ -215,6 +215,12 @@ def purchase_cells(check, index: int, item: dict, count: int, paid: str = '') ->
     if 'UNREAD' in numbers.upper():   # bought, but the bot could not read the number
         numbers = ''
     own = str(line.get('vendor_order_number') or '')
+    sheet = line.get('sheet')
+    if sheet:   # uploaded with this sheet (``sales_sheet_import``): its own purchase columns
+        if sheet['bought']:
+            out.update({k: sheet[k] for k in ('bought', 'price', 'shipping', 'tax', 'method')})
+            out['tid'] = numbers if count == 1 else own if own in numbers else ''
+        return out
     if count > 1 and not own and any(ln.get('vendor_order_number') for ln in lines):
         return out   # only the other items of this order were bought
     out['bought'] = True
@@ -416,6 +422,27 @@ def _whole_months(first: date | None, last: date | None) -> bool:
     return bool(first and last and first.day == 1 and last.day == monthrange(last.year, last.month)[1])
 
 
+def build_template(store) -> tuple[bytes, str]:
+    """Upload orders, Download template: the sheet of Export Excel with one example row, which an upload does not read."""
+    from .order_file_import import store_today
+    from .sales_sheet_import import EXAMPLE
+
+    day, wb = store_today(store), Workbook()
+    wb.remove(wb.active)
+    ws = _new_sheet(wb, _month(day))
+    _write_row(ws, 2, {
+        'B': day, 'C': MARKETPLACES.get(marketplace_code(store), ''), 'D': f'{EXAMPLE}-1', 'F': 'Example Customer',
+        'I': 'Example product (this row is not uploaded)', 'J': 1, 'K': 49.99, 'L': 0, 'M': 3.5, 'R': 30, 'S': 0, 'T': 2.1,
+        'W': 'Card-1234', 'X': '111-1234567-1234567', 'Y': 'Amazon', 'Z': 'B0EXAMPLE1',
+        STATUS_COLUMN: f'Completed · Purchased on {_day_text(day)} · tracking 9400100000000000000000 (USPS)',
+    })
+    return _workbook_response_bytes(wb), f'{_file_name(store)} orders template.xlsx'
+
+
+def _file_name(store) -> str:
+    return ''.join(c if c.isascii() and (c.isalnum() or c in '-_ ') else '_' for c in (store.name or 'store'))[:40].strip()
+
+
 def build_profit_sheet(orders, store, first: date | None = None, last: date | None = None) -> tuple[bytes, str]:
     """(the .xlsx, its file name) for these orders. ``first`` and ``last``: the days they were chosen by, for the name."""
     portal = MARKETPLACES.get(marketplace_code(store), '')
@@ -459,5 +486,4 @@ def build_profit_sheet(orders, store, first: date | None = None, last: date | No
     period = names[0] if len(names) == 1 else f'{names[0]} to {names[-1]}' if names else 'Orders'
     if (first or last) and not _whole_months(first, last):
         period = days_text(first, last)
-    safe = ''.join(c if c.isascii() and (c.isalnum() or c in '-_ ') else '_' for c in (store.name or 'store'))[:40].strip()
-    return _workbook_response_bytes(wb), f'{safe} {period}.xlsx'
+    return _workbook_response_bytes(wb), f'{_file_name(store)} {period}.xlsx'

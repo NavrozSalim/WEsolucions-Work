@@ -385,7 +385,8 @@ export const recheckOrderPurchase = (storeId, orderId = null, orderIds = null) =
         : `/stores/${storeId}/orders/purchase-check/`, orderIds ? { order_ids: orderIds } : {});
 /**
  * Auto Purchasing: upload a Kogan (.xlsx) or BigW (.csv) orders file into this store's orders.
- * ``history``: complete orders kept for the record (with Vendor Order ID / Tracking Number / Carrier).
+ * ``history``: complete orders kept for the record (with Vendor Order ID / Tracking Number / Carrier, or the
+ * sheet of Export Excel for Reverb and Etsy stores).
  * ``today``: the whole marketplace file; only orders dated today in the store's time are added.
  */
 export const importOrdersFile = (storeId, file, { history = false, today = false } = {}) => {
@@ -397,6 +398,13 @@ export const importOrdersFile = (storeId, file, { history = false, today = false
         headers: { 'Content-Type': 'multipart/form-data' },
     });
 };
+/** Reverb and Etsy stores: the sheet of Export Excel with one example row, to fill in and upload as order history. */
+export const downloadOrdersTemplate = (storeId) =>
+    apiDownload(api, `/stores/${storeId}/orders/export/`, {
+        params: { template: 1 },
+        fallbackFilename: 'orders_template.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
 export const submitOrderShipping = (storeId, orderId, data) =>
     api.post(`/stores/${storeId}/orders/${orderId}/shipping/`, data);
 export const completeOrderShipping = (storeId, orderId) =>

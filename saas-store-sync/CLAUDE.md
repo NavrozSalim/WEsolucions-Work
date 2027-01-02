@@ -187,6 +187,10 @@ Other folders next to them, so nobody is confused:
   the bot or "Mark uploaded", or the marketplace says shipped) and Needs attention (anything that failed, or no vendor link).
   Cancelled, refunded, not paid and history orders have none and are only under All. The rule is written twice: `usStatus.js`
   (page) and `listings/us_order_status.py` (Excel); change both. AU stores keep their own statuses and the Uploaded switch.
+- Orders, Upload orders, Reverb and Etsy stores: "Upload order history" takes the sheet of Export Excel, and "Download template"
+  gives that sheet with one example row (`listings/sales_sheet_import.py`, columns in `order_profit_sheet.py`; the owner's wish,
+  2027-01-02: the same file out and in). The sheet has no address and no SKU, so its orders are records and never bought, orders
+  not bought in the sheet are left out and named, and orders that are on the page stay as they are. AU stores have no template.
 - US purchase accounts: when the owner has several for a vendor and none is chosen for a store, the app buys nothing for
   that store and says so (`purchase_account_for` in `listings/auto_purchase_jobs.py`). AU still takes the first one. This
   and "is the laptop of the store online" run in the order check too, so a change there needs Main **and** 144.

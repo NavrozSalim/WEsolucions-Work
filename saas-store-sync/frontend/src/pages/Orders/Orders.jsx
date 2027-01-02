@@ -39,6 +39,7 @@ import {
     completeOrderShipping,
     partialRefundOrder,
     createTestOrder,
+    downloadOrdersTemplate,
     exportOrdersExcel,
     getBunningsCarriers,
     getReverbShippingProviders,
@@ -1591,6 +1592,12 @@ export default function Orders() {
         }
         uploadInputRef.current.click();
     };
+    const handleDownloadTemplate = () => {
+        setUploadMenu(false);
+        setDroppedUpload(null);
+        downloadOrdersTemplate(selectedStore)
+            .catch((err) => setMessage({ text: err.message || 'Could not download the template.', variant: 'error' }));
+    };
     const handleUploadFile = (e) => {
         const file = e.target.files?.[0];
         if (!file || !selectedStore) return;
@@ -2031,6 +2038,8 @@ export default function Orders() {
     );
     // Tracking column (Tracking Bot) on auto-buy stores. Must come after selectedStoreData is set.
     const showTracking = !!selectedStoreData?.auto_buy_vendor;
+    // Reverb and Etsy: Export Excel, the template and Upload order history are the same sheet.
+    const hasSalesSheet = ['reverb', 'etsy'].includes((selectedStoreData?.marketplace_code || '').toLowerCase());
 
     // Process all by vendor. The vendor an order is bought from (same rule as the server):
     // its lines' vendor, else the store's.
@@ -2595,9 +2604,26 @@ export default function Orders() {
                                             >
                                                 <span className="block font-medium text-slate-800 dark:text-slate-100">Upload order history</span>
                                                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                                                    Completed orders, kept as records. Add Vendor Order ID, Tracking Number and Carrier columns. No bot works on them.
+                                                    {hasSalesSheet
+                                                        ? 'Completed orders, kept as records. Upload the Export Excel file or the template below. No bot works on them.'
+                                                        : 'Completed orders, kept as records. Add Vendor Order ID, Tracking Number and Carrier columns. No bot works on them.'}
                                                 </span>
                                             </button>
+                                            {hasSalesSheet && !droppedUpload && (
+                                                <>
+                                                    <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                                                    <button
+                                                        type="button"
+                                                        className="block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700"
+                                                        onClick={handleDownloadTemplate}
+                                                    >
+                                                        <span className="block font-medium text-slate-800 dark:text-slate-100">Download template</span>
+                                                        <span className="block text-xs text-slate-500 dark:text-slate-400">
+                                                            The same sheet as Export Excel, with one example row. For Upload order history.
+                                                        </span>
+                                                    </button>
+                                                </>
+                                            )}
                                         </div>
                                     </>
                                 )}
